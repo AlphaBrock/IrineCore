@@ -272,10 +272,13 @@ bool InitApp(int argc, TCHAR * argv[])
 	// Create ResourceMng
 	CEtResourceMng::CreateInstance();
 
-	// Set Path
+	// Set Path (only index server-relevant directories, skipping client art assets)
 	std::string szResource = g_Config.szResourcePath + "\\Resource";
 
-	CEtResourceMng::GetInstance().AddResourcePath( szResource, true );
+	CEtResourceMng::GetInstance().AddResourcePath( szResource.c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Ext").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\UIString").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Etc").c_str() );
 
 #if defined(PRE_FIX_DEBUGSET_INIT)
 	CDebugSet::Initialize( CEtResourceMng::GetInstance().GetCurrentDirectory().c_str(), true );

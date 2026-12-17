@@ -12,6 +12,7 @@
 #define ASSERT(x) ((void)0)
 #endif
 #include "DNTableFile.h"
+#include "Stream.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -106,6 +107,77 @@ int RunUnitTests()
               "CDNTableFile::Cell null-this getters safely return defaults under Release optimization");
     }
 
+    // 3d. CDNTableFile sorted-vector PK index, duplicate-ID first-occurrence, sparse inverse index & fallback scan
+    {
+        std::vector<char> dnt;
+        auto appendBytes = [&](const void* p, size_t n) {
+            const char* c = static_cast<const char*>(p);
+            dnt.insert(dnt.end(), c, c + n);
+        };
+        auto appendI16 = [&](short v) { appendBytes(&v, sizeof(v)); };
+        auto appendI32 = [&](int v) { appendBytes(&v, sizeof(v)); };
+        auto appendU8  = [&](unsigned char v) { appendBytes(&v, sizeof(v)); };
+        auto appendStr = [&](const char* s) {
+            short len = static_cast<short>(std::strlen(s));
+            appendI16(len);
+            if (len > 0) appendBytes(s, static_cast<size_t>(len));
+        };
+
+        // Header: Version(2) + ReserveLen(2) + FieldCount(2) + DataCount(4)
+        appendI16(1);
+        appendI16(0);
+        appendI16(3);
+        appendI32(4); // 4 rows, including one duplicate ItemID=20
+
+        // Fields: _GroupID (INT, indexed), _Tag (INT, unindexed), _Name (STRING, unindexed)
+        appendStr("_GroupID"); appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::INT));
+        appendStr("_Tag");     appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::INT));
+        appendStr("_Name");    appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::STRING));
+
+        // Row 0: ID=30, GroupID=7, Tag=100, Name="Alpha"
+        appendI32(30); appendI32(7); appendI32(100); appendStr("Alpha");
+        // Row 1: ID=20, GroupID=7, Tag=200, Name="FirstTwenty"
+        appendI32(20); appendI32(7); appendI32(200); appendStr("FirstTwenty");
+        // Row 2: ID=10, GroupID=9, Tag=100, Name="Beta"
+        appendI32(10); appendI32(9); appendI32(100); appendStr("Beta");
+        // Row 3: duplicate ID=20, GroupID=99, Tag=999, Name="DupTwenty"
+        appendI32(20); appendI32(99); appendI32(999); appendStr("DupTwenty");
+
+        CMemoryStream memStream(&dnt[0], static_cast<int>(dnt.size()));
+        std::vector<CStream*> streams;
+        streams.push_back(&memStream);
+
+        CDNTableFile tbl;
+        char invLabel[] = "_GroupID";
+        tbl.SetGenerationInverseLabel(invLabel);
+        bool loaded = tbl.Load(streams, false);
+
+        std::vector<int> group7;
+        int group7Cnt = tbl.GetItemIDListFromField("_GroupID", 7, group7);
+        std::vector<int> tag100;
+        int tag100Cnt = tbl.GetItemIDListFromField("_Tag", 100, tag100);
+        int byName = tbl.GetItemIDFromField("_Name", "Beta");
+        int byTag  = tbl.GetItemIDFromField("_Tag", 200);
+
+        check(loaded && tbl.GetItemCount() == 3 &&
+              tbl.GetItemID(0) == 30 && tbl.GetItemID(1) == 20 && tbl.GetItemID(2) == 10 &&
+              std::string(tbl.GetFieldFromLablePtr(20, "_Name")->GetString()) == "FirstTwenty",
+              "CDNTableFile sorted-vector PK lookup preserves order & first occurrence on duplicate IDs");
+
+        check(group7Cnt == 2 && group7.size() == 2 && group7[0] == 30 && group7[1] == 20 &&
+              tag100Cnt == 2 && tag100.size() == 2 && tag100[0] == 30 && tag100[1] == 10 &&
+              byName == 10 && byTag == 20,
+              "CDNTableFile supports both sparse inverse indexes and lock-free fallback scans");
+    }
+
+    // 3e. 32-bit DWORD tick wraparound invariant (LP64 safety: must use UINT_MAX, not ULONG_MAX)
+    {
+        DWORD oldTick = 0xFFFFFFF0u;
+        DWORD curTick = 0x00000010u;
+        DWORD elapsed = (curTick >= oldTick) ? (curTick - oldTick) : (UINT_MAX - oldTick + curTick);
+        check(elapsed == 0x1Fu, "32-bit DWORD tick wraparound uses UINT_MAX cleanly on LP64");
+    }
+
 #if !defined(_WIN32)
     // 4. Case-insensitive path resolution on Linux (ext4 / GameRes paths)
     {
@@ -141,6 +213,31 @@ int RunUnitTests()
         ::rmdir(dir2.c_str());
         ::rmdir(dir1.c_str());
         ::rmdir(root.c_str());
+    }
+
+    // 5. MSVC-compatible sscanf_s / swscanf_s with extra buffer-size arguments (CTimeSet / DnGameTask / DNFieldData)
+    {
+        char y[5] = { 0 }, mo[3] = { 0 }, d[3] = { 0 }, h[3] = { 0 }, mi[3] = { 0 };
+        int n1 = sscanf_s("202612180530", "%4s%2s%2s%2s%2s",
+            y, static_cast<unsigned int>(sizeof(y)),
+            mo, static_cast<unsigned int>(sizeof(mo)),
+            d, static_cast<unsigned int>(sizeof(d)),
+            h, static_cast<unsigned int>(sizeof(h)),
+            mi, static_cast<unsigned int>(sizeof(mi)));
+        check(n1 == 5 && std::string(y) == "2026" && std::string(mo) == "12" &&
+              std::string(d) == "18" && std::string(h) == "05" && std::string(mi) == "30",
+              "sscanf_s parses CTimeSet YYYYMMDDHHMM format with MSVC buffer-size args safely");
+
+        char area[32] = { 0 };
+        int monsterId = 0;
+        int n2 = sscanf_s("MonsterArea_Boss 40123", "%s %d", area, static_cast<unsigned int>(sizeof(area)), &monsterId);
+        check(n2 == 2 && std::string(area) == "MonsterArea_Boss" && monsterId == 40123,
+              "sscanf_s parses '%s %d' with buffer-size argument before integer output");
+
+        char tiny[4] = { 0 };
+        int n3 = sscanf_s("LongTokenName", "%s", tiny, static_cast<unsigned int>(sizeof(tiny)));
+        check(n3 == 1 && std::string(tiny) == "Lon",
+              "sscanf_s clamps %s output cleanly to caller buffer size");
     }
 #endif
 

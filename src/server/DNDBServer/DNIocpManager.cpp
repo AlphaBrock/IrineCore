@@ -308,10 +308,11 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 		BYTE cThreadID;
 		memcpy( &cThreadID, pPacket->buf, sizeof(BYTE) );
 
-		DN_ASSERT( cThreadID < m_vSpinBuffer.size(), "cThread < m_vSpinBuffer.size()" );
-
-		if( cThreadID < m_vSpinBuffer.size() )
+		if( !m_vSpinBuffer.empty() )
 		{
+			if( cThreadID >= m_vSpinBuffer.size() )
+				cThreadID = static_cast<BYTE>( cThreadID % m_vSpinBuffer.size() );
+
 			m_vSpinBuffer[cThreadID]->Lock();
 			int iRet = m_vSpinBuffer[cThreadID]->RawPush( &pSocketContext, sizeof(CSocketContext*) );
 			DN_ASSERT( iRet == 0, "m_vSpinBuffer[cThreadID]->RawPush() 1" );
@@ -322,7 +323,7 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 		else
 		{
 			CConnection* pCon = static_cast<CConnection*>(pSocketContext->GetParam());
-			g_Log.Log( LogType::_ERROR, L"DB ThreadID Error!!! MainCmd:%d SubCmd:%d ThreadID:%d/%d ConKeyParam=%d PacketLen=%d RemainBufLen=%d IP=%s\r\n", (int)pPacket->cMainCmd, (int)pPacket->cSubCmd, (int)cThreadID, m_vSpinBuffer.size(), pSocketContext->m_dwKeyParam, uiPacketLen, uiRecvBufferLen, pCon?pCon->GetwszIp():L"NULL" );
+			g_Log.Log( LogType::_ERROR, L"DB ThreadID Error!!! MainCmd:%d SubCmd:%d ThreadID:%d/%d ConKeyParam=%d PacketLen=%d RemainBufLen=%d IP=%s\r\n", (int)pPacket->cMainCmd, (int)pPacket->cSubCmd, (int)cThreadID, (int)m_vSpinBuffer.size(), pSocketContext->m_dwKeyParam, uiPacketLen, uiRecvBufferLen, pCon?pCon->GetwszIp():L"NULL" );
 			
 			pRecvBuffer		+= uiPacketLen;
 			uiRecvBufferLen	-= uiPacketLen;
@@ -338,7 +339,7 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 		vCallEvent[cThreadID] = true;
 	}
 
-	if( iPushCount > 0 )
+	if( pRecvBuffer != pSocketContext->m_RecvIO.buffer )
 	{
 		pSocketContext->m_RecvIO.Len = uiRecvBufferLen;
 		if( uiRecvBufferLen )

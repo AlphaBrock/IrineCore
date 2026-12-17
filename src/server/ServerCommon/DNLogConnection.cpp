@@ -101,6 +101,9 @@ void CDNLogConnection::LiveCheck(DWORD CurTick)
 
 void CDNLogConnection::Reconnect(DWORD CurTick)
 {
+	if (m_szIP[0] == '\0' || m_wPort == 0)
+		return;
+
 #if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
 	LiveCheck(CurTick);
 #endif

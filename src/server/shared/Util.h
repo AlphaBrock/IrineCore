@@ -210,7 +210,7 @@ inline VOID GetNextDay(SYSTEMTIME &stTime, INT iAfterDay, INT iAfterHour, INT iA
 //*---------------------------------------------------------------
 inline DWORD GetTickTerm(DWORD dwOldTick, DWORD dwCurTick)
 {
-	return((dwCurTick >= dwOldTick)?(dwCurTick - dwOldTick):(ULONG_MAX - dwOldTick + dwCurTick));
+	return((dwCurTick >= dwOldTick)?(dwCurTick - dwOldTick):(UINT_MAX - dwOldTick + dwCurTick));
 }
 
 inline bool CheckLastSpace(const TCHAR * pwords)

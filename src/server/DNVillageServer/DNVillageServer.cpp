@@ -369,6 +369,9 @@ bool LoadNpcQuest()
 	}
 	g_Log.Log(LogType::_FILELOG, L"Talk_Npc...Size : %d\n", (int)FileList.size());
 
+	if (pLuaState)
+		lua_gc(pLuaState, LUA_GCCOLLECT, 0);
+
 	return true;
 }
 
@@ -558,14 +561,6 @@ bool InitApp(int argc, TCHAR * argv[])
 	}
 
 	if (g_Config.nIocpMax <= 0) g_Config.nIocpMax = 100;
-
-#ifdef _FINAL_BUILD
-	if (g_Config.nIocpMax < 2000)
-	{
-		g_Config.nIocpMax = 2000;
-		g_Log.Log(LogType::_FILELOG, L"Iocp Initialize NeedMore socket check serverStruct.xml\r\n");
-	}
-#endif
 
 	if (!LoadNpcQuest()) {
 		g_Log.Log(LogType::_FILELOG, L"LoadNpcQuest() Failed !!!\r\n");

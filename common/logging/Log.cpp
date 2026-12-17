@@ -242,9 +242,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 	int nDayKey = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
 
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 	m_LogLock.Lock();
-#endif
 
 	switch (m_cType)
 	{
@@ -261,9 +259,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 		if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 		{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 			m_LogLock.UnLock();
-#endif
 			return false;
 		}
 	}
@@ -290,9 +286,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 			if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 			{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 				m_LogLock.UnLock();
-#endif
 				return false;
 			}
 		}
@@ -317,9 +311,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 			if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 			{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 				m_LogLock.UnLock();
-#endif
 				return false;
 			}
 		}
@@ -333,9 +325,7 @@ bool CLog::Filelog(wchar_t* buf)
 		fflush(m_pFile);
 	}
 
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 	m_LogLock.UnLock();
-#endif
 	return true;
 }
 
@@ -359,10 +349,7 @@ void CLog::LogVA( const SLogSourceLoc& loc, LogType::eLogType eType, int iWorldI
 	DNFormatLogLineW(wszFormatted, _countof(wszFormatted), DNGetLogSeverityW(eType), loc, wszRaw);
 
 	{
-#if defined( PRE_DELETE_LOGLOCK )
-#else
 		ScopeLock<CSyncLock> lock(m_LogLock);
-#endif
 
 #if !defined( _FINAL_BUILD )
 		const wchar_t* pSev = DNGetLogSeverityW(eType);
@@ -402,10 +389,7 @@ void CLog::LogVW( const SLogSourceLoc& loc, LogType::eLogType eType, int iWorldI
 	DNFormatLogLineW(wszFormatted, _countof(wszFormatted), DNGetLogSeverityW(eType), loc, wszRaw);
 
 	{
-#if defined( PRE_DELETE_LOGLOCK )
-#else
 		ScopeLock<CSyncLock> lock(m_LogLock);
-#endif
 
 #if !defined( _FINAL_BUILD )
 		const wchar_t* pSev = DNGetLogSeverityW(eType);

@@ -13,6 +13,8 @@ CDNFieldDataManager::CDNFieldDataManager(void)
 
 CDNFieldDataManager::~CDNFieldDataManager(void)
 {
+	for (TMapFieldDatas::iterator iter = m_FieldDatas.begin(); iter != m_FieldDatas.end(); ++iter)
+		SAFE_DELETE(iter->second);
 	m_FieldDatas.clear();
 }
 

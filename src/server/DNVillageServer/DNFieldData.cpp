@@ -37,6 +37,17 @@ bool CDNFieldData::Init(char *pszMapName, int nMapIndex)
 
 	if (!m_World.Initialize(CEtResourceMng::GetInstance().GetFullPath("MapData").c_str(), pszMapName)) return false;
 
+	if( MapType == EWorldEnum::MapTypeDungeon )
+	{
+		// Only extract gate/start-position areas up front; if a channel actually hosts this map
+		// (e.g. PvP/DarkLair/Farm lobby), EnsureWorldLoaded() reloads the full sectors on demand.
+		m_bHasCollisionHeight = false;
+		m_World.ForceInitialize( CEtWorldSector::LSE_Control );
+		CalcGatePosition();
+		m_World.Destroy();
+		return true;
+	}
+
 	int nLoadSectorEnum = CEtWorldSector::LSE_Terrain | CEtWorldSector::LSE_Control | CEtWorldSector::LSE_Prop;
 	m_bHasCollisionHeight = (MapType == EWorldEnum::MapTypeVillage);
 	if( m_bHasCollisionHeight ) nLoadSectorEnum |= CEtWorldSector::LSE_GenCollisionHeight;
@@ -46,6 +57,20 @@ bool CDNFieldData::Init(char *pszMapName, int nMapIndex)
 	CalcGatePosition();
 
 	return true;
+}
+
+bool CDNFieldData::EnsureWorldLoaded()
+{
+	if( m_World.GetGrid() != NULL )
+		return true;
+
+	if( !m_World.Initialize(CEtResourceMng::GetInstance().GetFullPath("MapData").c_str(), m_szMapName.c_str()) )
+		return false;
+
+	int nLoadSectorEnum = CEtWorldSector::LSE_Terrain | CEtWorldSector::LSE_Control | CEtWorldSector::LSE_Prop;
+	if( m_bHasCollisionHeight ) nLoadSectorEnum |= CEtWorldSector::LSE_GenCollisionHeight;
+	m_World.ForceInitialize( nLoadSectorEnum );
+	return (m_World.GetGrid() != NULL);
 }
 
 void CDNFieldData::GetWidthHeight(UINT &nWidth, UINT &nHeight)
@@ -176,6 +201,8 @@ char CDNFieldData::GetRandomGateNo()
 
 void CDNFieldData::LoadCreateNpc(CDNField *pField)
 {
+	if( !EnsureWorldLoaded() || !m_World.GetGrid() )
+		return;
 	DWORD dwCount = m_World.GetGrid()->GetActiveSectorCount();
 	CEtWorldEventControl *pControl = NULL;
 	CEtWorldSector *pSector = NULL;

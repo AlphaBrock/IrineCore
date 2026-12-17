@@ -22,7 +22,7 @@ IRINE_MODULES="${IRINE_MODULES:-static}"
 DISABLED_IRINE_MODULES="${DISABLED_IRINE_MODULES:-}"
 
 # Build auxiliary packaging/patching tools: ON | OFF
-IRINE_BUILD_TOOLS="${IRINE_BUILD_TOOLS:-ON}"
+IRINE_BUILD_TOOLS="${IRINE_BUILD_TOOLS:-OFF}"
 
 # Enable ccache automatically when installed: ON | OFF
 IRINE_USE_CCACHE="${IRINE_USE_CCACHE:-ON}"

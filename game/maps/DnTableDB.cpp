@@ -20,6 +20,8 @@ CDnTableDB::CDnTableDB()
 : m_bTableUseInGame( false )
 #endif // PRE_ADD_REDUCE_TABLE_RESOURCE
 {
+	for( int i = 0; i < TMAX; ++i )
+		m_pTableCache[i].store( NULL, std::memory_order_relaxed );
 }
 
 CDnTableDB::~CDnTableDB()
@@ -525,11 +527,8 @@ bool CDnTableDB::Initialize( )
 #endif // PRE_ADD_ITEMCAT_TOOLTIP_INFO
 		AddTableByIndex( TGUILDREWARDITEM );
 #else // _CLIENT
-		std::map<TableEnum, stFileInfo>::iterator iter = m_MapTableFileInfo.begin();
-		for( ; iter != m_MapTableFileInfo.end(); iter++ )
-		{
-			AddTableByIndex( iter->first );
-		}
+		// Servers load tables lazily on first GetTable() call (protected by m_TableMutex + lock-free atomic cache)
+		// so unused client-only and server-irrelevant .dnt tables consume 0 MB of RAM.
 #endif // _CLIENT
 #else // PRE_ADD_REDUCE_TABLE_RESOURCE
 		AddTable( TACTOR, LoadTable( "ActorTable", "_StaticName" ) );
@@ -969,6 +968,9 @@ void CDnTableDB::Finalize()
 		CItemCategoryInfo::DestroyInstance();
 #endif
 
+	std::lock_guard<std::mutex> lock( m_TableMutex );
+	for( int i = 0; i < TMAX; ++i )
+		m_pTableCache[i].store( NULL, std::memory_order_release );
 	for (const std::map<TableEnum, DNTableFileFormat*>::value_type& v : m_MapTables)
 	{
 		delete v.second;
@@ -1031,6 +1033,9 @@ DNTableFileFormat *CDnTableDB::LoadTable( const char *szFileName, std::string st
 
 void CDnTableDB::UnloadTable(TableEnum Index)
 {
+	std::lock_guard<std::mutex> lock( m_TableMutex );
+	if( Index >= 0 && Index < TMAX )
+		m_pTableCache[Index].store( NULL, std::memory_order_release );
 	std::map<TableEnum, DNTableFileFormat*>::iterator it = m_MapTables.find(Index);
 	if (it == m_MapTables.end())
 		return;
@@ -1121,16 +1126,28 @@ void CDnTableDB::FindExtFileList( const char *szFileName, std::vector<CFileNameS
 void CDnTableDB::AddTable(TableEnum Index, DNTableFileFormat *pSox )
 {
 	if( !pSox ) return;
-	m_MapTables.insert(std::map<TableEnum, DNTableFileFormat*>::value_type(Index, pSox));
+	m_MapTables[Index] = pSox;
+	if( Index >= 0 && Index < TMAX )
+		m_pTableCache[Index].store( pSox, std::memory_order_release );
 }
 
 void CDnTableDB::RemoveTable(TableEnum Index)
 {
+	if( Index >= 0 && Index < TMAX )
+		m_pTableCache[Index].store( NULL, std::memory_order_release );
 	m_MapTables.erase(Index);
 }
 
 DNTableFileFormat *CDnTableDB::GetTable( TableEnum Index )
 {
+	if( Index < 0 || Index >= TMAX )
+		return NULL;
+
+	DNTableFileFormat *pCached = m_pTableCache[Index].load( std::memory_order_acquire );
+	if( pCached )
+		return pCached;
+
+	std::lock_guard<std::mutex> lock( m_TableMutex );
 	std::map<TableEnum, DNTableFileFormat*>::iterator it = m_MapTables.find(Index);
 
 #ifdef PRE_ADD_REDUCE_TABLE_RESOURCE
@@ -1139,11 +1156,12 @@ DNTableFileFormat *CDnTableDB::GetTable( TableEnum Index )
 		AddTableByIndex( Index );
 		it = m_MapTables.find( Index );
 	}
-#else // PRE_ADD_REDUCE_TABLE_RESOURCE
-	if (it == m_MapTables.end())
-		return NULL;
 #endif // PRE_ADD_REDUCE_TABLE_RESOURCE
 
+	if( it == m_MapTables.end() )
+		return NULL;
+
+	m_pTableCache[Index].store( it->second, std::memory_order_release );
 	return it->second;
 }
 
@@ -1179,6 +1197,7 @@ DNTableFileFormat * CDnTableDB::ReLoadSox(TableEnum Index)
 	DNTableFileFormat * pSox = ForceLoadSox(strLoadName.c_str(), strGenerationLevelList);
 	if(pSox)
 	{
+		std::lock_guard<std::mutex> lock( m_TableMutex );
 		RemoveTable(Index);
 		AddTable(Index, pSox);
 

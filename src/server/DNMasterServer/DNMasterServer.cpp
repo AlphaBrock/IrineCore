@@ -274,12 +274,15 @@ bool InitApp(int argc, TCHAR * argv[])
 	// Create ResourceMng
 	CEtResourceMng::CreateInstance();
 
-	// Set Path
+	// Set Path (only index server-relevant directories, skipping client art assets)
 	std::string szResource = g_Config.szResourcePath + "\\Resource";
 	std::string szMapData = g_Config.szResourcePath + "\\MapData";
 
-	CEtResourceMng::GetInstance().AddResourcePath( szResource, true );
-	CEtResourceMng::GetInstance().AddResourcePath( szMapData, true );
+	CEtResourceMng::GetInstance().AddResourcePath( szResource.c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Ext").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\UIString").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Etc").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( szMapData.c_str() );
 
 	LoadPartyID();
 	LoadVoiceChannelID();

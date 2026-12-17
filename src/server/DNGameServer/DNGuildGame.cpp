@@ -62,7 +62,7 @@ void CDNGuildGame::SendAddGuildMember(UINT nAccountDBID, INT64 nCharacterDBID, L
 	MAAddGuildMember Packet;
 	memset(&Packet, 0, sizeof(Packet));
 
-	Packet.nManagedID = LONG_MAX;
+	Packet.nManagedID = INT_MAX;
 	Packet.GuildUID = GetUID();
 	Packet.nAccountDBID = nAccountDBID;
 	Packet.nCharacterDBID = nCharacterDBID;
@@ -86,7 +86,7 @@ void CDNGuildGame::SendDelGuildMember(UINT nAccountDBID, INT64 nCharacterDBID, b
 	MADelGuildMember Packet;
 	memset(&Packet, 0, sizeof(Packet));
 
-	Packet.nManagedID = LONG_MAX;
+	Packet.nManagedID = INT_MAX;
 	Packet.GuildUID = GetUID();
 	Packet.nAccountDBID = nAccountDBID;
 	Packet.nCharacterDBID = nCharacterDBID;
@@ -105,7 +105,7 @@ void CDNGuildGame::SendChangeGuildMemberInfo(UINT nReqAccountDBID, INT64 nReqCha
 	MAChangeGuildMemberInfo Packet;
 	memset(&Packet, 0, sizeof(Packet));
 
-	Packet.nManagedID = LONG_MAX;
+	Packet.nManagedID = INT_MAX;
 	Packet.GuildUID = GetUID();
 	Packet.nReqAccountDBID = nReqAccountDBID;
 	Packet.nReqCharacterDBID = nReqCharacterDBID;
@@ -132,7 +132,7 @@ void CDNGuildGame::SendGuildChat(UINT nAccountDBID, INT64 nCharacterDBID, LPCWST
 	MAGuildChat Packet;
 	memset(&Packet, 0, sizeof(Packet));
 
-	Packet.nManagedID = LONG_MAX;
+	Packet.nManagedID = INT_MAX;
 	Packet.GuildUID = GetUID();
 	Packet.nAccountDBID = nAccountDBID;
 	Packet.nCharacterDBID = nCharacterDBID;
@@ -154,7 +154,7 @@ void CDNGuildGame::SendDoorsGuildChat(INT64 nCharacterDBID, LPCWSTR lpwszChatMsg
 	MADoorsGuildChat Packet;
 	memset(&Packet, 0, sizeof(Packet));
 
-	Packet.nManagedID = LONG_MAX;
+	Packet.nManagedID = INT_MAX;
 	Packet.GuildUID = GetUID();
 	Packet.nCharacterDBID = nCharacterDBID;
 

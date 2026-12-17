@@ -2,6 +2,8 @@
 
 #include "Singleton.h"
 #include "DNTableFile.h"
+#include <atomic>
+#include <mutex>
 
 class CDnTableDB : public CSingleton<CDnTableDB> {
 public:
@@ -362,6 +364,7 @@ public:
 		TNPCCHATGUIDEUISIZE,
 		TQUESTRECYCLE,
 		TITEMNOTICE,
+		TMAX,
 	};
 
 	enum MailTableInfoEnum 
@@ -375,6 +378,8 @@ protected:
 	void FindExtFileList( const char* szFileName, std::vector<CFileNameString>& szVecList );
 
 	std::map<TableEnum, DNTableFileFormat*> m_MapTables;
+	std::atomic<DNTableFileFormat*> m_pTableCache[TMAX];
+	std::mutex m_TableMutex;
 #ifdef PRE_ADD_REDUCE_TABLE_RESOURCE
 	DNTableFileFormat* LoadTable( const char *szFileName, std::string strGenerationLabel=std::string(), bool bDontUseItemIDData = true );
 #else // PRE_ADD_REDUCE_TABLE_RESOURCE

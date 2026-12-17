@@ -47,6 +47,9 @@ SERVERS=(
     "DNGameServer64"
 )
 
+total_rss_kb=0
+running_count=0
+
 for srv in "${SERVERS[@]}"; do
     pid_file="${PID_DIR}/${srv}.pid"
     log_file="${LOG_DIR}/${srv}.log"
@@ -58,14 +61,20 @@ for srv in "${SERVERS[@]}"; do
         fi
     fi
     if [[ -z "${pid}" ]] && command -v pgrep >/dev/null 2>&1; then
-        pid="$(pgrep -x "${srv}" 2>/dev/null | head -n 1 || true)"
+        pid="$(pgrep -f "(^|/)${srv}([[:space:]]|$)" 2>/dev/null | head -n 1 || true)"
     fi
 
     if [[ -n "${pid}" ]]; then
         rss_kb="$(ps -o rss= -p "${pid}" 2>/dev/null | tr -d '[:space:]' || echo 0)"
+        total_rss_kb=$((total_rss_kb + ${rss_kb:-0}))
+        running_count=$((running_count + 1))
         rss_mb="$(awk "BEGIN { printf \"%.1f\", ${rss_kb:-0}/1024 }")"
         printf "%-20s %-10s %-10s %-10s %s\n" "${srv}" "RUNNING" "${pid}" "${rss_mb}" "${log_file}"
     else
         printf "%-20s %-10s %-10s %-10s %s\n" "${srv}" "STOPPED" "-" "-" "${log_file}"
     fi
 done
+
+total_rss_mb="$(awk "BEGIN { printf \"%.1f\", ${total_rss_kb}/1024 }")"
+echo ""
+echo "Cluster    : ${running_count}/${#SERVERS[@]} running | Total RSS: ${total_rss_mb} MB"

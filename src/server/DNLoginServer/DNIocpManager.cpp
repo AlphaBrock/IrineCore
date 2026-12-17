@@ -142,15 +142,15 @@ UINT __stdcall CDNIocpManager::ReconnectThread(void *pParam)
 		if (g_pAuthManager) g_pAuthManager->Run(CurTick);
 
 
-		static int nCount = 0;
-		if (nCount == 0 || (nCount%(1000*3)) == 0){
+		static DWORD dwLastSaveTick = 0;
+		if (dwLastSaveTick == 0 || (CurTick - dwLastSaveTick) >= 3000){
+			dwLastSaveTick = CurTick;
 			if (g_IDGenerator.IsUserConnectionSet()) {	// Added because during LO init this was called before loading session ID, unconditionally resetting session ID to 0 (20100215 b4nfter)
 				SaveUserSessionID();	// Rent a spot (?) here and save... 080918 saset
 			}
 		}
-		nCount++;
 
-		Sleep(1);
+		Sleep(20);
 	}
 
 	g_Log.Log(LogType::_FILELOG, L"[Thread-End] ReconnectThread - TID : %d\r\n", ::GetCurrentThreadId());

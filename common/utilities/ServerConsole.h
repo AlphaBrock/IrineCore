@@ -38,6 +38,9 @@
 #if defined(_WIN32)
 #include <io.h>
 #else
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <signal.h>
 #include <unistd.h>
 #endif
@@ -79,6 +82,10 @@ inline void InstallShutdownSignalHandlers()
     (void)ShutdownFlag(); // initialise the static before any signal can arrive
 
 #if !defined(_WIN32)
+#if defined(__GLIBC__)
+    // Reclaim freed startup/GameRes buffers back to the OS right after InitApp() completes.
+    malloc_trim(0);
+#endif
     struct sigaction sa;
     memset(&sa, 0, sizeof(sa));
     sa.sa_handler = &OnShutdownSignal;

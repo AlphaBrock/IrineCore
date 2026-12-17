@@ -11,6 +11,7 @@
 #include <fstream>
 #if !defined(_WIN32)
 #include <ifaddrs.h>
+#include <net/if.h>
 #endif
 
 #ifdef _DEBUG
@@ -262,29 +263,62 @@ void CRUDPSocketFrame::GetHostAddr()
 #if !defined(_WIN32)
 	DWORD dwPrivateIP = 0;
 	DWORD dwPublicIP  = 0;
+	DWORD dwFallbackPrivateIP = 0;
+	DWORD dwFallbackPublicIP  = 0;
+	auto isVirtualIface = [](const char* name) -> bool {
+		if (!name) return true;
+		return strncmp(name, "docker", 6) == 0 ||
+		       strncmp(name, "br-", 3) == 0 ||
+		       strncmp(name, "veth", 4) == 0 ||
+		       strncmp(name, "virbr", 5) == 0 ||
+		       strncmp(name, "cni", 3) == 0 ||
+		       strncmp(name, "flannel", 7) == 0 ||
+		       strncmp(name, "cali", 4) == 0 ||
+		       strncmp(name, "podman", 6) == 0 ||
+		       strncmp(name, "wg", 2) == 0 ||
+		       strncmp(name, "tailscale", 9) == 0;
+	};
 	struct ifaddrs* ifaddr = nullptr;
 	if (::getifaddrs(&ifaddr) == 0)
 	{
 		for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
 		{
 			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+			if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
 			DWORD dwIP = ntohl(reinterpret_cast<struct sockaddr_in*>(ifa->ifa_addr)->sin_addr.s_addr);
 			if (CXIP_A(dwIP) == 127 || dwIP == 0) continue;
 			bool bPrivate = (CXIP_A(dwIP) == 10) ||
 			                (CXIP_A(dwIP) == 172 && CXIP_B(dwIP) >= 16 && CXIP_B(dwIP) <= 31) ||
 			                (CXIP_A(dwIP) == 192 && CXIP_B(dwIP) == 168);
-			if (bPrivate)
+			bool bVirt = isVirtualIface(ifa->ifa_name) || !(ifa->ifa_flags & IFF_RUNNING);
+			if (!bVirt)
 			{
-				if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				}
+				else if (!dwPublicIP)
+				{
+					dwPublicIP = dwIP;
+				}
 			}
-			else if (!dwPublicIP)
+			else
 			{
-				dwPublicIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwFallbackPrivateIP || dwFallbackPrivateIP > dwIP) dwFallbackPrivateIP = dwIP;
+				}
+				else if (!dwFallbackPublicIP)
+				{
+					dwFallbackPublicIP = dwIP;
+				}
 			}
 		}
 		::freeifaddrs(ifaddr);
 	}
-	if (!dwPublicIP) dwPublicIP = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
+	if (!dwPrivateIP) dwPrivateIP = dwFallbackPrivateIP;
+	if (!dwPublicIP)  dwPublicIP  = dwFallbackPublicIP;
+	if (!dwPublicIP)  dwPublicIP  = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
 	if (!dwPrivateIP) dwPrivateIP = dwPublicIP;
 	in_addr pubAddr{}, privAddr{};
 	pubAddr.s_addr  = htonl(dwPublicIP);

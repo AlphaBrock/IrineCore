@@ -192,6 +192,8 @@ public:
 			++it;
 		}
 		m_BufferList.clear();
+		m_pBuffer = NULL;
+		m_nSize = 0;
 	}
 
 	void Reserve( size_t nSize ) {		

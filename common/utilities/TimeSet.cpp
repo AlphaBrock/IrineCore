@@ -63,6 +63,12 @@ CTimeSet::CTimeSet(const __time64_t& pTime, bool pIsLocal)
 
 CTimeSet::CTimeSet(const char* szTime, bool pIsLocal)
 {
+	if (!szTime || !szTime[0])
+	{
+		Reset();
+		return;
+	}
+
 	char szYear[5]	= {0,};
 	char szMonth[3]	= {0,};
 	char szDay[3]	= {0,};

@@ -118,6 +118,12 @@ bool CDNFieldManager::AddField(int nChannelID, int nChannelAtt, int nChannelMaxU
 			if (nPermitLevel < 0)
 				g_Log.Log(LogType::_FILELOG, L"Check MapGateTable.ext MapIndex[%d] [_PermitPlayerLevel] Not Found!!!!\n", nMapIdx);
 			
+			if (pFieldData->EnsureWorldLoaded() == false)
+			{
+				SAFE_DELETE(pField);
+				return false;
+			}
+
 			if (pField->Init(nChannelID, nChannelAtt, nChannelMaxUser, nMapIdx, pMap, pFieldData, nPermitLevel) == false)
 			{
 				SAFE_DELETE(pField);

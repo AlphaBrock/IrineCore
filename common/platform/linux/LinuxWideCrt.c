@@ -670,3 +670,331 @@ int swscanf(const wchar_t* s, const wchar_t* fmt, ...)
     va_end(args);
     return r;
 }
+
+// -----------------------------------------------------------------------------
+// MSVC-compatible sscanf_s / swscanf_s
+// Properly consumes the extra buffer-size argument after %s, %c, and %[...]
+// conversions (which otherwise causes a SIGSEGV under #define sscanf_s sscanf).
+// -----------------------------------------------------------------------------
+static int irine_vsscanf_s_impl(const char* src, const char* fmt, int wide_default, va_list ap)
+{
+    if (!src || !fmt) return -1;
+
+    const char* p = src;
+    const char* f = fmt;
+    int assigned = 0;
+
+    while (*f)
+    {
+        if (isspace((unsigned char)*f))
+        {
+            while (isspace((unsigned char)*f)) ++f;
+            while (isspace((unsigned char)*p)) ++p;
+            continue;
+        }
+
+        if (*f != '%')
+        {
+            if (*p != *f) break;
+            ++p;
+            ++f;
+            continue;
+        }
+
+        ++f; // skip '%'
+        if (*f == '%')
+        {
+            if (*p != '%') break;
+            ++p;
+            ++f;
+            continue;
+        }
+
+        int suppress = 0;
+        if (*f == '*') { suppress = 1; ++f; }
+
+        int width = 0;
+        while (*f >= '0' && *f <= '9')
+        {
+            width = width * 10 + (*f - '0');
+            ++f;
+        }
+
+        // Length modifier: 0=default, 1=h, 2=hh, 3=l, 4=ll/I64, 5=z
+        int len_mod = 0;
+        if (f[0] == 'I' && f[1] == '6' && f[2] == '4')
+        {
+            len_mod = 4;
+            f += 3;
+        }
+        else if (f[0] == 'I' && f[1] == '3' && f[2] == '2')
+        {
+            len_mod = 0;
+            f += 3;
+        }
+        else if (*f == 'h')
+        {
+            ++f;
+            if (*f == 'h') { len_mod = 2; ++f; }
+            else { len_mod = 1; }
+        }
+        else if (*f == 'l')
+        {
+            ++f;
+            if (*f == 'l') { len_mod = 4; ++f; }
+            else { len_mod = 3; }
+        }
+        else if (*f == 'z')
+        {
+            len_mod = 5;
+            ++f;
+        }
+
+        char spec = *f;
+        if (!spec) break;
+        ++f;
+
+        if (spec == 'n')
+        {
+            if (!suppress)
+            {
+                int* out = va_arg(ap, int*);
+                if (out) *out = (int)(p - src);
+            }
+            continue;
+        }
+
+        if (spec == 's' || spec == 'S')
+        {
+            while (isspace((unsigned char)*p)) ++p;
+            if (*p == '\0') return assigned > 0 ? assigned : -1;
+
+            int is_wide = (spec == 'S') ? !wide_default : (len_mod == 3 || (wide_default && len_mod != 1));
+            const char* start = p;
+            int count = 0;
+            while (*p && !isspace((unsigned char)*p) && (width == 0 || count < width))
+            {
+                ++p;
+                ++count;
+            }
+            if (count == 0) break;
+
+            if (!suppress)
+            {
+                void* dst = va_arg(ap, void*);
+                unsigned int bufsz = va_arg(ap, unsigned int);
+                if (!dst || bufsz == 0) break;
+                int copy = count;
+                if ((unsigned int)copy >= bufsz) copy = (int)(bufsz - 1);
+                if (is_wide)
+                {
+                    wchar_t* wd = (wchar_t*)dst;
+                    for (int i = 0; i < copy; ++i) wd[i] = (wchar_t)(unsigned char)start[i];
+                    wd[copy] = 0;
+                }
+                else
+                {
+                    char* cd = (char*)dst;
+                    memcpy(cd, start, (size_t)copy);
+                    cd[copy] = '\0';
+                }
+                ++assigned;
+            }
+            continue;
+        }
+
+        if (spec == 'c' || spec == 'C')
+        {
+            if (*p == '\0') return assigned > 0 ? assigned : -1;
+            int is_wide = (spec == 'C') ? !wide_default : (len_mod == 3 || (wide_default && len_mod != 1));
+            int need = (width > 0) ? width : 1;
+            const char* start = p;
+            int count = 0;
+            while (*p && count < need) { ++p; ++count; }
+            if (count < need) break;
+
+            if (!suppress)
+            {
+                void* dst = va_arg(ap, void*);
+                unsigned int bufsz = va_arg(ap, unsigned int);
+                if (!dst || bufsz < (unsigned int)count) break;
+                if (is_wide)
+                {
+                    wchar_t* wd = (wchar_t*)dst;
+                    for (int i = 0; i < count; ++i) wd[i] = (wchar_t)(unsigned char)start[i];
+                }
+                else
+                {
+                    memcpy(dst, start, (size_t)count);
+                }
+                ++assigned;
+            }
+            continue;
+        }
+
+        if (spec == '[')
+        {
+            unsigned char table[256];
+            memset(table, 0, sizeof(table));
+            int invert = 0;
+            if (*f == '^') { invert = 1; ++f; }
+            if (*f == ']') { table[(unsigned char)']'] = 1; ++f; }
+            while (*f && *f != ']')
+            {
+                if (f[1] == '-' && f[2] && f[2] != ']')
+                {
+                    unsigned char lo = (unsigned char)f[0];
+                    unsigned char hi = (unsigned char)f[2];
+                    for (unsigned int ch = lo; ch <= hi; ++ch) table[ch] = 1;
+                    f += 3;
+                }
+                else
+                {
+                    table[(unsigned char)*f] = 1;
+                    ++f;
+                }
+            }
+            if (*f == ']') ++f;
+            if (*p == '\0') return assigned > 0 ? assigned : -1;
+
+            int is_wide = (len_mod == 3 || (wide_default && len_mod != 1));
+            const char* start = p;
+            int count = 0;
+            while (*p && (width == 0 || count < width))
+            {
+                int in_set = table[(unsigned char)*p] ? 1 : 0;
+                if (invert ? in_set : !in_set) break;
+                ++p;
+                ++count;
+            }
+            if (count == 0) break;
+
+            if (!suppress)
+            {
+                void* dst = va_arg(ap, void*);
+                unsigned int bufsz = va_arg(ap, unsigned int);
+                if (!dst || bufsz == 0) break;
+                int copy = count;
+                if ((unsigned int)copy >= bufsz) copy = (int)(bufsz - 1);
+                if (is_wide)
+                {
+                    wchar_t* wd = (wchar_t*)dst;
+                    for (int i = 0; i < copy; ++i) wd[i] = (wchar_t)(unsigned char)start[i];
+                    wd[copy] = 0;
+                }
+                else
+                {
+                    char* cd = (char*)dst;
+                    memcpy(cd, start, (size_t)copy);
+                    cd[copy] = '\0';
+                }
+                ++assigned;
+            }
+            continue;
+        }
+
+        // Numeric / pointer conversions
+        while (isspace((unsigned char)*p)) ++p;
+        if (*p == '\0') return assigned > 0 ? assigned : -1;
+
+        char tmp[128];
+        const char* parse_src = p;
+        if (width > 0)
+        {
+            int lim = (width < (int)sizeof(tmp) - 1) ? width : (int)sizeof(tmp) - 1;
+            int k = 0;
+            while (p[k] && k < lim) { tmp[k] = p[k]; ++k; }
+            tmp[k] = '\0';
+            parse_src = tmp;
+        }
+
+        char* endp = NULL;
+        if (spec == 'd' || spec == 'i')
+        {
+            int base = (spec == 'd') ? 10 : 0;
+            long long val = strtoll(parse_src, &endp, base);
+            if (endp == parse_src) break;
+            p += (endp - parse_src);
+            if (!suppress)
+            {
+                if (len_mod == 2)      { signed char* out = va_arg(ap, signed char*); if (out) *out = (signed char)val; }
+                else if (len_mod == 1) { short* out = va_arg(ap, short*); if (out) *out = (short)val; }
+                else if (len_mod == 3) { long* out = va_arg(ap, long*); if (out) *out = (long)val; }
+                else if (len_mod == 4) { long long* out = va_arg(ap, long long*); if (out) *out = val; }
+                else if (len_mod == 5) { ptrdiff_t* out = va_arg(ap, ptrdiff_t*); if (out) *out = (ptrdiff_t)val; }
+                else                   { int* out = va_arg(ap, int*); if (out) *out = (int)val; }
+                ++assigned;
+            }
+        }
+        else if (spec == 'u' || spec == 'o' || spec == 'x' || spec == 'X')
+        {
+            int base = (spec == 'u') ? 10 : ((spec == 'o') ? 8 : 16);
+            unsigned long long val = strtoull(parse_src, &endp, base);
+            if (endp == parse_src) break;
+            p += (endp - parse_src);
+            if (!suppress)
+            {
+                if (len_mod == 2)      { unsigned char* out = va_arg(ap, unsigned char*); if (out) *out = (unsigned char)val; }
+                else if (len_mod == 1) { unsigned short* out = va_arg(ap, unsigned short*); if (out) *out = (unsigned short)val; }
+                else if (len_mod == 3) { unsigned long* out = va_arg(ap, unsigned long*); if (out) *out = (unsigned long)val; }
+                else if (len_mod == 4) { unsigned long long* out = va_arg(ap, unsigned long long*); if (out) *out = val; }
+                else if (len_mod == 5) { size_t* out = va_arg(ap, size_t*); if (out) *out = (size_t)val; }
+                else                   { unsigned int* out = va_arg(ap, unsigned int*); if (out) *out = (unsigned int)val; }
+                ++assigned;
+            }
+        }
+        else if (spec == 'f' || spec == 'F' || spec == 'e' || spec == 'E' || spec == 'g' || spec == 'G' || spec == 'a' || spec == 'A')
+        {
+            double val = strtod(parse_src, &endp);
+            if (endp == parse_src) break;
+            p += (endp - parse_src);
+            if (!suppress)
+            {
+                if (len_mod == 3 || len_mod == 4) { double* out = va_arg(ap, double*); if (out) *out = val; }
+                else                              { float* out = va_arg(ap, float*); if (out) *out = (float)val; }
+                ++assigned;
+            }
+        }
+        else if (spec == 'p')
+        {
+            unsigned long long val = strtoull(parse_src, &endp, 16);
+            if (endp == parse_src) break;
+            p += (endp - parse_src);
+            if (!suppress)
+            {
+                void** out = va_arg(ap, void**);
+                if (out) *out = (void*)(uintptr_t)val;
+                ++assigned;
+            }
+        }
+        else
+        {
+            break;
+        }
+    }
+
+    return assigned;
+}
+
+int irine_sscanf_s(const char* src, const char* fmt, ...)
+{
+    va_list ap;
+    va_start(ap, fmt);
+    int r = irine_vsscanf_s_impl(src, fmt, 0, ap);
+    va_end(ap);
+    return r;
+}
+
+int irine_swscanf_s(const wchar_t* s, const wchar_t* fmt, ...)
+{
+    if (!s || !fmt) return -1;
+    char ns[4096];
+    char nfmt[512];
+    w2ascii(s, ns, sizeof(ns));
+    w2ascii(fmt, nfmt, sizeof(nfmt));
+    va_list ap;
+    va_start(ap, fmt);
+    int r = irine_vsscanf_s_impl(ns, nfmt, 1, ap);
+    va_end(ap);
+    return r;
+}

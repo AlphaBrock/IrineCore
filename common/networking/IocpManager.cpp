@@ -18,6 +18,7 @@
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <ifaddrs.h>
+#include <net/if.h>
 #include <mutex>
 #include <queue>
 #include <deque>
@@ -77,7 +78,11 @@ struct CIocpManager::LinuxEpollContext
 			return false;
 		}
 		struct epoll_event ev{};
-		ev.events = EPOLLIN;
+		ev.events = EPOLLIN
+#ifdef EPOLLEXCLUSIVE
+		            | EPOLLEXCLUSIVE
+#endif
+		            ;
 		ev.data.ptr = nullptr;
 		::epoll_ctl(epollFd, EPOLL_CTL_ADD, wakeFd, &ev);
 		return true;
@@ -173,7 +178,8 @@ CIocpManager::CIocpManager(void)
 #if !defined(_WIN32)
   m_pLinuxEpoll(nullptr),
 #endif
-  m_WaitThreadCount(0), m_SendIOCount(0), m_pSendThread(NULL), m_hIOCP(INVALID_HANDLE_VALUE)
+  m_WaitThreadCount(0), m_SendIOCount(0), m_pSendThread(NULL), m_hIOCP(INVALID_HANDLE_VALUE),
+  m_nSocketCountMax(0), m_nSocketContextAllocated(0), m_nWorkerThreadCount(0)
 {
 	m_bThreadSwitch = true;
 	m_nAddSendBufSize = 0;
@@ -212,7 +218,11 @@ int CIocpManager::Init(int nSocketCountMax, int nWorkerThreadSize)
 
 	SYSTEM_INFO SysInfo;
 	GetSystemInfo(&SysInfo);
-	int Count = nWorkerThreadSize == 0 ? (SysInfo.dwNumberOfProcessors * 2) + 1 : nWorkerThreadSize;
+	int nDefaultWorkers = static_cast<int>(SysInfo.dwNumberOfProcessors) + 1;
+	if (nDefaultWorkers < 2) nDefaultWorkers = 2;
+	if (nDefaultWorkers > 8) nDefaultWorkers = 8;
+	int Count = nWorkerThreadSize == 0 ? nDefaultWorkers : nWorkerThreadSize;
+	m_nWorkerThreadCount = Count;
 
 	_GetHostIPAddress();
 #ifdef _USE_ACCEPTEX
@@ -224,11 +234,17 @@ int CIocpManager::Init(int nSocketCountMax, int nWorkerThreadSize)
 	if( !CAcceptorEx::CreateInstance( this ) )
 		return -1;
 #else
-	for( int i=0 ; i<nSocketCountMax ; ++i)
+	m_nSocketCountMax = (nSocketCountMax > 0) ? nSocketCountMax : 64;
+	int nInitialPreAlloc = (m_nSocketCountMax < 64) ? m_nSocketCountMax : 64;
+	m_nSocketContextAllocated = 0;
+	for( int i=0 ; i<nInitialPreAlloc ; ++i)
 	{
 		CSocketContext* pSocketContext = new CSocketContext;
 		if (pSocketContext)
+		{
 			m_SocketContexts.push_back(pSocketContext);
+			++m_nSocketContextAllocated;
+		}
 	}
 #endif
 
@@ -816,6 +832,7 @@ int CIocpManager::PostSend(CSocketContext *pSocketContext, TIOContext * pContext
 		DetachSocket(pSocketContext, L"PostSend");
 		return -1;
 	}
+	pContext->mode = IOPOST_SEND;
 	size_t totalLen = static_cast<size_t>(pContext->Len);
 	bool sendErr = false;
 	bool completedNow = false;
@@ -949,6 +966,7 @@ int CIocpManager::PostSend(CSocketContext *pSocketContext)
 		return -1;
 	}
 	TIOContext* pContext = &pSocketContext->m_SendIO;
+	pContext->mode = IOPOST_SEND;
 	size_t totalLen = static_cast<size_t>(pContext->Len);
 	bool sendErr = false;
 	bool completedNow = false;
@@ -1070,6 +1088,15 @@ CSocketContext* CIocpManager::GetSocketContext (int nKey, SOCKET Socket, sockadd
 	CSocketContext *pSocketContext = NULL;
 
 	m_SocketLock.Lock();
+	if (m_SocketContexts.empty() && m_nSocketContextAllocated < m_nSocketCountMax)
+	{
+		CSocketContext* pNewCtx = new (std::nothrow) CSocketContext;
+		if (pNewCtx)
+		{
+			m_SocketContexts.push_back(pNewCtx);
+			++m_nSocketContextAllocated;
+		}
+	}
 	if (!m_SocketContexts.empty()){
 		pSocketContext = m_SocketContexts.front();
 		m_SocketContexts.pop_front();
@@ -1148,9 +1175,13 @@ void CIocpManager::ThreadStop()
 #ifdef _USE_ACCEPTEX
 	int Count = m_uiWorkerThreadCount;
 #else
-	SYSTEM_INFO SysInfo;
-	GetSystemInfo(&SysInfo);
-	int Count = (SysInfo.dwNumberOfProcessors * 2) + 1;
+	int Count = m_nWorkerThreadCount;
+	if (Count <= 0)
+	{
+		SYSTEM_INFO SysInfo;
+		GetSystemInfo(&SysInfo);
+		Count = static_cast<int>(SysInfo.dwNumberOfProcessors) + 1;
+	}
 #endif
 
 	for( int i=0 ; i<Count ; ++i)
@@ -1383,6 +1414,8 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 	CIocpManager *pIOCP = (CIocpManager*)pParam;
 #if !defined(_WIN32)
 	LinuxEpollContext* pEpoll = pIOCP->m_pLinuxEpoll;
+	std::vector<std::pair<TIOContext*, int>> completedSends;
+	completedSends.reserve(8);
 	while (pIOCP->m_bThreadSwitch && pEpoll)
 	{
 		LinuxEpollContext::CustomItem item;
@@ -1433,7 +1466,7 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 
 		pIOCP->IncThreadCount();
 		struct epoll_event ev{};
-		int nReady = ::epoll_wait(pEpoll->epollFd, &ev, 1, 100);
+		int nReady = ::epoll_wait(pEpoll->epollFd, &ev, 1, 500);
 		pIOCP->DecThreadCount();
 
 		if (nReady <= 0)
@@ -1450,7 +1483,7 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 		bool doConnect = false;
 		bool doRecv    = false;
 		bool sendError = false;
-		std::vector<std::pair<TIOContext*, int>> completedSends;
+		completedSends.clear();
 
 		{
 			std::lock_guard<std::mutex> lk(pEpoll->sockMtx);
@@ -1757,29 +1790,62 @@ void CIocpManager::_GetHostIPAddress()
 #if !defined(_WIN32)
 	DWORD dwPrivateIP = 0;
 	DWORD dwPublicIP  = 0;
+	DWORD dwFallbackPrivateIP = 0;
+	DWORD dwFallbackPublicIP  = 0;
+	auto isVirtualIface = [](const char* name) -> bool {
+		if (!name) return true;
+		return strncmp(name, "docker", 6) == 0 ||
+		       strncmp(name, "br-", 3) == 0 ||
+		       strncmp(name, "veth", 4) == 0 ||
+		       strncmp(name, "virbr", 5) == 0 ||
+		       strncmp(name, "cni", 3) == 0 ||
+		       strncmp(name, "flannel", 7) == 0 ||
+		       strncmp(name, "cali", 4) == 0 ||
+		       strncmp(name, "podman", 6) == 0 ||
+		       strncmp(name, "wg", 2) == 0 ||
+		       strncmp(name, "tailscale", 9) == 0;
+	};
 	struct ifaddrs* ifaddr = nullptr;
 	if (::getifaddrs(&ifaddr) == 0)
 	{
 		for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
 		{
 			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+			if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
 			DWORD dwIP = ntohl(reinterpret_cast<struct sockaddr_in*>(ifa->ifa_addr)->sin_addr.s_addr);
 			if (CXIP_A(dwIP) == 127 || dwIP == 0) continue;
 			bool bPrivate = (CXIP_A(dwIP) == 10) ||
 			                (CXIP_A(dwIP) == 172 && CXIP_B(dwIP) >= 16 && CXIP_B(dwIP) <= 31) ||
 			                (CXIP_A(dwIP) == 192 && CXIP_B(dwIP) == 168);
-			if (bPrivate)
+			bool bVirt = isVirtualIface(ifa->ifa_name) || !(ifa->ifa_flags & IFF_RUNNING);
+			if (!bVirt)
 			{
-				if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				}
+				else if (!dwPublicIP)
+				{
+					dwPublicIP = dwIP;
+				}
 			}
-			else if (!dwPublicIP)
+			else
 			{
-				dwPublicIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwFallbackPrivateIP || dwFallbackPrivateIP > dwIP) dwFallbackPrivateIP = dwIP;
+				}
+				else if (!dwFallbackPublicIP)
+				{
+					dwFallbackPublicIP = dwIP;
+				}
 			}
 		}
 		::freeifaddrs(ifaddr);
 	}
-	if (!dwPublicIP) dwPublicIP = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
+	if (!dwPrivateIP) dwPrivateIP = dwFallbackPrivateIP;
+	if (!dwPublicIP)  dwPublicIP  = dwFallbackPublicIP;
+	if (!dwPublicIP)  dwPublicIP  = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
 	if (!dwPrivateIP) dwPrivateIP = dwPublicIP;
 	in_addr pubAddr{}, privAddr{};
 	pubAddr.s_addr  = htonl(dwPublicIP);

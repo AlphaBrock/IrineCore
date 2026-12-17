@@ -23,7 +23,7 @@ $IRINE_MODULES = "static"
 $DISABLED_IRINE_MODULES = ""
 
 # Build auxiliary packaging/patching tools: ON | OFF
-$IRINE_BUILD_TOOLS = "ON"
+$IRINE_BUILD_TOOLS = "OFF"
 
 # Client build options (used by `.\irine.ps1 compiler client`): x64 | Win32
 $IRINE_CLIENT_ARCH = "x64"

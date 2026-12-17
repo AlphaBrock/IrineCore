@@ -16,6 +16,7 @@ services:
     environment:
       ACCEPT_EULA: "${ACCEPT_EULA:-Y}"
       MSSQL_PID: "${MSSQL_PID:-Developer}"
+      MSSQL_MEMORY_LIMIT_MB: "${MSSQL_MEMORY_LIMIT_MB:-2048}"
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-DnCap60!Local2026}"
       DN_APP_USER: "${DN_APP_USER:-DragonNest}"
       DN_APP_PASSWORD: "${DN_APP_PASSWORD:-DnCap60!App2026}"

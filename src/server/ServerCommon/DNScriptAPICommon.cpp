@@ -2002,17 +2002,17 @@ wszMsg = FormatW( L"Query symbol item UserObjID: %d nItemID:%d count:%d exist:%d
 	int api_quest_IncQuestMemo(CDNUserBase* pUser, int nQuestID, char nMemoIndex)
 	{
 		if (!pUser)
-			return LONG_MIN;
+			return INT_MIN;
 
 
 		if (!CHECK_RANGE(nMemoIndex, 1, QUESTMEMOMAX)) {
 			// Quest memo index out of range (1~10)
-			DN_RETURN(LONG_MIN);
+			DN_RETURN(INT_MIN);
 		}
 
 		if (QUESTMEMOREWARDCHECK == nMemoIndex) {
 			// Assigned index cannot be used to prevent infinite quest reward payout
-			DN_RETURN(LONG_MIN);
+			DN_RETURN(INT_MIN);
 		}
 
 		return pUser->GetQuest()->IncQuestMemo(nQuestID, nMemoIndex-1);
@@ -2021,17 +2021,17 @@ wszMsg = FormatW( L"Query symbol item UserObjID: %d nItemID:%d count:%d exist:%d
 	int api_quest_DecQuestMemo(CDNUserBase* pUser, int nQuestID, char nMemoIndex)
 	{
 		if (!pUser)
-			return LONG_MAX;
+			return INT_MAX;
 
 
 		if (!CHECK_RANGE(nMemoIndex, 1, QUESTMEMOMAX)) {
 			// Quest memo index out of range (1~10)
-			DN_RETURN(LONG_MAX);
+			DN_RETURN(INT_MAX);
 		}
 
 		if (QUESTMEMOREWARDCHECK == nMemoIndex) {
 			// Assigned index cannot be used to prevent infinite quest reward payout
-			DN_RETURN(LONG_MAX);
+			DN_RETURN(INT_MAX);
 		}
 
 		return pUser->GetQuest()->DecQuestMemo(nQuestID, nMemoIndex-1);

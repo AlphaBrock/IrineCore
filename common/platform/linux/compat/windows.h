@@ -956,11 +956,13 @@ inline struct tm* _gmtime64(const __time64_t* t) { static thread_local struct tm
 #ifndef gmtime_s
 inline errno_t gmtime_s(struct tm* outTm, const time_t* t) { if (!outTm || !t) return EINVAL; return gmtime_r(t, outTm) ? 0 : EINVAL; }
 #endif
+extern "C" int irine_sscanf_s(const char* src, const char* fmt, ...);
+extern "C" int irine_swscanf_s(const wchar_t* src, const wchar_t* fmt, ...);
 #ifndef sscanf_s
-#define sscanf_s sscanf
+#define sscanf_s irine_sscanf_s
 #endif
 #ifndef swscanf_s
-#define swscanf_s swscanf
+#define swscanf_s irine_swscanf_s
 #endif
 #ifndef vsprintf_s
 inline int vsprintf_s(char* buf, size_t sz, const char* fmt, va_list ap) { return _vsnprintf_s(buf, sz, _TRUNCATE, fmt, ap); }

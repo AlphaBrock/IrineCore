@@ -73,7 +73,7 @@ void CEtRandomDungeon::CreateMazeMask( int nWidth, int nHeight, int nLevel )
 void CEtRandomDungeon::InitializeSeed( int nSeed )
 {
 	if( nSeed > 0 ) m_nSeed = nSeed;
-	else m_nSeed = ::rand()%LONG_MAX;
+	else m_nSeed = ::rand()%INT_MAX;
 
 	srand( m_nSeed );
 }

@@ -13,6 +13,21 @@
 #define new new(_NORMAL_BLOCK,__FILE__,__LINE__)
 #endif
 
+namespace
+{
+	static inline void ResetIOContextHeader(TIOContext* pIO, CSocketContext* pOwner)
+	{
+		memset(static_cast<WSAOVERLAPPED*>(pIO), 0, sizeof(WSAOVERLAPPED));
+		pIO->mode = 0;
+		pIO->Len  = 0;
+#if defined(_USE_ACCEPTEX) || defined(_USE_SENDCONTEXTPOOL)
+		pIO->pSocketContext = pOwner;
+#else
+		(void)pOwner;
+#endif
+	}
+}
+
 #ifdef _USE_SENDCONTEXTPOOL
 TIOContext * CSocketContext::GetSendIO()
 {
@@ -23,6 +38,14 @@ TIOContext * CSocketContext::GetSendIO()
 	{
 		if ((*ii)->Len == 0)
 			return (*ii);
+	}
+	if (m_SendIOList.size() < SENDIOPOOLSIZE)
+	{
+		TIOContext* p = new TIOContext;
+		ResetIOContextHeader(p, this);
+		p->mode = IOPOST_SEND;
+		m_SendIOList.push_back(p);
+		return p;
 	}
 	return NULL;
 }
@@ -77,31 +100,18 @@ void CSocketContext::Clear()
 //	m_lActiveCount = 0;
 //#endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
 #ifdef _USE_SENDCONTEXTPOOL
-	memset(&m_RecvIO, 0, sizeof(TIOContext));
+	ResetIOContextHeader(&m_RecvIO, this);
 
 	m_SendIOLock.Lock();
-	if (m_SendIOList.empty())
+	for (size_t i = 0; i < m_SendIOList.size(); ++i)
 	{
-		for (int i = 0; i < SENDIOPOOLSIZE; i++)
-		{
-			TIOContext * p = new TIOContext;
-			memset(p, 0, sizeof(TIOContext));
-			p->pSocketContext = this;
-			m_SendIOList.push_back(p);
-		}
-	}
-	else
-	{
-		for (int i = 0; i < SENDIOPOOLSIZE; i++)
-		{
-			memset(m_SendIOList[i], 0, sizeof(TIOContext));
-			m_SendIOList[i]->pSocketContext = this;
-		}
+		ResetIOContextHeader(m_SendIOList[i], this);
+		m_SendIOList[i]->mode = IOPOST_SEND;
 	}
 	m_SendIOLock.UnLock();
 #else
-	memset(&m_RecvIO, 0, sizeof(TIOContext));
-	memset(&m_SendIO, 0, sizeof(TIOContext));
+	ResetIOContextHeader(&m_RecvIO, this);
+	ResetIOContextHeader(&m_SendIO, this);
 #endif
 	m_dwKeyParam = 0;
 

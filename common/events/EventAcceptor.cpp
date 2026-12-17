@@ -119,10 +119,15 @@ void EventAcceptor::ProcessEvent(HANDLE*, int) {}
 
 void EventAcceptor::Run()
 {
+	std::vector<struct pollfd> pfds;
+	std::vector<CListenSocket*> sockets;
+	pfds.reserve(8);
+	sockets.reserve(8);
+
 	while (m_bRunning)
 	{
-		std::vector<struct pollfd> pfds;
-		std::vector<CListenSocket*> sockets;
+		pfds.clear();
+		sockets.clear();
 		if (m_wakeFd >= 0)
 		{
 			struct pollfd wfd{};
@@ -150,7 +155,7 @@ void EventAcceptor::Run()
 			continue;
 		}
 
-		int nRet = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 200);
+		int nRet = ::poll(pfds.data(), static_cast<nfds_t>(pfds.size()), 1000);
 		if (nRet <= 0)
 			continue;
 

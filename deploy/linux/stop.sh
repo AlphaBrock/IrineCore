@@ -73,7 +73,7 @@ for srv in "${SERVERS_REVERSE[@]}"; do
     fi
 
     if [[ "${stopped}" -eq 0 ]] && command -v pgrep >/dev/null 2>&1; then
-        for pid in $(pgrep -x "${srv}" 2>/dev/null || true); do
+        for pid in $(pgrep -f "(^|/)${srv}([[:space:]]|$)" 2>/dev/null || true); do
             stop_pid "${srv}" "${pid}"
         done
     fi
