@@ -272,7 +272,7 @@ public:
 	void PopItem( int nItemIndex )
 	{
 		ScopeLock<CSyncLock> Lock(m_Lock, m_bUseLock);
-		if( ( nItemIndex >= ( int )m_vecUsedSlots.size() ) && ( nItemIndex < 0 ) )
+		if( ( nItemIndex >= ( int )m_vecUsedSlots.size() ) || ( nItemIndex < 0 ) )
 		{
 			return;
 		}

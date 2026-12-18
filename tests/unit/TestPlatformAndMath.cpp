@@ -13,6 +13,8 @@
 #endif
 #include "DNTableFile.h"
 #include "Stream.h"
+#include "TimeSet.h"
+#include "MultiSmartPtr.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -21,6 +23,49 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
+
+namespace TestMultiSmartPtrInternal {
+struct DummyFirstPolyBase {
+    int pad = 0x12345678;
+    virtual ~DummyFirstPolyBase() {}
+    virtual int GetPad() const { return pad; }
+};
+
+// Matches CDnWorldProp layout: polymorphic first base + CMultiSmartPtrBase second base
+class DummyMultiProp
+    : public DummyFirstPolyBase
+    , public CMultiSmartPtrBase<DummyMultiProp, 4>
+{
+public:
+    explicit DummyMultiProp(CMultiRoom* pRoom)
+        : CMultiSmartPtrBase<DummyMultiProp, 4>(pRoom)
+    {}
+    virtual ~DummyMultiProp() {}
+    int propTag = 42;
+};
+
+struct DummyVirtualStateA {
+    int stateA = 7;
+    virtual ~DummyVirtualStateA() {}
+};
+
+// Matches CDnActor-style multi-virtual-base layout
+class DummyMultiActor
+    : virtual public CMultiElement
+    , public CMultiSmartPtrBase<DummyMultiActor, 4>
+    , virtual public DummyVirtualStateA
+{
+public:
+    explicit DummyMultiActor(CMultiRoom* pRoom)
+        : CMultiSmartPtrBase<DummyMultiActor, 4>(pRoom)
+    {}
+    virtual ~DummyMultiActor() {}
+    int actorTag = 99;
+};
+} // namespace TestMultiSmartPtrInternal
+
+DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiProp, 4, 8)
+DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiActor, 4, 8)
 
 int RunUnitTests()
 {
@@ -176,6 +221,50 @@ int RunUnitTests()
         DWORD curTick = 0x00000010u;
         DWORD elapsed = (curTick >= oldTick) ? (curTick - oldTick) : (UINT_MAX - oldTick + curTick);
         check(elapsed == 0x1Fu, "32-bit DWORD tick wraparound uses UINT_MAX cleanly on LP64");
+    }
+
+    // 3f. CTimeSet NULL SQL date (0-0-0) must return MSVC sentinel -1 (prevents 0-0-0 2nd password popup)
+    {
+        CTimeSet nullDate(0, 0, 0, 0, 0, 0);
+        CTimeSet validDate(2026, 12, 18, 8, 0, 0);
+        check(nullDate.GetTimeT64_LC() == static_cast<__time64_t>(-1) &&
+              nullDate.GetTimeT64_GM() == static_cast<__time64_t>(-1) &&
+              validDate.GetTimeT64_LC() > 0 && validDate.GetTimeT64_GM() > 0,
+              "CTimeSet returns -1 for all-zero/pre-1970 SQL NULL dates (MSVC CRT parity)");
+    }
+
+    // 3g. CMultiSmartPtrBase multi-inheritance / virtual-base construction safety under Itanium ABI (CDnWorldProp / CDnActor)
+    {
+        CMultiRoom room(1);
+        CMultiSmartPtr<TestMultiSmartPtrInternal::DummyMultiProp> hProp;
+        CMultiSmartPtr<TestMultiSmartPtrInternal::DummyMultiActor> hActor;
+        check(!hProp && static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == NULL,
+              "CMultiSmartPtr default-constructed null handle evaluates safely without dereference");
+        {
+            TestMultiSmartPtrInternal::DummyMultiProp prop(&room);
+            hProp = prop.GetMySmartPtr();
+            check(!(!hProp) &&
+                  static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == &prop &&
+                  hProp.GetRoom() == &room &&
+                  hProp.GetRoomID() == 1 &&
+                  hProp->GetRoom() == &room &&
+                  hProp->propTag == 42 &&
+                  hProp->GetPad() == 0x12345678,
+                  "CMultiSmartPtrBase constructs safely as non-first polymorphic base (CDnWorldProp ABI)");
+
+            TestMultiSmartPtrInternal::DummyMultiActor actor(&room);
+            hActor = actor.GetMySmartPtr();
+            check(!(!hActor) &&
+                  static_cast<TestMultiSmartPtrInternal::DummyMultiActor*>(hActor) == &actor &&
+                  hActor.GetRoom() == &room &&
+                  hActor->GetRoom() == &room &&
+                  hActor->actorTag == 99 &&
+                  hActor->stateA == 7,
+                  "CMultiSmartPtrBase constructs safely with multiple virtual bases (CDnActor ABI)");
+        }
+        check(!hProp && static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == NULL &&
+              !hActor && static_cast<TestMultiSmartPtrInternal::DummyMultiActor*>(hActor) == NULL,
+              "CMultiSmartPtr handles automatically invalidate after object destruction");
     }
 
 #if !defined(_WIN32)

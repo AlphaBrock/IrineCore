@@ -1216,25 +1216,28 @@ int CDNSQLMembership::QueryGetSecondAuthStatus( UINT uiAccountDBID, bool& bSetPW
 	}	
 
 	int	nResult	= ERROR_DB;	// SQL error occurred
-	BYTE cSetPW, cLock;
+	BYTE cSetPW = 0, cLock = 0;
 	TIMESTAMP_STRUCT ResetDate = {0,};
 
 	memset( &m_wszQuery, 0, sizeof(m_wszQuery) );
 
-	swprintf( m_wszQuery, L"{?=CALL dbo.P_GetSecondAuthStatus(%d,?,?)}", uiAccountDBID );
+	swprintf( m_wszQuery, L"{?=CALL dbo.P_GetSecondAuthStatus(%d,?,?,?)}", uiAccountDBID );
 
 	SQLRETURN RetCode = SQLPrepare( m_hstmt, m_wszQuery, SQL_NTSL );
 	if( CheckRetCode(RetCode, L"SQLPrepare") == ERROR_NONE )
 	{
 		int nNo = 1;
-		SQLLEN cblen;
-		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_INTEGER, SQL_INTEGER, sizeof(int),  0, &nResult, sizeof(int),  &cblen );
-		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_TINYINT, SQL_TINYINT, sizeof(char), 0, &cSetPW,  sizeof(char), &cblen );
-		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_BIT,	   SQL_BIT,		sizeof(BYTE), 0, &cLock,   sizeof(BYTE), &cblen );
-		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_C_TIMESTAMP, SQL_TIMESTAMP, sizeof(TIMESTAMP_STRUCT), 0, &ResetDate, sizeof(TIMESTAMP_STRUCT), &cblen);
+		SQLLEN cblen[4] = { 0, 0, 0, 0 };
+		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_INTEGER, SQL_INTEGER, sizeof(int),  0, &nResult, sizeof(int),  &cblen[0] );
+		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_TINYINT, SQL_TINYINT, sizeof(char), 0, &cSetPW,  sizeof(char), &cblen[1] );
+		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_BIT,	   SQL_BIT,		sizeof(BYTE), 0, &cLock,   sizeof(BYTE), &cblen[2] );
+		SQLBindParameter( m_hstmt, nNo++, SQL_PARAM_OUTPUT, SQL_C_TIMESTAMP, SQL_TIMESTAMP, sizeof(TIMESTAMP_STRUCT), 0, &ResetDate, sizeof(TIMESTAMP_STRUCT), &cblen[3]);
 
 		RetCode = SQLExecute(m_hstmt);
 		CheckRetCode( RetCode, L"SQLExecute" );
+
+		if( cblen[3] == SQL_NULL_DATA )
+			memset( &ResetDate, 0, sizeof(ResetDate) );
 	}
 
 	if( nResult == ERROR_NONE )

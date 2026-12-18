@@ -71,7 +71,11 @@ public:
 	T *GetPointer() { return m_pInstance; }
 	operator T*()
 	{
-		if( !m_pInstance->IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
+		if( m_pInstance == NULL )
+		{
+			return NULL;
+		}
+		if( !T::IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
 		{
 			return NULL;
 		}
@@ -79,18 +83,21 @@ public:
 	}
 	bool operator!()
 	{
-		if( !m_pInstance->IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
+		if( m_pInstance == NULL )
 		{
 			return true;
 		}
-		if( !m_pInstance ) return true;
+		if( !T::IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
+		{
+			return true;
+		}
 
 		return false;
 	}
 	T *operator->()
 	{
 #ifdef SMARTPTR_VALID_CHECK
-		if( !m_pInstance->IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
+		if( !T::IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
 		{
 			ASSERT( 0 );
 			// Trigger forced crash
@@ -103,7 +110,7 @@ public:
 	T &operator*()
 	{
 #ifdef SMARTPTR_VALID_CHECK
-		if( !m_pInstance->IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
+		if( !T::IsValidSmartPtr( GetRoomID(), m_nHandle, m_pInstance ) )
 		{
 			ASSERT( 0 );
 			// Trigger forced crash
@@ -234,7 +241,7 @@ public:
 		return true;
 	}
 
-	CMultiSmartPtr< T > &CreateHandle( T *pInstance )
+	CMultiSmartPtr< T > &CreateHandle( T *pInstance, CMultiRoom *pRoom = NULL )
 	{
 		ASSERT( pInstance );
 
@@ -252,7 +259,11 @@ public:
 		nID = m_vecSmartPtrs[ nFreeSlotIndex ].GetID();
 		nID++;
 		nHandle = ( nID << 32 ) + nFreeSlotIndex;
-		m_vecSmartPtrs[ nFreeSlotIndex ] = CMultiSmartPtr< T >( nHandle, pInstance, pInstance->GetRoom() );
+		// Pass pRoom explicitly from CMultiSmartPtrBase so we never dereference the
+		// downcasted T* during base construction (under Itanium C++ ABI on GCC/Clang,
+		// T's vtable/vbase offsets are not installed yet when base constructors run).
+		CMultiRoom *pResolvedRoom = pRoom ? pRoom : pInstance->GetRoom();
+		m_vecSmartPtrs[ nFreeSlotIndex ] = CMultiSmartPtr< T >( nHandle, pInstance, pResolvedRoom );
 		m_vecUsedSlots.push_back( nFreeSlotIndex );
 
 		return m_vecSmartPtrs[ nFreeSlotIndex ];
@@ -268,7 +279,7 @@ public:
 
 		nIndex = hHandle.GetIndex();
 		nID = hHandle.GetID();
-		if( nIndex < static_cast<int>(m_vecSmartPtrs.size()) )
+		if( nIndex >= 0 && nIndex < static_cast<int>(m_vecSmartPtrs.size()) )
 			m_vecSmartPtrs[ nIndex ] = CMultiSmartPtr< T >( nID << 32, 0, hHandle.GetRoom() );
 		Iter = std::find( m_vecUsedSlots.begin(), m_vecUsedSlots.end(), nIndex );
 		if( Iter != m_vecUsedSlots.end() )
@@ -279,13 +290,13 @@ public:
 	}
 	void PopItem( CMultiRoom *pRoom, int nItemIndex )
 	{
-		if( ( nItemIndex >= ( int )m_vecUsedSlots.size() ) && ( nItemIndex < 0 ) )
+		if( ( nItemIndex >= ( int )m_vecUsedSlots.size() ) || ( nItemIndex < 0 ) )
 		{
 			return;
 		}
 		int nIndex = m_vecUsedSlots[ nItemIndex ];
 		_int64 nID = m_vecSmartPtrs[ nIndex ].GetID();
-		if( nIndex < static_cast<int>(m_vecSmartPtrs.size()) )
+		if( nIndex >= 0 && nIndex < static_cast<int>(m_vecSmartPtrs.size()) )
 			m_vecSmartPtrs[ nIndex ] = CMultiSmartPtr< T >( nID << 32, 0, pRoom );
 		m_vecUsedSlots.erase( m_vecUsedSlots.begin() + nItemIndex );
 		m_vecEmptySlots.push_back( nIndex );
@@ -300,7 +311,7 @@ public:
 	{
 		m_uiRoomIndex = pRoom->GetRoomID();
 		Initialize( pRoom );
-		AddToList();
+		AddToList( pRoom );
 	}
 	virtual ~CMultiSmartPtrBase()
 	{
@@ -318,7 +329,11 @@ protected:
 
 public:
 	virtual void Release() { delete this; }
-	void AddToList() { m_MySmartPtr = s_SmartPtrMng[m_uiRoomIndex].CreateHandle( static_cast< T * >( this ) ); }
+	void AddToList( CMultiRoom *pRoom = NULL )
+	{
+		CMultiRoom *pTargetRoom = pRoom ? pRoom : GetRoom();
+		m_MySmartPtr = s_SmartPtrMng[m_uiRoomIndex].CreateHandle( static_cast< T * >( this ), pTargetRoom );
+	}
 	void DeleteFromList() { s_SmartPtrMng[m_uiRoomIndex].DeleteHandle( m_MySmartPtr ); }
 	int GetMyItemIndex() { return s_SmartPtrMng[m_uiRoomIndex].GetItemIndex( m_MySmartPtr ); }
 

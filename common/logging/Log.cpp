@@ -637,10 +637,10 @@ CTimeParamSet::CTimeParamSet(CQueryTimeLog* pQuery, __time64_t& pTime64, TIMESTA
 {
 	CTimeSet TimeChecker(dbtime.year, dbtime.month, dbtime.day, dbtime.hour, dbtime.minute, dbtime.second);
 
-	// NULL date
+	// NULL date — match MSVC _mktime64 sentinel (-1) across Windows and Linux
 	if (!dbtime.year && !dbtime.month && !dbtime.day && !dbtime.hour && !dbtime.minute && !dbtime.second)
 	{
-		pTime64 = TimeChecker.GetTimeT64_LC();
+		pTime64 = static_cast<__time64_t>(-1);
 		m_bValid = true;
 		return;
 	}
