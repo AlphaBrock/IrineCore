@@ -3,7 +3,7 @@
 # Multi-stage Dockerfile (Ubuntu 24.04 LTS Builder -> Runtime Dist in /irinecore/env/dist)
 # Note: Pinned to ubuntu:24.04 (noble) to match Microsoft's msodbcsql18 apt repo.
 # =============================================================================
-FROM ubuntu:25.10 AS builder
+FROM ubuntu:24.04 AS builder
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -36,7 +36,7 @@ RUN cmake -S /src -B /src/build -G Ninja \
 # =============================================================================
 # Runtime Stage (with Microsoft ODBC Driver 18 for SQL Server & healthcheck tools)
 # =============================================================================
-FROM ubuntu:25.10 AS runtime
+FROM ubuntu:24.04 AS runtime
 
 ENV DEBIAN_FRONTEND=noninteractive
 
