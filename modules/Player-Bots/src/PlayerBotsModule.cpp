@@ -371,7 +371,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.matchPlayerPotentials   = (ReadIniInt(L"Gear", L"MatchPlayerPotentials", 1, path) != 0);
     m_config.matchPlayerCashCostumes = (ReadIniInt(L"Gear", L"MatchPlayerCashCostumes", 1, path) != 0);
     m_config.matchPlayerGlyphs       = (ReadIniInt(L"Gear", L"MatchPlayerGlyphs", 1, path) != 0);
-    m_config.matchPlayerTalismans    = (ReadIniInt(L"Gear", L"MatchPlayerTalismans", 1, path) != 0);
+    m_config.matchPlayerTalismans    = (ReadIniInt(L"Gear", L"MatchPlayerTalismans", 0, path) != 0);
 
     // [Skills]
     m_config.syncSkillsToLevel         = (ReadIniInt(L"Skills", L"SyncSkillsToLevel", 1, path) != 0);
