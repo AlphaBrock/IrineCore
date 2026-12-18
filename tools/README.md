@@ -2,7 +2,7 @@
 
 Native x64 command-line utilities for packing Dragon Nest `.pak` archives, creating ready-to-play clients from unpacked `GameRes` folders, generating incremental and full patches, and verifying MD5 checksums.
 
-All tools are built automatically with CMake (`-DIRINE_BUILD_TOOLS=ON`, enabled by default) and installed to `env/dist/tools/`.
+Server builds exclude CLI tools by default (`-DIRINE_BUILD_TOOLS=OFF`). Pass `-DIRINE_BUILD_TOOLS=ON` to CMake to build and install all tools to `env/dist/tools/`.
 
 ---
 

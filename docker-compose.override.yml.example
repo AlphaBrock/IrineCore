@@ -12,8 +12,8 @@
 x-gameres-override: &gameres-override
   volumes:
     # Point to any custom GameRes location on your host (read-only inside containers).
-    #   Linux example   : /srv/dragonnest/GameRes:/irinecore/GameRes:ro
-    #   Windows example : R:/Server/GameRes:/irinecore/GameRes:ro
+    #   Linux example   : /path/to/GameRes:/irinecore/GameRes:ro
+    #   Windows example : ./env/GameRes:/irinecore/GameRes:ro (use forward slashes on Windows)
     - /path/to/your/GameRes:/irinecore/GameRes:ro
 
 services:

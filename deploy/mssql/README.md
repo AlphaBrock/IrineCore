@@ -5,7 +5,7 @@ SQL Server 2022 Docker setup that builds its initialization scripts directly fro
 ## How It Works
 - `Dockerfile`: Multi-stage build using `python:3.12-alpine` + `scripts/build-sql-bundle.py` to assemble `data/sql/base/` into `/opt/dn-init/sql/` inside `mcr.microsoft.com/mssql/server:2022-latest`.
 - `Dockerfile.dockerignore`: Limits Docker build context to `data/sql/base/` and the scripts in `deploy/mssql/scripts/`.
-- `scripts/entrypoint.sh` & `scripts/init-db.sh`: Starts SQL Server, populates all 5 databases on an empty volume (or safely resumes an empty interrupted init), applies any mounted `data/sql/updates/*.sql` scripts on every boot, ensures the `DragonNest` login/roles and required seed rows exist, and unlocks the Docker healthcheck once verified.
+- `scripts/entrypoint.sh` & `scripts/init-db.sh`: Starts SQL Server, populates all 5 databases on an empty volume (or safely resumes an empty interrupted init), applies any mounted `data/sql/updates/*.sql` and enabled `modules/*/data/sql/**/*.sql` migrations on every boot, ensures the `DragonNest` login/roles and required seed rows exist, and unlocks the Docker healthcheck once verified.
 - `scripts/populate-db.ps1`: Populates an existing local, remote, or containerized SQL Server directly from `data/sql/base/` using a temporary working directory.
 
 ## Usage
@@ -36,3 +36,6 @@ cd deploy/mssql
 docker compose down -v
 docker compose up -d --build --wait
 ```
+
+### Creating Player & GM Accounts (Without a Web Registration Page)
+The stack does not bundle a web registration page. To create accounts directly in `DNMembership` using **Navicat**, **SSMS**, **DBeaver**, **Azure Data Studio**, or **`sqlcmd`**, see **[`docs/deployment/ACCOUNT_CREATION.md`](../../docs/deployment/ACCOUNT_CREATION.md)**.

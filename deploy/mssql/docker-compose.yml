@@ -23,6 +23,7 @@ services:
     volumes:
       - irine-mssql-data:/var/opt/mssql
       - ../../data/sql/updates:/opt/dn-init/updates:ro
+      - ../../modules:/opt/dn-init/modules:ro
     healthcheck:
       test:
         [

@@ -9,6 +9,11 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 cd "${ROOT_DIR}"
 
+if [[ ! -f ".env" && -f ".env.example" ]]; then
+    cp ".env.example" ".env"
+    echo "[IrineCore] Created .env from .env.example"
+fi
+
 for svc_dir in deploy/mssql deploy/webserver; do
     if [[ ! -f "${svc_dir}/.env" && -f "${svc_dir}/.env.example" ]]; then
         cp "${svc_dir}/.env.example" "${svc_dir}/.env"
@@ -17,7 +22,7 @@ for svc_dir in deploy/mssql deploy/webserver; do
 done
 
 echo "[IrineCore] Building and starting irine-database and irine-webserver..."
-docker compose up -d --build --wait irine-database irine-webserver
+docker compose up -d --build --wait irine-database irine-webserver "$@"
 
 echo "[IrineCore] Infrastructure stack is populated and healthy."
 echo "  - SQL Server  : 127.0.0.1,1433 (dngsm, dnmembership, dnserverlog, dnstaging, dnworld)"

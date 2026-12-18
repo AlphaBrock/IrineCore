@@ -227,7 +227,7 @@ switch ($Command.ToLowerInvariant()) {
         Push-Location $RootDir
         try {
             switch ($sub) {
-                "up"      { docker compose up -d --build @ExtraArgs }
+                "up"      { & (Join-Path $RootDir "apps\docker\deploy-all.ps1") @ExtraArgs }
                 "down"    { docker compose down @ExtraArgs }
                 "infra"   { & (Join-Path $RootDir "apps\docker\deploy-infra.ps1") @ExtraArgs }
                 "build"   { docker compose build @ExtraArgs }

@@ -167,7 +167,7 @@ cmd_docker() {
     shift || true
     cd "${ROOT_DIR}"
     case "${sub}" in
-        up)      docker compose up -d --build "$@" ;;
+        up)      exec bash "${ROOT_DIR}/apps/docker/deploy-all.sh" "$@" ;;
         down)    docker compose down "$@" ;;
         infra)   exec bash "${ROOT_DIR}/apps/docker/deploy-infra.sh" "$@" ;;
         build)   docker compose build "$@" ;;

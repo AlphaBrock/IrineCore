@@ -8,10 +8,10 @@ Complete end-to-end guide for building, configuring (`GameRes`, ODBC, SQL Server
 
 - **OS**: Ubuntu **22.04 / 24.04 / 26.04 LTS** or Debian **12 / 13** (`x86_64`) — native Linux bare metal, VPS, VM, or WSL2.
 - **CPU / RAM / Disk**:
-  - **Build**: 4+ CPU cores, 4+ GB RAM (8 GB recommended for parallel linking), ~10 GB free for source + `build/`.
-  - **Runtime**: 4+ GB RAM (6–8 GB recommended when running SQL Server + all 7 servers on the same host), ~12 GB free for `GameRes` (~9.1 GB) + logs/backups.
+  - **Build**: 2+ CPU cores, 4+ GB RAM (8 GB recommended for parallel linking with `lld`), ~10 GB free for source + `build/`.
+  - **Runtime**: **1+ CPU core, 4 GB RAM minimum** for all 7 lightweight server daemons (6–8 GB recommended when also hosting SQL Server 2022 on the same machine), ~12 GB free for `GameRes` (~9.1 GB) + logs/backups.
 - **Required packages** (installed automatically by `./irine.sh install`):
-  - `build-essential`, `cmake` (>= 3.20), `ninja-build`, `zlib1g-dev`, `unixodbc`, `unixodbc-dev`, `curl`, `ca-certificates`, `gnupg`
+  - `build-essential`, `cmake` (>= 3.20), `lld`, `ninja-build`, `zlib1g-dev`, `unixodbc`, `unixodbc-dev`, `curl`, `ca-certificates`, `gnupg`
   - **Microsoft ODBC Driver 18 for SQL Server** (`msodbcsql18`) and **SQL Server CLI tools** (`mssql-tools18`: `sqlcmd`, `bcp`)
   - Optional: `docker` + Docker Compose plugin (for containerized SQL Server 2022 + Nginx patch server), `python3` (for `./irine.sh db` and `./irine.sh module`), `ccache` (faster rebuilds).
 
@@ -33,8 +33,8 @@ Run the unified Linux installer:
 
 What `./irine.sh install` does automatically:
 1. Installs Linux build prerequisites via `apt-get` (`build-essential`, `cmake`, `ninja-build`, `unixodbc`, `unixodbc-dev`, `zlib1g-dev`).
-2. Runs `deploy/linux/install-odbc.sh` to add the Microsoft package repository, install **Microsoft ODBC Driver 18 (`msodbcsql18`)** and **`mssql-tools18`** (`sqlcmd`, `bcp`), add `/opt/mssql-tools18/bin` to your shell `PATH`, and verify registration with `odbcinst -q -d`. *(Idempotent: already-installed packages are skipped.)*
-3. Configures and builds all 7 servers, enabled static modules (`Map-Warp`, `Player-Bots`, `examples`), 4 CLI tools, and `irine_tests` in **Release (`x86_64`, `-fshort-wchar`)** using CMake + Ninja.
+2. Runs `deploy/linux/install-odbc.sh` to add the Microsoft package repository, install **Microsoft ODBC Driver 18 (`msodbcsql18`)** and **`mssql-tools18`** (`sqlcmd`, `bcp`), add the tools directory to your shell `PATH`, and verify registration with `odbcinst -q -d`. *(Idempotent: already-installed packages are skipped.)*
+3. Configures and builds all 7 servers, enabled static modules (`Map-Warp`, `Player-Bots`, `examples`), and `irine_tests` in **Release (`x86_64`, `-fshort-wchar`, `-DIRINE_BUILD_TOOLS=OFF`)** using CMake + Ninja. *(Pass `-DIRINE_BUILD_TOOLS=ON` to also build the 4 optional CLI packaging tools.)*
 4. Runs `ctest --test-dir build --output-on-failure`.
 5. Stages everything into `env/dist/` via `cmake --install`:
    ```
@@ -48,8 +48,7 @@ What `./irine.sh install` does automatically:
    ├── DNGameServer64
    ├── config/          (*.ini.dist always updated; *.ini seeded only if absent)
    ├── module/          (module *.ini.dist, *.ini, modules.manifest)
-   ├── systems/         (ChannelInfo.xml)
-   └── tools/           (DnMakeMD5, DnMakeFullPatch, PatchBuilder, DnClientCreator)
+   └── systems/         (ChannelInfo.xml)
    ```
 
 > **Useful installer options:**
@@ -115,8 +114,8 @@ GameRes/
 
 Quick sanity check on your `GameRes` folder:
 ```bash
-ls -la /path/to/GameRes
-find /path/to/GameRes -maxdepth 3 -iname "uistring.xml"
+ls -la <path-to-GameRes>
+find <path-to-GameRes> -maxdepth 3 -iname "uistring.xml"
 ```
 You should see both `MapData` and `Resource`, and `uistring.xml` inside `Resource/uistring/`.
 
@@ -126,20 +125,20 @@ If your `GameRes` lives on a Windows machine and you are deploying to a Linux VP
 
 - **Recommended (`rsync` over SSH — resumable, preserves structure):**
   ```bash
-  # From WSL or Git Bash on Windows (adjust source path as needed):
-  rsync -avh --progress /mnt/r/Server/GameRes/ user@your-linux-host:/srv/irinecore/GameRes/
+  # From WSL or Git Bash on Windows (replace source and destination paths):
+  rsync -avh --progress <source-gameres-dir>/ <user>@<server-ip>:<dest-gameres-dir>/
   ```
 - **Or archive & extract (faster when transferring 115k small files over high-latency links):**
   ```bash
-  # On Windows / WSL:
-  tar -C /mnt/r/Server -cf - GameRes | ssh user@your-linux-host 'mkdir -p /srv/irinecore && tar -C /srv/irinecore -xf -'
+  # On Windows / WSL (from the parent folder containing GameRes/):
+  tar -C <source-parent-dir> -cf - GameRes | ssh <user>@<server-ip> 'mkdir -p <dest-parent-dir> && tar -C <dest-parent-dir> -xf -'
   ```
 - **Permissions on Linux:** ensure the user running IrineCore can read and traverse every directory inside `GameRes`:
   ```bash
-  sudo chown -R "$USER:$USER" /srv/irinecore/GameRes
-  chmod -R a+rX /srv/irinecore/GameRes
+  sudo chown -R "$USER:$USER" <path-to-GameRes>
+  chmod -R a+rX <path-to-GameRes>
   ```
-- **WSL2 performance tip:** If running under WSL2 on Windows, keeping the repo and `GameRes` inside the native Linux `ext4` filesystem (e.g. `~/IrineCore` and `/srv/irinecore/GameRes`) instead of `/mnt/c` or `/mnt/d` makes C++ compilation and `GameRes` startup indexing dramatically faster (avoiding Windows 9p filesystem overhead across 115,000+ files).
+- **WSL2 performance tip:** If running under WSL2 on Windows, keeping the repository and `GameRes` inside the native Linux `ext4` filesystem (rather than Windows-mounted drives) makes C++ compilation and `GameRes` startup indexing dramatically faster by avoiding cross-OS filesystem overhead across 115,000+ files.
 
 ### 3.4 Case Sensitivity on Linux (`ext4` / `xfs`)
 
@@ -159,10 +158,10 @@ Choose whichever layout fits your deployment:
 
 ```bash
 # Either move/copy GameRes into env/dist/GameRes, OR symlink your shared copy:
-ln -s /srv/irinecore/GameRes env/dist/GameRes
+ln -s <path-to-GameRes> env/dist/GameRes
 ```
 
-Then update `[Resource] Path=` in all 6 active `.ini` files (the shipped templates default to `R:\Server\GameRes`):
+Then update `[Resource] Path=` in all 6 active `.ini` files to point to `./GameRes`:
 
 ```bash
 for ini in DNDB.ini DNCash.ini DNLogin.ini DNMaster.ini DNVillage.ini DNGame.ini; do
@@ -170,12 +169,12 @@ for ini in DNDB.ini DNCash.ini DNLogin.ini DNMaster.ini DNVillage.ini DNGame.ini
 done
 ```
 
-#### Option B — Use an absolute Linux path in `env/dist/config/*.ini`
+#### Option B — Use a custom directory path in `env/dist/config/*.ini`
 
-Keep `GameRes` anywhere on disk (e.g. `/srv/irinecore/GameRes`) and set it directly:
+Keep `GameRes` anywhere on disk and set its path directly:
 
 ```bash
-GAMERES_DIR="/srv/irinecore/GameRes"
+GAMERES_DIR="<path-to-GameRes>"
 for ini in DNDB.ini DNCash.ini DNLogin.ini DNMaster.ini DNVillage.ini DNGame.ini; do
     sed -i "s|^Path=.*|Path=${GAMERES_DIR}|" "env/dist/config/${ini}"
 done
@@ -185,12 +184,14 @@ done
 
 #### Option C — Full Docker Compose Stack
 
-Copy `.env.example` to `.env` and set `IRINE_GAMERES_PATH`:
+Copy `.env.example` to `.env` and set `IRINE_GAMERES_PATH` (or place `GameRes` at `./env/GameRes`):
 
 ```bash
 cp .env.example .env
 # Edit .env:
-#   IRINE_GAMERES_PATH=/srv/irinecore/GameRes
+#   IRINE_GAMERES_PATH=<path-to-GameRes>
+#   IRINE_PUBLIC_IP=<your-lan-or-public-ip>
+./irine.sh docker up
 ```
 
 `docker-compose.yml` mounts `IRINE_GAMERES_PATH` read-only at `/irinecore/GameRes` into all 6 resource-reading containers, and `apps/docker/entrypoint.sh` automatically rewrites `[Resource] Path=` in a container-local runtime copy without modifying your host `env/dist/config/*.ini`.
@@ -238,12 +239,23 @@ Apply any new core or enabled-module SQL migrations:
    > **Critical for ODBC Driver 18 on Linux:** Driver 18 encrypts connections by default. Keep `TrustServerCertificate=Yes` unless your SQL Server has a CA-signed TLS certificate trusted by the OS.
 3. Verify connectivity from Linux with `sqlcmd`:
    ```bash
-   /opt/mssql-tools18/bin/sqlcmd -S 127.0.0.1,1433 -U DragonNest -P 'YourStrongPasswordHere' -C -Q "SELECT name FROM sys.databases"
+   sqlcmd -S 127.0.0.1,1433 -U DragonNest -P 'YourStrongPasswordHere' -C -Q "SELECT name FROM sys.databases"
    ```
 4. Apply core + module updates:
    ```bash
    ./irine.sh db update
    ```
+
+### 4.1 Creating Player & GM Accounts (No Web Registration Page)
+
+If you are hosting without a web registration site, create accounts directly in `DNMembership` using **`dbo.P_AddAccount`** via **Navicat**, **SSMS**, **DBeaver**, **Azure Data Studio**, or **`sqlcmd`** — see **[ACCOUNT_CREATION.md](ACCOUNT_CREATION.md)** for full GUI and CLI instructions.
+
+Quick Docker `sqlcmd` example:
+```bash
+docker exec irine-database /opt/mssql-tools18/bin/sqlcmd \
+  -S 127.0.0.1 -U sa -P '<YOUR_SA_PASSWORD>' -C -I -d DNMembership \
+  -Q "DECLARE @id INT, @rc INT; EXEC @rc = dbo.P_AddAccount @nvcAccountName=N'myplayer', @inyAccountLevelCode=0, @inyCharacterCreateLimit=7, @inyCharacterMaxCount=8, @dt2LastLoginDate=NULL, @vchLastLoginIP='127.0.0.1', @intLastSessionID=NULL, @vchJoinIP='127.0.0.1', @inyPublisherCode=0, @inyGenderCode=1, @datBirthDate='2000-01-01', @vchPassphrase='mypass123', @intAccountID=@id OUTPUT; SELECT @rc AS ReturnCode, @id AS AccountID;"
+```
 
 ---
 
@@ -259,7 +271,7 @@ Apply any new core or enabled-module SQL migrations:
 | `DNMasterServer64` | `config/DNMaster.ini` | `8000` (Village), `9000` (Game) | TCP | Internal (`127.0.0.1`) |
 | `DNLoginServer64` | `config/DNLogin.ini` | `7000` (Master), **`14300`** (Client) | TCP | **`14300` Public** |
 | `DNVillageServer64` | `config/DNVillage.ini` | **`14400`** (Client) | TCP | **`14400` Public** |
-| `DNGameServer64` | `config/DNGame.ini` | **`500`** (TCP), **`5100–5101`** (UDP, `OpenCount=2`) | TCP + UDP | **Public** |
+| `DNGameServer64` | `config/DNGame.ini` | **`15000`** (TCP), **`5100`** native / **`15100`** Docker (UDP, `OpenCount=1`) | TCP + UDP | **Public** |
 | SQL Server | `config/odbc.ini` | `1433` | TCP | Internal (`127.0.0.1`) |
 | Patch WebServer | `deploy/webserver/` | `80` | TCP | Optional Public |
 
@@ -282,14 +294,14 @@ Keep all internal server-to-server links (`DB`, `Cash`, `Master`, `Log`, `odbc.i
    PrivateIp=YOUR_PUBLIC_OR_LAN_IP
    PublicIp=YOUR_PUBLIC_OR_LAN_IP
    ```
-   *(Note: `DNGame.ini` defaults to `TcpPort=500`. On Linux, binding ports `< 1024` as a non-root user requires either `sudo setcap cap_net_bind_service=+ep env/dist/DNGameServer64`, running under `systemd` with `AmbientCapabilities=CAP_NET_BIND_SERVICE`, or changing `TcpPort` to an unprivileged port such as `15100`.)*
+   *(Note: If you run behind NAT or Docker, set `IRINE_PUBLIC_IP=<YOUR_PUBLIC_OR_LAN_IP>` in the server environment or `.env` so `DNVillageServer64` and `DNGameServer64` advertise your reachable IP. If you ever change `TcpPort` to a privileged port `< 1024`, Linux requires `CAP_NET_BIND_SERVICE`.)*
 
 Example `ufw` firewall rules (expose only client-facing ports):
 ```bash
 sudo ufw allow 14300/tcp        # DNLoginServer
 sudo ufw allow 14400/tcp        # DNVillageServer
-sudo ufw allow 500/tcp          # DNGameServer TCP (or your chosen TcpPort)
-sudo ufw allow 5100:5109/udp    # DNGameServer UDP (StartPort .. StartPort + OpenCount)
+sudo ufw allow 15000/tcp        # DNGameServer TCP (TcpPort in DNGame.ini)
+sudo ufw allow 5100:5109/udp    # DNGameServer UDP (or 15100:15110/udp in Docker)
 ```
 
 ---
@@ -348,7 +360,7 @@ Template units are provided in `deploy/linux/systemd/irine.target` and `deploy/l
 
 ```bash
 sudo cp deploy/linux/systemd/irine.target deploy/linux/systemd/irine@.service /etc/systemd/system/
-# Edit User=, WorkingDirectory=, and ExecStart= in /etc/systemd/system/irine@.service if not using /opt/irinecore
+# Update User=, WorkingDirectory=, and ExecStart= in /etc/systemd/system/irine@.service to match your <install-dir>/env/dist path
 sudo systemctl daemon-reload
 for srv in DNLogServer64 DNDBServer64 DNCashServer64 DNMasterServer64 DNLoginServer64 DNVillageServer64 DNGameServer64; do
     sudo systemctl enable "irine@${srv}.service"
@@ -365,7 +377,7 @@ sudo systemctl start irine.target
 | `$'\r': command not found` or `set: pipefail\r: invalid option name` | Shell script saved with Windows CRLF endings | `sed -i 's/\r$//' irine.sh apps/*/*.sh deploy/linux/*.sh scripts/*.sh` |
 | `Microsoft ODBC Driver 18` not found / `IM002` | `msodbcsql18` not installed or not registered | Run `bash deploy/linux/install-odbc.sh` and verify `odbcinst -q -d` |
 | SQL login fails with TLS/SSL certificate error | ODBC Driver 18 defaults to encrypted TLS | Ensure `Encrypt=Optional` and `TrustServerCertificate=Yes` in `env/dist/config/odbc.ini` |
-| `UI XML String File Load Failed : [uistring.xml]` | `[Resource] Path=` still points to `R:\Server\GameRes` or `GameRes` is missing `Resource/uistring/uistring.xml` | Verify `GameRes/Resource/uistring/uistring.xml` exists and update `Path=` in all 6 `env/dist/config/DN*.ini` files |
-| `DNGameServer64` fails to bind TCP port `500` (`Permission denied`) | Linux restricts ports `< 1024` for non-root users | Run `sudo setcap cap_net_bind_service=+ep env/dist/DNGameServer64`, or change `TcpPort=` in `DNGame.ini` to `>= 1024` |
+| `UI XML String File Load Failed : [uistring.xml]` | `[Resource] Path=` is misconfigured or `GameRes` is missing `Resource/uistring/uistring.xml` | Verify `GameRes/Resource/uistring/uistring.xml` exists and update `Path=` in all 6 `env/dist/config/DN*.ini` files |
+| `DNGameServer64` fails to bind TCP port `< 1024` (`Permission denied`) | Linux restricts privileged ports `< 1024` for non-root users | Keep `TcpPort=15000` (default >= 1024) in `DNGame.ini`, or grant `sudo setcap cap_net_bind_service=+ep env/dist/DNGameServer64` |
 | `Too many open files` under load | Default Linux `ulimit -n` (1024) is too low | Set `ulimit -n 65535` (or configure `LimitNOFILE=65535` in systemd / `/etc/security/limits.conf`) |
 | `DNLogServer64` exits immediately with `CreateDB Fail` | SQL Server is not running on `127.0.0.1:1433`, or `odbc.ini` credentials/database name mismatch | Start SQL Server (`./irine.sh docker infra`) and verify `[DNLog] Database=dnserverlog` in `env/dist/config/odbc.ini` |

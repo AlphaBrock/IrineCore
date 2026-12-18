@@ -70,7 +70,9 @@ Or if dependencies and Microsoft ODBC Driver 18 are already installed:
 ./apps/compiler/compile.sh
 ```
 
-`cmake --install` stages binaries, `config/` (from `apps/template/config/`), `systems/` (from `apps/template/System/`), and enabled `module/*.ini` files into `env/dist/`.
+`cmake --install` stages all 7 server binaries, `config/` (from `apps/template/Config/`), `systems/` (from `apps/template/System/`), and enabled `module/*.ini` files into `env/dist/`.
+
+> **Packaging & Patching Tools (`tools/`):** Server builds exclude CLI tools by default (`-DIRINE_BUILD_TOOLS=OFF`) for faster, lighter builds. Pass `-DIRINE_BUILD_TOOLS=ON` when you also want to build `DnClientCreator`, `PatchBuilder`, `DnMakeFullPatch`, and `DnMakeMD5` (see [`tools/README.md`](../../tools/README.md)).
 
 ### Disabling Modules at Build Time
 ```powershell
@@ -92,10 +94,23 @@ Start SQL Server 2022 (auto-populated directly from `data/sql/base/` + `data/sql
 ./apps/docker/deploy-infra.sh
 ```
 
-Or run the entire 9-container stack (MSSQL + Nginx + all 7 Linux servers) via Docker Compose:
+Or run the entire 9-container stack (MSSQL + Nginx + all 7 Linux servers) via Docker Compose on **Linux or Windows (Docker Desktop)**:
 ```bash
-docker compose up -d --build
+# Linux (auto-creates .env and host bind-mount folders before starting)
+./irine.sh docker up
+# or: ./apps/docker/deploy-all.sh
 ```
+```powershell
+# Windows PowerShell (Docker Desktop with WSL2 backend)
+.\irine.ps1 docker up
+# or: .\apps\docker\deploy-all.ps1
+```
+
+> **Cross-Platform Docker Notes (Linux & Windows):**
+> - **Auto-seeded configs**: On a fresh clone where `env/dist/{config,module,systems}` is empty, `apps/docker/entrypoint.sh` automatically seeds missing templates from `/irinecore/defaults/` without overwriting any host edits you make later.
+> - **Windows line endings (CRLF)**: Config files (`DN*.ini`, `odbc.ini`, `module/*.ini`) mounted from Windows hosts are automatically stripped of `\r` inside a container-local runtime directory (`/tmp/irine-run`), so editing `.ini` files in Windows editors never breaks Linux containers.
+> - **Public/LAN IP & Ports**: Set `IRINE_PUBLIC_IP` (for LAN/VPS clients), `IRINE_GAME_TCP_PORT` (default `15000`), `IRINE_GAME_UDP_START_PORT` (default `15100`), and `MSSQL_MEMORY_LIMIT_MB` (default `2048`) in `.env`. Both `DNVillageServer64` and `DNGameServer64` read `IRINE_PUBLIC_IP` natively so clients receive the reachable host IP instead of an internal Docker bridge address.
+> - **Logs**: All container server logs (`./log`, `./Log`, `./logs`) are consolidated into the host-mounted `./env/dist/logs` directory.
 
 ### Overriding `GameRes` Location in Docker
 
@@ -105,20 +120,38 @@ You can override the host `GameRes` location in any of three ways:
 
 1. **Via `.env` (recommended)** — copy `.env.example` to `.env` (gitignored) and set `IRINE_GAMERES_PATH`:
    ```dotenv
-   # Linux
-   IRINE_GAMERES_PATH=/srv/irinecore/GameRes
-   # Windows
-   IRINE_GAMERES_PATH=R:/Server/GameRes
+   # Default relative path (works on both Linux and Windows)
+   IRINE_GAMERES_PATH=./env/GameRes
+   # Or any custom host path (use forward slashes on Windows Docker Desktop)
+   IRINE_GAMERES_PATH=<path-to-GameRes>
    ```
 2. **Via `docker-compose.override.yml`** — copy `docker-compose.override.yml.example` to `docker-compose.override.yml` (gitignored) and edit the host mount path under `x-gameres-override`.
 3. **Inline per command**:
    ```bash
-   IRINE_GAMERES_PATH=/srv/irinecore/GameRes docker compose up -d --build
+   IRINE_GAMERES_PATH=<path-to-GameRes> docker compose up -d --build
    ```
 
 To populate an existing local or remote SQL Server on Windows without Docker:
 ```powershell
 .\deploy\mssql\scripts\populate-db.ps1 -Server "127.0.0.1,1433"
+```
+
+## 2.5 Creating Accounts (Without a Web Registration Page)
+
+The bundled Nginx server only hosts launcher/patch files. To create normal player or GM accounts directly in SQL Server using **Navicat**, **SSMS**, **DBeaver**, **Azure Data Studio**, or **`sqlcmd`**, see the complete step-by-step **[Account Creation Guide](ACCOUNT_CREATION.md)**.
+
+Quick SQL snippet (run against **`DNMembership`**):
+```sql
+DECLARE @AccountID INT, @Ret INT;
+EXEC @Ret = dbo.P_AddAccount
+    @nvcAccountName = N'myplayer', @inyAccountLevelCode = 0, -- 0=Player, 99=QA/GM
+    @inyCharacterCreateLimit = 7, @inyCharacterMaxCount = 8,
+    @dt2LastLoginDate = NULL, @vchLastLoginIP = '127.0.0.1',
+    @intLastSessionID = NULL, @vchJoinIP = '127.0.0.1',
+    @inyPublisherCode = 0, @inyGenderCode = 1, @datBirthDate = '2000-01-01',
+    @vchPassphrase = 'mypass123', -- max 12 chars
+    @intAccountID = @AccountID OUTPUT;
+SELECT @Ret AS ReturnCode, @AccountID AS AccountID;
 ```
 
 ## 3. Launching Native Servers (Without Docker)
