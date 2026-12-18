@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "ServerConsole.h"
 #include "FireWall.h"
 #include "IniFile.h"
 #include "DNIocpManager.h"
@@ -142,7 +143,7 @@ error:
 bool LoadConfig(int argc, TCHAR * argv[])
 {
 	
-	memset(&g_Config, 0, sizeof(TGameConfig));
+	g_Config = TGameConfig();
 
 	WCHAR wszBuf[128] = { 0, }, wszStr[64] = { 0, };
 	char szData[128] = { 0, };
@@ -349,6 +350,8 @@ bool LoadNpcQuest()
 			nColor = _RED;
 		}
 		g_Log.Log(LogType::_FILELOG, L"Talk_Npc...Size : %d\n", (int)FileList.size());
+		if (pLuaState)
+			lua_gc(pLuaState, LUA_GCCOLLECT, 0);
 	}
 
 	return true;
@@ -508,14 +511,6 @@ bool InitApp(int argc, TCHAR * argv[])
 	g_Log.Log(LogType::_FILELOG, L"RUDP GameServer Start ThreadCount : %d\n", g_pGameServerManager->GetThreadCount() );
 
 	if (g_Config.nIocpMax <= 0) g_Config.nIocpMax = 100;
-
-#ifdef _FINAL_BUILD
-	if (g_Config.nIocpMax < 2000)
-	{
-		g_Config.nIocpMax = 2000;
-		g_Log.Log(LogType::_FILELOG, L"Iocp Initialize NeedMore socket check serverStruct.xml\r\n");
-	}
-#endif
 
 	if (g_pIocpManager->Init(g_Config.nIocpMax, (2)) < 0){
 		g_Log.Log(LogType::_FILELOG,L"Iocp Initialize Fail\r\n");
@@ -807,8 +802,7 @@ int _tmain(int argc, TCHAR* argv[])
 		}
 #endif // #if defined( _FINAL_BUILD )
 
-		printf("CMD>");
-		(fgets(szCmd, sizeof(szCmd), stdin) ? (szCmd[strcspn(szCmd, "\r\n")] = '\0') : (szCmd[0] = '\0'));
+		if (!Irine::ServerConsole::ReadCommand(szCmd, sizeof(szCmd))) break;
 	}
 
 	Irine::Modules::ModuleRegistry::Instance().NotifyServerShutdown();

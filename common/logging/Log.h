@@ -177,14 +177,7 @@ public:
 class CLog
 {
 protected:
-#if defined( PRE_DELETE_LOGLOCK )
-#else
 	CSyncLock m_LogLock;
-#endif // #if defined( PRE_DELETE_LOGLOCK )
-
-#if defined (_DBSERVER) || defined (_CASHSERVER)
-	CSyncLock m_LogLock;
-#endif
 
 	WCHAR m_wszFileName[256];
 	WCHAR m_wszDirName[256];

@@ -816,14 +816,14 @@ int	CDNUserQuest::IncQuestMemo(int nQuestID, char nMemoIndex)
 
 	if(!CHECK_LIMIT(nMemoIndex, QUESTMEMOMAX)) {
 		// Quest memo index out of range
-		DN_RETURN(LONG_MIN);
+		DN_RETURN(INT_MIN);
 	}
 
 	int nSlot = _FindPlayingQuest(nQuestID);
 	if( nSlot < 0  )
 	{
 		// Quest not found.
-		DN_RETURN(LONG_MIN);
+		DN_RETURN(INT_MIN);
 	}
 
 	// Increase quest memo
@@ -846,14 +846,14 @@ int	CDNUserQuest::DecQuestMemo(int nQuestID, char nMemoIndex)
 
 	if(!CHECK_LIMIT(nMemoIndex, QUESTMEMOMAX)) {
 		// Quest memo index out of range
-		DN_RETURN(LONG_MAX);
+		DN_RETURN(INT_MAX);
 	}
 
 	int nSlot = _FindPlayingQuest(nQuestID);
 	if( nSlot < 0  )
 	{
 		// Quest not found.
-		DN_RETURN(LONG_MAX);
+		DN_RETURN(INT_MAX);
 	}
 
 	// Decrease quest memo

@@ -63,13 +63,16 @@ bool CDNGameServerManager::InitializeRUDP()
 
 void CDNGameServerManager::CalcOpenCount(int nProcessorCount, int nCreateCount, int nCreateIndex, int &nOpenCount, int &nStartAffinityCount, int &nBackLoaderIndex)
 {
-	int nDivine = nProcessorCount/(nCreateCount == 0 ? 1 : nCreateCount);
-	//int nOpenMinus = nDivine > 4 ? 2 : 1;
+	if (nProcessorCount < 1) nProcessorCount = 1;
+	int nDivisor = (nCreateCount <= 0) ? 1 : nCreateCount;
+	int nDivine = nProcessorCount / nDivisor;
+	if (nDivine < 1) nDivine = 1;
 	int nOpenMinus = 1;
 
 	nOpenCount = (nDivine - nOpenMinus) <= 0 ? 1 : nDivine - nOpenMinus;
-	nStartAffinityCount = nDivine * nCreateIndex;
-	nBackLoaderIndex = (nDivine * (nCreateIndex + 1)) - nOpenMinus;
+	nStartAffinityCount = (nDivine * nCreateIndex) % nProcessorCount;
+	nBackLoaderIndex = ((nDivine * (nCreateIndex + 1)) - nOpenMinus) % nProcessorCount;
+	if (nBackLoaderIndex < 0) nBackLoaderIndex = 0;
 }
 
 void CDNGameServerManager::PreOpenGameServer()
@@ -111,7 +114,8 @@ bool CDNGameServerManager::StartGameServer(USHORT nBeginAcceptPort, const char *
 	if (!g_pBackLoader)	
 		return false;
 	
-	if( !g_pBackLoader->SetThreadAffinityMask( 1 << nBackLoaderAffinityIndex ) )
+	DWORD_PTR dwBackLoaderMask = static_cast<DWORD_PTR>(1) << (nBackLoaderAffinityIndex % (sizeof(DWORD_PTR) * 8));
+	if( !g_pBackLoader->SetThreadAffinityMask( static_cast<DWORD>(dwBackLoaderMask) ) )
 	{
 		std::cout << "SetThreadAffinityMask() Failed!!!" << std::endl;
 		return false;

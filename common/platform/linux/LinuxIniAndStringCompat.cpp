@@ -8,6 +8,7 @@
 #endif
 
 #include "../Platform.h"
+#include <windows.h>
 #include <sys/stat.h>
 #include <strings.h>
 #include <fstream>
@@ -25,7 +26,16 @@ int MultiByteToWideChar(UINT /*CodePage*/, DWORD /*dwFlags*/, LPCSTR lpMultiByte
     std::wstring w = Irine::Platform::Utf8ToWide(lpMultiByteStr, nulTerm ? -1 : cbMultiByte);
     int needed = static_cast<int>(w.size()) + (nulTerm ? 1 : 0);
     if (cchWideChar == 0 || !lpWideCharStr) return needed;
-    if (cchWideChar < needed) return 0;
+    if (cchWideChar < needed)
+    {
+        // Match Win32 MultiByteToWideChar: copy as many WCHARs as fit into the buffer
+        // before setting ERROR_INSUFFICIENT_BUFFER and returning 0 (legacy callers
+        // sometimes pass str.size() instead of _countof(buf) with cbMultiByte == -1).
+        const size_t copyCount = std::min<size_t>(w.size(), static_cast<size_t>(cchWideChar));
+        for (size_t i = 0; i < copyCount; ++i) lpWideCharStr[i] = w[i];
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
     for (size_t i = 0; i < w.size(); ++i) lpWideCharStr[i] = w[i];
     if (nulTerm) lpWideCharStr[w.size()] = 0;
     return needed;
@@ -39,7 +49,13 @@ int WideCharToMultiByte(UINT /*CodePage*/, DWORD /*dwFlags*/, LPCWSTR lpWideChar
     std::string u8 = Irine::Platform::WideToUtf8(lpWideCharStr, nulTerm ? -1 : cchWideChar);
     int needed = static_cast<int>(u8.size()) + (nulTerm ? 1 : 0);
     if (cbMultiByte == 0 || !lpMultiByteStr) return needed;
-    if (cbMultiByte < needed) return 0;
+    if (cbMultiByte < needed)
+    {
+        const size_t copyCount = std::min<size_t>(u8.size(), static_cast<size_t>(cbMultiByte));
+        std::memcpy(lpMultiByteStr, u8.data(), copyCount);
+        SetLastError(ERROR_INSUFFICIENT_BUFFER);
+        return 0;
+    }
     std::memcpy(lpMultiByteStr, u8.data(), u8.size());
     if (nulTerm) lpMultiByteStr[u8.size()] = '\0';
     return needed;
@@ -207,7 +223,7 @@ DWORD GetPrivateProfileStringW(
     };
     if (!lpAppName || !lpKeyName || !lpFileName) return copyOut(defStr);
 
-    std::string path = Irine::Platform::NormalizePath(Irine::Platform::WideToUtf8(lpFileName));
+    std::string path = Irine::Platform::ResolveCaseInsensitivePath(Irine::Platform::WideToUtf8(lpFileName), false);
     std::ifstream ifs(path, std::ios::binary);
     if (!ifs) return copyOut(defStr);
 

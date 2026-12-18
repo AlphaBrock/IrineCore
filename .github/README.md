@@ -38,7 +38,8 @@ Here are the main points we focus on:
 
 IrineCore isolates gameplay extensions as standalone static libraries under `modules/`. Each module contains its own `CMakeLists.txt`, `src/`, default configuration template under `modules/<ModuleName>/modules/<ModuleName>.ini` (installed into `env/dist/module/`), and optional `resource/` and `data/` folders:
 
-- **`Player-Bots`**: Autonomous AI party companions for Hard, Master, and Abyss dungeons and Nests (excluded on Easy and Normal stages).
+- **`Map-Warp`**: Smart Zone-Map NPC & Portal warping with full server-authoritative collision, navmesh height, and combat checks.
+- **`Player-Bots`**: Autonomous AI party companions for Hard, Master, and Abyss dungeons and Nests (excluded on Easy and Normal stages; Cap 60 compliant with matching cash costumes and weapons).
 
 ## Installation
 
@@ -66,10 +67,21 @@ IrineCore isolates gameplay extensions as standalone static libraries under `mod
 ./scripts/server.sh start
 ```
 
-**Full Docker Compose Cluster (MSSQL + Patch WebServer + 7 Game Servers):**
+**Full Docker Compose Cluster (MSSQL + Patch WebServer + 7 Game Servers — Linux & Windows):**
 ```bash
-docker compose up -d --build
+# Linux
+./irine.sh docker up
 ```
+```powershell
+# Windows (Docker Desktop)
+.\irine.ps1 docker up
+```
+
+### Documentation
+- **Linux Setup & `GameRes` Guide**: [`docs/deployment/LINUX_SETUP.md`](../docs/deployment/LINUX_SETUP.md)
+- **Deployment & Docker Guide**: [`docs/deployment/DEPLOYMENT_GUIDE.md`](../docs/deployment/DEPLOYMENT_GUIDE.md)
+- **Account Creation Guide (Navicat, SSMS, DBeaver, `sqlcmd`)**: [`docs/deployment/ACCOUNT_CREATION.md`](../docs/deployment/ACCOUNT_CREATION.md)
+- **Cross-Platform Architecture**: [`docs/cross-platform/PLATFORM_COMPATIBILITY.md`](../docs/cross-platform/PLATFORM_COMPATIBILITY.md)
 
 ### 3. Build Windows-Only Client & Launcher (`src/client/`)
 > `DragonNest.exe` and `DnLauncher.exe` are **Windows** targets supporting native **x64** (default) and legacy **Win32**, requiring Visual Studio (C++ + Static MFC toolset) and Microsoft DirectX SDK (June 2010).
@@ -85,13 +97,12 @@ env/dist/
 ├── config/            # Server .ini & .dat files
 ├── module/            # Auto-discovered module configs + modules.manifest
 ├── systems/           # ChannelInfo.xml
-├── tools/             # DnClientCreator, PatchBuilder, DnMakeFullPatch, DnMakeMD5
 ├── <server-binaries>  # DNLogServer64 .. DNGameServer64
 └── <dlls>             # Runtime dynamic libraries (if any)
 ```
 
 ### Packaging & Patching Tools (`tools/`)
-See [`tools/README.md`](../tools/README.md) for usage examples of `DnClientCreator` (packs unpacked `GameRes` folders into split `ResourceXX.pak` client builds), `PatchBuilder`, `DnMakeFullPatch`, and `DnMakeMD5`.
+Server builds exclude CLI tools by default (`-DIRINE_BUILD_TOOLS=OFF`). Pass `-DIRINE_BUILD_TOOLS=ON` to build and install them into `env/dist/tools/`. See [`tools/README.md`](../tools/README.md) for usage examples of `DnClientCreator` (packs unpacked `GameRes` folders into split `ResourceXX.pak` client builds), `PatchBuilder`, `DnMakeFullPatch`, and `DnMakeMD5`.
 
 ## Community & Support
 

@@ -2,9 +2,9 @@
 GameID=1
 PreLoad=0
 
-OpenCount=2
+OpenCount=1
 StartPort=5100
-TcpPort=500
+TcpPort=15000
 
 IocpMax=2000
 

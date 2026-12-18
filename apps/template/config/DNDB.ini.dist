@@ -1,5 +1,5 @@
 [Info]
-ThreadMax = 1
+ThreadMax = 2
 
 [Connection]
 AcceptPort = 2600

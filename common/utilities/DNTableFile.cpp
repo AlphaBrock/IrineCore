@@ -3,16 +3,19 @@
 #include "DNTableFile.h"
 #include "Stream.h"
 #include "SundriesFunc.h"
+#include <algorithm>
+#include <cstring>
+#include <unordered_set>
 #include <boost/algorithm/string.hpp>
 
 CDNTableFile::CDNTableFile()
-: m_nFieldCount(0), m_iDataCount(0), m_pmStringItemID(NULL), m_pmIntItemID(NULL), m_pmFloatItemID(NULL), m_bDontUseItemIDData( false )
+: m_nFieldCount(0), m_iDataCount(0), m_bDontUseItemIDData( false )
 {
 	_Reset();
 }
 
 CDNTableFile::CDNTableFile( const char *szFileName )
-: m_nFieldCount(0), m_iDataCount(0), m_pmStringItemID(NULL), m_pmIntItemID(NULL), m_pmFloatItemID(NULL), m_bDontUseItemIDData( false )
+: m_nFieldCount(0), m_iDataCount(0), m_bDontUseItemIDData( false )
 {
 	_Reset();
 }
@@ -25,31 +28,96 @@ CDNTableFile::~CDNTableFile()
 void CDNTableFile::_Reset()
 {
 	SAFE_DELETE_VEC( m_vCellRepository );
-	m_mItemIDStartCellIndex.clear();
+	m_vItemIDStartCellIndex.clear();
+	m_vItemIDStartCellIndex.shrink_to_fit();
 	m_vLabel.clear();
+	m_vFieldType.clear();
 	m_mFieldNameFieldIndex.clear();
 	m_StringPool.Clear();
 	m_vItemID.clear();
+	m_vItemID.shrink_to_fit();
 
-	for( int i=0; i<m_nFieldCount; i++ ) 
+	for( size_t i=0; i<m_vStringItemID.size(); i++ )
 	{
-		if( m_pmStringItemID ) 
-			SAFE_DELETE_VEC( m_pmStringItemID[i] );
-		if( m_pmIntItemID ) 
-			SAFE_DELETE_VEC( m_pmIntItemID[i] );
-		if( m_pmFloatItemID ) 
-			SAFE_DELETE_VEC( m_pmFloatItemID[i] );
+		delete m_vStringItemID[i];
 	}
-	
-	SAFE_DELETEA( m_pmStringItemID );
-	SAFE_DELETEA( m_pmIntItemID );
-	SAFE_DELETEA( m_pmFloatItemID );
+	m_vStringItemID.clear();
+
+	for( size_t i=0; i<m_vIntItemID.size(); i++ )
+	{
+		delete m_vIntItemID[i];
+	}
+	m_vIntItemID.clear();
 
 	m_nFieldCount = 0;
 	m_iDataCount = 0;
 
 	m_bAutoUnload = false;
 	m_fHoldingTime = 0.0f;
+}
+
+void CDNTableFile::_FinalizeIndex()
+{
+	if( !m_vItemIDStartCellIndex.empty() )
+	{
+		std::sort( m_vItemIDStartCellIndex.begin(), m_vItemIDStartCellIndex.end(),
+			[]( const std::pair<int, int>& a, const std::pair<int, int>& b )
+			{
+				if( a.first != b.first ) return a.first < b.first;
+				return a.second < b.second;
+			} );
+
+		size_t writeIdx = 0;
+		bool bHasDuplicates = false;
+		for( size_t i = 0; i < m_vItemIDStartCellIndex.size(); ++i )
+		{
+			if( writeIdx == 0 || m_vItemIDStartCellIndex[i].first != m_vItemIDStartCellIndex[writeIdx - 1].first )
+			{
+				m_vItemIDStartCellIndex[writeIdx++] = m_vItemIDStartCellIndex[i];
+			}
+			else
+			{
+				bHasDuplicates = true;
+			}
+		}
+		m_vItemIDStartCellIndex.resize( writeIdx );
+
+		if( bHasDuplicates )
+		{
+			std::unordered_set<int> seen;
+			seen.reserve( m_vItemIDStartCellIndex.size() );
+			size_t idWrite = 0;
+			for( size_t i = 0; i < m_vItemID.size(); ++i )
+			{
+				if( seen.insert( m_vItemID[i] ).second )
+				{
+					m_vItemID[idWrite++] = m_vItemID[i];
+				}
+			}
+			m_vItemID.resize( idWrite );
+		}
+	}
+
+	m_vItemIDStartCellIndex.shrink_to_fit();
+	m_vItemID.shrink_to_fit();
+	m_vCellRepository.shrink_to_fit();
+
+	for( size_t i = 0; i < m_vIntItemID.size(); ++i )
+	{
+		if( m_vIntItemID[i] )
+		{
+			for( TDIntItemID::iterator it = m_vIntItemID[i]->begin(); it != m_vIntItemID[i]->end(); ++it )
+				it->second.shrink_to_fit();
+		}
+	}
+	for( size_t i = 0; i < m_vStringItemID.size(); ++i )
+	{
+		if( m_vStringItemID[i] )
+		{
+			for( TDStringItemID::iterator it = m_vStringItemID[i]->begin(); it != m_vStringItemID[i]->end(); ++it )
+				it->second.shrink_to_fit();
+		}
+	}
 }
 
 bool CDNTableFile::SetGenerationInverseLabel( char* pszStr )
@@ -78,7 +146,10 @@ bool CDNTableFile::SetGenerationInverseLabel( char* pszStr )
 bool CDNTableFile::Load( const char* pszFileName, bool bResetData/*=true*/ )
 {
 	CFileStream Stream( pszFileName );
-	return _Load( &Stream, bResetData );
+	if( !_Load( &Stream, bResetData ) )
+		return false;
+	_FinalizeIndex();
+	return true;
 }
 
 bool CDNTableFile::Load( std::vector<CStream*>& VecStream, bool bDontUseItemIDData )
@@ -107,7 +178,9 @@ bool CDNTableFile::Load( std::vector<CStream*>& VecStream, bool bDontUseItemIDDa
 		iDataCount += iTemp;
 	}
 
-	m_vCellRepository.resize( iDataCount * nFieldCount + iDataCount );
+	m_vCellRepository.resize( static_cast<size_t>(iDataCount) * static_cast<size_t>(nFieldCount + 1) );
+	m_vItemID.reserve( iDataCount );
+	m_vItemIDStartCellIndex.reserve( iDataCount );
 
 	for( DWORD i=0 ; i<VecStream.size() ; ++i ) 
 	{
@@ -115,6 +188,7 @@ bool CDNTableFile::Load( std::vector<CStream*>& VecStream, bool bDontUseItemIDDa
 			return false;
 	}
 
+	_FinalizeIndex();
 	return true;
 }
 
@@ -145,18 +219,11 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 	m_iDataCount += iDataCount;
 
 	m_vLabel.resize( nFieldCount );
-
-	if( !m_bDontUseItemIDData )
-	{
-		if( m_pmStringItemID == NULL )
-			m_pmStringItemID = new TDStringItemID[nFieldCount];
-		if( m_pmIntItemID == NULL ) 
-			m_pmIntItemID = new TDIntItemID[nFieldCount];
-//		if( m_pmFloatItemID == NULL )
-//			m_pmFloatItemID = new TDFloatItemID[nFieldCount];
-	}
+	if( m_vFieldType.size() < static_cast<size_t>(nFieldCount) )
+		m_vFieldType.resize( nFieldCount, FieldType::NA );
 
 	std::vector<FieldType::eCode> vFieldType;
+	vFieldType.reserve( nFieldCount );
 
 	for( int i=0; i<nFieldCount; i++ ) 
 	{
@@ -189,6 +256,7 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 		}
 
 		vFieldType.push_back( static_cast<FieldType::eCode>(cFieldType) );
+		m_vFieldType[i] = static_cast<FieldType::eCode>(cFieldType);
 	}
 	
 	// GenerationLavel Check
@@ -198,7 +266,36 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 			return false;
 	}
 
-	size_t tResizeCount = (m_iDataCount*m_nFieldCount+m_iDataCount);
+	// Only build inverse index maps for columns explicitly listed in m_vGenerationInverseLabel.
+	// Queries on non-indexed columns fall back to scanning m_vCellRepository directly (0 extra RAM).
+	std::vector<bool> vBuildInverse( nFieldCount, false );
+	if( !m_bDontUseItemIDData && !m_vGenerationInverseLabel.empty() )
+	{
+		if( m_vIntItemID.size() < static_cast<size_t>(nFieldCount) )
+			m_vIntItemID.resize( nFieldCount, NULL );
+		if( m_vStringItemID.size() < static_cast<size_t>(nFieldCount) )
+			m_vStringItemID.resize( nFieldCount, NULL );
+
+		for( int j = 0; j < nFieldCount; ++j )
+		{
+			if( std::find( m_vGenerationInverseLabel.begin(), m_vGenerationInverseLabel.end(), m_vLabel[j] ) != m_vGenerationInverseLabel.end() )
+			{
+				vBuildInverse[j] = true;
+				if( vFieldType[j] == FieldType::STRING )
+				{
+					if( !m_vStringItemID[j] )
+						m_vStringItemID[j] = new TDStringItemID();
+				}
+				else if( vFieldType[j] == FieldType::NA || vFieldType[j] == FieldType::BOOL || vFieldType[j] == FieldType::INT )
+				{
+					if( !m_vIntItemID[j] )
+						m_vIntItemID[j] = new TDIntItemID();
+				}
+			}
+		}
+	}
+
+	size_t tResizeCount = static_cast<size_t>(m_iDataCount) * static_cast<size_t>(m_nFieldCount + 1);
 	if( tResizeCount > m_vCellRepository.size() ) 
 		m_vCellRepository.resize( tResizeCount );
 	
@@ -213,11 +310,9 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 
 		tempCell.SetInteger( iItemID );
 
-		if( m_mItemIDStartCellIndex.find( iItemID ) == m_mItemIDStartCellIndex.end() )
-			m_vItemID.push_back( iItemID );
-
+		m_vItemID.push_back( iItemID );
+		m_vItemIDStartCellIndex.push_back( std::make_pair( iItemID, (iPrevDataCount + i) * (m_nFieldCount + 1) ) );
 		m_vCellRepository[iOffset++] = tempCell;
-		m_mItemIDStartCellIndex.insert( TDItemIDCellIndex::value_type( iItemID, (iPrevDataCount+i )*(m_nFieldCount+1) ) );
 
 		for( int j=0; j<m_nFieldCount; ++j ) 
 		{
@@ -258,10 +353,7 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 			
 			m_vCellRepository[iOffset++] = tempCell;
 
-			if( !m_vGenerationInverseLabel.empty() && std::find( m_vGenerationInverseLabel.begin(), m_vGenerationInverseLabel.end(), m_vLabel[j] ) == m_vGenerationInverseLabel.end() ) 
-				continue;
-
-			if( m_bDontUseItemIDData )
+			if( !vBuildInverse[j] )
 				continue;
 
 			switch( vFieldType[j] ) 
@@ -270,50 +362,16 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 				case FieldType::BOOL:
 				case FieldType::INT:
 				{
-					TDIntItemID::iterator itor = m_pmIntItemID[j].find( iTemp );
-					if( itor == m_pmIntItemID[j].end() ) 
-					{
-						std::vector<int> vTemp;
-						vTemp.push_back( iItemID );
-						m_pmIntItemID[j].insert( std::make_pair( iTemp, vTemp ) );
-					}
-					else 
-					{
-						(*itor).second.push_back( iItemID );
-					}
+					(*m_vIntItemID[j])[iTemp].push_back( iItemID );
 					break;
 				}
 				case FieldType::STRING:
 				{
-					TDStringItemID::iterator itor = m_pmStringItemID[j].find( szTemp );
-					if( itor == m_pmStringItemID[j].end() ) 
-					{
-						std::vector<int> vTemp;
-						vTemp.push_back( iItemID );
-						m_pmStringItemID[j].insert( std::make_pair( szTemp, vTemp ) );
-					}
-					else 
-					{
-						(*itor).second.push_back( iItemID );
-					}
+					(*m_vStringItemID[j])[szTemp].push_back( iItemID );
 					break;
 				}
-/*				case FieldType::PER:
-				case FieldType::FLOAT:
-				{
-					TDFloatItemID::iterator itor = m_pmFloatItemID[j].find( fTemp );
-					if( itor == m_pmFloatItemID[j].end() ) 
-					{
-						std::vector<int> vTemp;
-						vTemp.push_back( iItemID );
-						m_pmFloatItemID[j].insert( std::make_pair( fTemp, vTemp ) );
-					}
-					else 
-					{
-						(*itor).second.push_back( iItemID );
-					}
+				default:
 					break;
-				}*/
 			}
 		}
 	}
@@ -323,8 +381,14 @@ bool CDNTableFile::_Load( CStream* pStream, bool bResetData/*=true*/ )
 
 int CDNTableFile::_GetStartCellIndexFromItemID( int iItemID )
 {
-	TDItemIDCellIndex::iterator itor = m_mItemIDStartCellIndex.find( iItemID );
-	return (itor==m_mItemIDStartCellIndex.end()) ? -1 : (*itor).second;
+	TDItemIDCellIndex::const_iterator itor = std::lower_bound(
+		m_vItemIDStartCellIndex.begin(),
+		m_vItemIDStartCellIndex.end(),
+		iItemID,
+		[]( const std::pair<int, int>& elem, int key ) { return elem.first < key; } );
+	if( itor == m_vItemIDStartCellIndex.end() || itor->first != iItemID )
+		return -1;
+	return itor->second;
 }
 
 int	CDNTableFile::_GetFieldIndexFromFieldName( const char* pszFieldName )
@@ -400,57 +464,109 @@ int CDNTableFile::GetArrayIndex( int iItemID )
 
 int CDNTableFile::GetItemIDListFromField( const char *szFieldLabel, int iValue, std::vector<int>& vVec, bool bClearList/*=true*/ )
 {
-	if( m_pmIntItemID == NULL )
-		return -1;
-
 	int iFieldNum = _GetFieldIndexFromFieldName( szFieldLabel );
 	if( iFieldNum == -1 ) 
 		return -1;
 
-	TDIntItemID::iterator itor = m_pmIntItemID[iFieldNum].find(iValue);
-	if( itor == m_pmIntItemID[iFieldNum].end() ) 
+	if( static_cast<size_t>(iFieldNum) < m_vIntItemID.size() && m_vIntItemID[iFieldNum] != NULL )
+	{
+		TDIntItemID::iterator itor = m_vIntItemID[iFieldNum]->find(iValue);
+		if( itor == m_vIntItemID[iFieldNum]->end() ) 
+			return -1;
+		if( (*itor).second.empty() ) 
+			return -1;
+
+		if( bClearList == true )
+			vVec = (*itor).second;
+		else
+			vVec.insert( vVec.end(), (*itor).second.begin(), (*itor).second.end() );
+
+		return static_cast<int>((*itor).second.size());
+	}
+
+	if( static_cast<size_t>(iFieldNum) >= m_vFieldType.size() )
 		return -1;
-	if( (*itor).second.empty() ) 
+	FieldType::eCode eType = m_vFieldType[iFieldNum];
+	if( eType != FieldType::NA && eType != FieldType::BOOL && eType != FieldType::INT )
 		return -1;
 
-	if( bClearList == true )
-		vVec = (*itor).second;
-	else
-		vVec.insert( vVec.end(), (*itor).second.begin(), (*itor).second.end() );
-
-	return static_cast<int>((*itor).second.size());
+	if( bClearList )
+		vVec.clear();
+	const size_t stride = static_cast<size_t>(m_nFieldCount + 1);
+	int nFound = 0;
+	for( int r = 0; r < m_iDataCount; ++r )
+	{
+		const size_t base = static_cast<size_t>(r) * stride;
+		if( m_vCellRepository[base + iFieldNum + 1].GetInteger() == iValue )
+		{
+			vVec.push_back( m_vCellRepository[base].GetInteger() );
+			++nFound;
+		}
+	}
+	return (nFound > 0) ? nFound : -1;
 }
 
 int CDNTableFile::GetItemIDFromField( const char* pszFieldName, const char* pszValue )
 {
-	if( m_pmStringItemID == NULL )
+	if( !pszValue )
 		return -1;
 
 	int iFieldIndex = _GetFieldIndexFromFieldName( pszFieldName );
 	if( iFieldIndex == -1 ) 
 		return -1;
 
-	TDStringItemID::iterator itor = m_pmStringItemID[iFieldIndex].find( pszValue );
-	if( itor == m_pmStringItemID[iFieldIndex].end() )
+	if( static_cast<size_t>(iFieldIndex) < m_vStringItemID.size() && m_vStringItemID[iFieldIndex] != NULL )
+	{
+		TDStringItemID::iterator itor = m_vStringItemID[iFieldIndex]->find( pszValue );
+		if( itor == m_vStringItemID[iFieldIndex]->end() )
+			return -1;
+
+		return (*itor).second.empty() ? -1 : (*itor).second[0];
+	}
+
+	if( static_cast<size_t>(iFieldIndex) >= m_vFieldType.size() || m_vFieldType[iFieldIndex] != FieldType::STRING )
 		return -1;
 
-	return (*itor).second.empty() ? -1 : (*itor).second[0];
+	const size_t stride = static_cast<size_t>(m_nFieldCount + 1);
+	for( int r = 0; r < m_iDataCount; ++r )
+	{
+		const size_t base = static_cast<size_t>(r) * stride;
+		const char* pStr = m_vCellRepository[base + iFieldIndex + 1].GetString();
+		if( pStr && strcmp( pStr, pszValue ) == 0 )
+			return m_vCellRepository[base].GetInteger();
+	}
+	return -1;
 }
 
 int CDNTableFile::GetItemIDFromField( const char* pszFieldName, int iValue )
 {
-	if( m_pmIntItemID == NULL )
-		return -1;
-
 	int iFieldIndex = _GetFieldIndexFromFieldName( pszFieldName );
 	if( iFieldIndex == -1 ) 
 		return -1;
 
-	TDIntItemID::iterator itor = m_pmIntItemID[iFieldIndex].find( iValue );
-	if( itor == m_pmIntItemID[iFieldIndex].end() )
+	if( static_cast<size_t>(iFieldIndex) < m_vIntItemID.size() && m_vIntItemID[iFieldIndex] != NULL )
+	{
+		TDIntItemID::iterator itor = m_vIntItemID[iFieldIndex]->find( iValue );
+		if( itor == m_vIntItemID[iFieldIndex]->end() )
+			return -1;
+
+		return (*itor).second.empty() ? -1 : (*itor).second[0];
+	}
+
+	if( static_cast<size_t>(iFieldIndex) >= m_vFieldType.size() )
+		return -1;
+	FieldType::eCode eType = m_vFieldType[iFieldIndex];
+	if( eType != FieldType::NA && eType != FieldType::BOOL && eType != FieldType::INT )
 		return -1;
 
-	return (*itor).second.empty() ? -1 : (*itor).second[0];
+	const size_t stride = static_cast<size_t>(m_nFieldCount + 1);
+	for( int r = 0; r < m_iDataCount; ++r )
+	{
+		const size_t base = static_cast<size_t>(r) * stride;
+		if( m_vCellRepository[base + iFieldIndex + 1].GetInteger() == iValue )
+			return m_vCellRepository[base].GetInteger();
+	}
+	return -1;
 }
 
 int CDNTableFile::GetItemIDFromFieldCaseFree( const char* pszFieldName, const char* pszValue )

@@ -620,9 +620,9 @@ void CDNPvPTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* p
 					if( nRetCode != ERROR_NONE )
 						g_Log.Log( LogType::_ERROR, pPvP->cWorldSetID, pPvP->nAccountDBID, 0, 0, L"[QUERY_DEL_WORLDPVPROOMFORSERVER:%d] (Ret:%d) SID:%d\r\n", g_Config.nCombineWorldDBID, nRetCode, pPvP->nServerID );
 				}
+				else
+					g_Log.Log(LogType::_ERROR, pPvP->cWorldSetID, pPvP->nAccountDBID, 0, 0, L"[QUERY_DEL_WORLDPVPROOMFORSERVER:%d] pWorldDB Error\r\n", g_Config.nCombineWorldDBID);
 			}
-			else
-				g_Log.Log(LogType::_ERROR, pPvP->cWorldSetID, pPvP->nAccountDBID, 0, 0, L"[QUERY_DEL_WORLDPVPROOMFORSERVER:%d] pWorldDB Error\r\n", g_Config.nCombineWorldDBID);
 		}
 		break;
 	case QUERY_UPDATE_WORLDPVPROOM:

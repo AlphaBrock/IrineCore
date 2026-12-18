@@ -72,10 +72,14 @@ if(MSVC)
     endfunction()
 elseif(UNIX)
     add_compile_options(
+        -pipe
         -fshort-wchar
+        -fno-delete-null-pointer-checks
         -U_FORTIFY_SOURCE
         -D_FORTIFY_SOURCE=0
         -pthread
+        $<$<CONFIG:Release>:-ffunction-sections>
+        $<$<CONFIG:Release>:-fdata-sections>
         -Wno-deprecated-declarations
         -Wno-unknown-pragmas
         -Wno-write-strings
@@ -89,6 +93,14 @@ elseif(UNIX)
         "$<$<COMPILE_LANGUAGE:CXX>:-fpermissive>"
         "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_SOURCE_DIR}/common/platform/linux/LinuxPrefix.h>"
     )
-    add_link_options(-pthread)
+    add_link_options(
+        -pthread
+        $<$<CONFIG:Release>:-Wl,--gc-sections>
+    )
+    # Use ld.lld automatically on Linux when installed (much lower peak RAM and faster linking on 8 GB hosts)
+    find_program(_IRINE_LLD_LINKER ld.lld)
+    if(_IRINE_LLD_LINKER AND NOT CMAKE_EXE_LINKER_FLAGS MATCHES "-fuse-ld=")
+        add_link_options(-fuse-ld=lld)
+    endif()
     include_directories(SYSTEM "${CMAKE_SOURCE_DIR}/common/platform/linux/compat")
 endif()

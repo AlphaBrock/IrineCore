@@ -631,7 +631,7 @@ namespace AIBot
 				return 0;
 			}
 
-			int PickRandomCashWeapon(const BotJobSpec* pSpec, int nJobTier, char cWeaponType) const
+			int PickRandomCashWeapon(const BotJobSpec* pSpec, int nJobTier, char cWeaponType, int nPreferredSetID = 0) const
 			{
 				if (!pSpec || cWeaponType < 0 || cWeaponType >= 32)
 					return 0;
@@ -639,6 +639,8 @@ namespace AIBot
 				if (pool.empty())
 					return 0;
 
+				std::vector<int> setMatches;
+				std::vector<int> setBackedMatches;
 				std::vector<int> jobMatches;
 				std::vector<int> fallbackMatches;
 				for (size_t i = 0; i < pool.size(); ++i)
@@ -648,8 +650,18 @@ namespace AIBot
 						continue;
 					fallbackMatches.push_back(pool[i].nItemID);
 					if (ParseJobListMatchForTier(pItem, pSpec, nJobTier))
+					{
 						jobMatches.push_back(pool[i].nItemID);
+						if (pool[i].nSetItemID > 0)
+							setBackedMatches.push_back(pool[i].nItemID);
+						if (nPreferredSetID > 0 && pool[i].nSetItemID == nPreferredSetID)
+							setMatches.push_back(pool[i].nItemID);
+					}
 				}
+				if (!setMatches.empty())
+					return setMatches[rand() % (int)setMatches.size()];
+				if (!setBackedMatches.empty())
+					return setBackedMatches[rand() % (int)setBackedMatches.size()];
 				if (!jobMatches.empty())
 					return jobMatches[rand() % (int)jobMatches.size()];
 				if (!fallbackMatches.empty())
@@ -675,6 +687,7 @@ namespace AIBot
 
 				DNTableFileFormat* pPartsSox = GetDNTable(CDnTableDB::TPARTS);
 				DNTableFileFormat* pWeaponSox = GetDNTable(CDnTableDB::TWEAPON);
+				DNTableFileFormat* pFileSox = GetDNTable(CDnTableDB::TFILE);
 				if (!pPartsSox || !pWeaponSox)
 					return;
 
@@ -687,7 +700,7 @@ namespace AIBot
 
 					if (pItem->IsCash)
 					{
-						IndexCashItem(pItem, pPartsSox, pWeaponSox);
+						IndexCashItem(pItem, pPartsSox, pWeaponSox, pFileSox);
 						continue;
 					}
 
@@ -823,6 +836,16 @@ namespace AIBot
 
 			void BuildCompleteCashSetIndex()
 			{
+				std::set<int> weaponSetIDs;
+				for (int eq = 0; eq < 32; ++eq)
+				{
+					for (size_t i = 0; i < m_CashWeaponByType[eq].size(); ++i)
+					{
+						if (m_CashWeaponByType[eq][i].nSetItemID > 0)
+							weaponSetIDs.insert(m_CashWeaponByType[eq][i].nSetItemID);
+					}
+				}
+
 				for (int cls = 1; cls <= 6; ++cls)
 				{
 					std::map<int, int> setSlotMask;
@@ -836,11 +859,18 @@ namespace AIBot
 								setSlotMask[pool[i].nSetItemID] |= (1 << s);
 						}
 					}
+					std::vector<int> withWeapons;
+					std::vector<int> allComplete;
 					for (std::map<int, int>::const_iterator it = setSlotMask.begin(); it != setSlotMask.end(); ++it)
 					{
 						if (it->second == 0x1F)
-							m_CompleteCashSets[cls].push_back(it->first);
+						{
+							allComplete.push_back(it->first);
+							if (weaponSetIDs.count(it->first))
+								withWeapons.push_back(it->first);
+						}
 					}
+					m_CompleteCashSets[cls] = !withWeapons.empty() ? withWeapons : allComplete;
 				}
 			}
 
@@ -877,7 +907,34 @@ namespace AIBot
 				return (pCell->GetInteger() > 0);
 			}
 
-			void IndexCashItem(const TItemData* pItem, DNTableFileFormat* pPartsSox, DNTableFileFormat* pWeaponSox)
+			static bool IsValidCashWeaponSkinCell(DNTableFileFormat* pFileSox, DNTableCell* pCell)
+			{
+				if (!pCell)
+					return false;
+#ifdef PRE_FIX_MEMOPT_EXT
+				int nFileID = pCell->GetInteger();
+				if (nFileID <= 0)
+					return false;
+				if (!pFileSox || !pFileSox->IsExistItem(nFileID))
+					return true;
+				DNTableCell* pNameCell = pFileSox->GetFieldFromLablePtr(nFileID, "_FileName");
+				const char* pszFile = pNameCell ? pNameCell->GetString() : NULL;
+#else
+				const char* pszFile = pCell->GetString();
+#endif
+				if (!pszFile || !pszFile[0])
+					return false;
+				size_t len = strlen(pszFile);
+				// Reject malformed trailing/leading whitespace filenames (e.g. "Ac_Cannon_Guild01.skn ")
+				if (pszFile[0] == ' ' || pszFile[len - 1] == ' ' || pszFile[len - 1] == '\t' || pszFile[len - 1] == '\r' || pszFile[len - 1] == '\n')
+					return false;
+				// Reject "Ar_Quiver.skn" which does not exist in Cap 60 client PAKs and causes CreateObject failure
+				if (_stricmp(pszFile, "Ar_Quiver.skn") == 0)
+					return false;
+				return true;
+			}
+
+			void IndexCashItem(const TItemData* pItem, DNTableFileFormat* pPartsSox, DNTableFileFormat* pWeaponSox, DNTableFileFormat* pFileSox)
 			{
 				if (pItem->nType == ITEMTYPE_PARTS)
 				{
@@ -944,10 +1001,8 @@ namespace AIBot
 						return;
 					if (pWeap->cEquipType < 0 || pWeap->cEquipType >= 32)
 						return;
-
-					bool bHasSkin = HasSkinCellValue(pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_SkinName"))
-						|| HasSkinCellValue(pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_SkinNameSub1"));
-					if (!bHasSkin)
+					// Skip guild-reversion weapons (require guild membership and include broken skins)
+					if (pItem->cReversion == ITEMREVERSION_GUILD)
 						return;
 
 					int nSetID = 0;
@@ -955,8 +1010,53 @@ namespace AIBot
 					if (pSetCell)
 						nSetID = pSetCell->GetInteger();
 
+					// Archer cash quivers (CDnWeapon::Arrow): Cap 60 cash quivers with _SkinName==0 initialize
+					// cleanly on the client, whereas legacy rows pointing to missing "Ar_Quiver.skn" fail CreateObject.
+					if (pWeap->cEquipType == CDnWeapon::Arrow)
+					{
+						bool bNoSkin = !HasSkinCellValue(pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_SkinName"));
+						if (bNoSkin && nSetID > 0)
+						{
+							CashCandidate cand = { pItem->nItemID, pWeap->cEquipType, nSetID };
+							m_CashWeaponByType[(int)pWeap->cEquipType].push_back(cand);
+						}
+						return;
+					}
+
+					// Require valid primary skin (CreateObject loads _SkinName first) and a valid action table
+					if (!IsValidCashWeaponSkinCell(pFileSox, pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_SkinName")))
+						return;
+					if (!HasSkinCellValue(pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_ActName")))
+						return;
+					// Academic cash gloves reuse Academic.ani; skip entries with empty _AniName so client animations stay intact
+					if (pWeap->cEquipType == CDnWeapon::Glove
+						&& !HasSkinCellValue(pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, "_AniName")))
+						return;
+
 					CashCandidate cand = { pItem->nItemID, pWeap->cEquipType, nSetID };
 					m_CashWeaponByType[(int)pWeap->cEquipType].push_back(cand);
+
+					// Multi-weapon cash costumes (_OneType == 0) also cover _EquipTypeSub1 and _EquipTypeSub2
+					// (e.g. Axe -> Sword/Hammer, Mace -> Flail/Wand, CrossBow -> SmallBow/BigBow, Orb -> Book/Puppet,
+					// Cannon -> BubbleGun, Fan -> Chakram). Index every valid sub-type so bots match their class weapons!
+					if (!pWeap->bOneType)
+					{
+						static const char* kSubTypeCols[2] = { "_EquipTypeSub1", "_EquipTypeSub2" };
+						static const char* kSubSkinCols[2] = { "_SkinNameSub1",  "_SkinNameSub2"  };
+						for (int s = 0; s < 2; ++s)
+						{
+							DNTableCell* pSubTypeCell = pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, kSubTypeCols[s]);
+							if (!pSubTypeCell)
+								continue;
+							int nSubType = pSubTypeCell->GetInteger();
+							if (nSubType < 0 || nSubType >= 32 || nSubType == (int)pWeap->cEquipType)
+								continue;
+							if (!IsValidCashWeaponSkinCell(pFileSox, pWeaponSox->GetFieldFromLablePtr(pItem->nItemID, kSubSkinCols[s])))
+								continue;
+							CashCandidate subCand = { pItem->nItemID, (char)nSubType, nSetID };
+							m_CashWeaponByType[nSubType].push_back(subCand);
+						}
+					}
 				}
 			}
 
@@ -1432,14 +1532,18 @@ namespace AIBot
 					}
 				}
 
-				int nCashWep1 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedMainType);
+				int nCashWep1 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedMainType, nPreferredSetID);
+				if (nCashWep1 <= 0 && cEquippedMainType != pSpec->cMainWeaponType)
+					nCashWep1 = catalog.PickRandomCashWeapon(pSpec, nJobTier, pSpec->cMainWeaponType, nPreferredSetID);
 				if (nCashWep1 > 0)
 				{
 					BuildBotItem(nCashWep1, --serialSeq, pSpec, 0, false, item);
 					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_WEAPON1, item);
 					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_WEAPON1, true);
 				}
-				int nCashWep2 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedSubType);
+				int nCashWep2 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedSubType, nPreferredSetID);
+				if (nCashWep2 <= 0 && cEquippedSubType != pSpec->cSubWeaponType)
+					nCashWep2 = catalog.PickRandomCashWeapon(pSpec, nJobTier, pSpec->cSubWeaponType, nPreferredSetID);
 				if (nCashWep2 > 0)
 				{
 					BuildBotItem(nCashWep2, --serialSeq, pSpec, 0, false, item);
@@ -1885,9 +1989,10 @@ namespace AIBot
 #endif
 
 #if defined(PRE_ADD_TALISMAN_SYSTEM)
-			int nTargetTalismans = bUnlockedHeraldryAndTalisman
-				? 8
-				: (cfg.matchPlayerTalismans ? human.nTalismanCount : 0);
+			// Cap 60 authentic default: only equip talismans when MatchPlayerTalismans is enabled and the human wears them
+			int nTargetTalismans = (cfg.matchPlayerTalismans && human.nTalismanCount > 0)
+				? human.nTalismanCount
+				: 0;
 			if (nTargetTalismans > 0)
 			{
 				int nTaliRankCap = bEndgameMode
@@ -2083,10 +2188,13 @@ namespace AIBot
 			pBotSession, pSpec, nBotLevel, nJobTier, cEquippedMainType, cEquippedSubType,
 			humanProfile, cfg, serialSeq, nSkillCount, nGlyphCount, nTalismanCount);
 
+		const TItem* pCashW1 = pBotSession->GetItem()->GetCashEquip(CASHEQUIP_WEAPON1);
+		const TItem* pCashW2 = pBotSession->GetItem()->GetCashEquip(CASHEQUIP_WEAPON2);
 		g_Log.Log(LogType::_NORMAL,
-			L"[AIBot] Built Bot=%s Lv=%d(Human=%d) Job=%d(Tier=%d) GearRank=%d +%d Cash=%d Skills=%d Glyphs=%d Talismans=%d\n",
+			L"[AIBot] Built Bot=%s Lv=%d(Human=%d) Job=%d(Tier=%d) GearRank=%d +%d Cash=%d(W1=%d,W2=%d) Skills=%d Glyphs=%d Talismans=%d\n",
 			wszBotName, nBotLevel, humanProfile.nLevel, (int)pStatus->cJob, nJobTier,
 			nTargetRank, nTargetEnchant, humanProfile.bHasCashCostumes ? 1 : 0,
+			pCashW1 ? pCashW1->nItemID : 0, pCashW2 ? pCashW2->nItemID : 0,
 			nSkillCount, nGlyphCount, nTalismanCount);
 
 		pBotSession->SetLoadingComplete(true);

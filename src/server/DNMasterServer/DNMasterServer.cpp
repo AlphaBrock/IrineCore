@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "ServerConsole.h"
 #include "DNConfig.h"
 #include "DNIocpManager.h"
 #include "DNLoginConnection.h"
@@ -47,7 +48,7 @@ void LoadPartyID()
 	{
 		//Create the file if it does not exist.
 		fp = fopen(szFileName.c_str(), "a");
-		fclose(fp);
+		if (fp) fclose(fp);
 	}
 	fp = fopen(szFileName.c_str(), "rb");
 
@@ -83,7 +84,7 @@ void LoadVoiceChannelID()
 	{
 		//Create the file if it does not exist.
 		fp = fopen(szFileName.c_str(), "a");
-		fclose(fp);
+		if (fp) fclose(fp);
 	}
 	fp = fopen(szFileName.c_str(), "rb");
 
@@ -113,7 +114,7 @@ void SaveVoiceChannelID()
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TMasterConfig));
+	g_Config = TMasterConfig();
 
 	//Version
 	_strcpy(g_Config.szVersion, _countof(g_Config.szVersion), szMasterVersion, (int)strlen(szMasterVersion));
@@ -273,12 +274,15 @@ bool InitApp(int argc, TCHAR * argv[])
 	// Create ResourceMng
 	CEtResourceMng::CreateInstance();
 
-	// Set Path
+	// Set Path (only index server-relevant directories, skipping client art assets)
 	std::string szResource = g_Config.szResourcePath + "\\Resource";
 	std::string szMapData = g_Config.szResourcePath + "\\MapData";
 
-	CEtResourceMng::GetInstance().AddResourcePath( szResource, true );
-	CEtResourceMng::GetInstance().AddResourcePath( szMapData, true );
+	CEtResourceMng::GetInstance().AddResourcePath( szResource.c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Ext").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\UIString").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Etc").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( szMapData.c_str() );
 
 	LoadPartyID();
 	LoadVoiceChannelID();
@@ -612,8 +616,7 @@ int _tmain(int argc, TCHAR* argv[])
 		}
 #endif
 		
-		printf("CMD>");
-		(fgets(szCmd, sizeof(szCmd), stdin) ? (szCmd[strcspn(szCmd, "\r\n")] = '\0') : (szCmd[0] = '\0'));
+		if (!Irine::ServerConsole::ReadCommand(szCmd, sizeof(szCmd))) break;
 	}
 
 	SavePartyID();

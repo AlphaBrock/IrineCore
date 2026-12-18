@@ -1483,7 +1483,7 @@ void CDNRUDPGameServer::StoredProcess()
 						MAGuildChat *pPacket = reinterpret_cast<MAGuildChat*>(pDataBuffer);
 						DN_ASSERT(NULL != pPacket,					"Invalid!");
 						DN_ASSERT(pPacket->GuildUID.IsSet(),		"Invalid!");
-						DN_ASSERT(LONG_MAX == pPacket->nManagedID,	"Invalid!");
+						DN_ASSERT(INT_MAX == pPacket->nManagedID,	"Invalid!");
 
 						CDNGuildBase* pGuild = g_pGuildManager->At (pPacket->GuildUID);
 
@@ -1522,7 +1522,7 @@ void CDNRUDPGameServer::StoredProcess()
 						MADoorsGuildChat *pPacket = reinterpret_cast<MADoorsGuildChat*>(pDataBuffer);
 						DN_ASSERT(NULL != pPacket,					"Invalid!");
 						DN_ASSERT(pPacket->GuildUID.IsSet(),		"Invalid!");
-						DN_ASSERT(LONG_MAX == pPacket->nManagedID,	"Invalid!");
+						DN_ASSERT(INT_MAX == pPacket->nManagedID,	"Invalid!");
 
 						CDNGuildBase* pGuild = g_pGuildManager->At (pPacket->GuildUID);
 

@@ -136,7 +136,7 @@ void CLog::CalcCounter()
 {
 	if (m_cType == LOGTYPE_FILE) {
 		std::vector<std::string> szVecFileList;
-		FindFileListInDirectory(".\\Log", "*.log", szVecFileList);
+		FindFileListInDirectory(".\\log", "*.log", szVecFileList);
 		int nCount = 0;
 		const char *pszTemp, *pszTemp2;
 		for (DWORD i = 0; i < szVecFileList.size(); i++) {
@@ -227,26 +227,29 @@ void CLog::LogTypeLog(LogType::eLogType eType, WCHAR* buf)
 void CLog::Display(wchar_t* buf)
 {
 	wprintf(L"%s", buf);
+	fflush(stdout);
 }
 
 bool CLog::Filelog(wchar_t* buf)
 {
 	char temp_file_name[512] = { 0, };
+	char szDirName[256] = { 0, };
+	char szFileName[256] = { 0, };
+	WideCharToMultiByte(CP_ACP, 0, m_wszDirName, -1, szDirName, _countof(szDirName), NULL, NULL);
+	WideCharToMultiByte(CP_ACP, 0, m_wszFileName, -1, szFileName, _countof(szFileName), NULL, NULL);
 	SYSTEMTIME st;
 	GetLocalTime(&st);
 
 	int nDayKey = st.wYear * 10000 + st.wMonth * 100 + st.wDay;
 
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 	m_LogLock.Lock();
-#endif
 
 	switch (m_cType)
 	{
 	case LOGTYPE_FILE:
 	{
-		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%S\\%S_%04u-%02u-%02u_%d.log",
-			m_wszDirName, m_wszFileName, st.wYear, st.wMonth, st.wDay, m_nCounter);
+		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%s/%s_%04u-%02u-%02u_%d.log",
+			szDirName, szFileName, st.wYear, st.wMonth, st.wDay, m_nCounter);
 
 		if (m_pFile)
 		{
@@ -256,9 +259,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 		if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 		{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 			m_LogLock.UnLock();
-#endif
 			return false;
 		}
 	}
@@ -270,8 +271,8 @@ bool CLog::Filelog(wchar_t* buf)
 	case LOGTYPE_CRT_FILE_TRIGGER_TEST:
 #endif // #if defined( PRE_TRIGGER_LOG )
 	{
-		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%S\\%S_%04u-%02u-%02u-%02u.log",
-			m_wszDirName, m_wszFileName, st.wYear, st.wMonth, st.wDay, st.wHour);
+		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%s/%s_%04u-%02u-%02u-%02u.log",
+			szDirName, szFileName, st.wYear, st.wMonth, st.wDay, st.wHour);
 
 		if (m_nOldDay != nDayKey || m_nOldHour != (int)st.wHour || m_pFile == NULL)
 		{
@@ -285,9 +286,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 			if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 			{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 				m_LogLock.UnLock();
-#endif
 				return false;
 			}
 		}
@@ -298,8 +297,8 @@ bool CLog::Filelog(wchar_t* buf)
 	case LOGTYPE_FILE_DAY:
 	case LOGTYPE_FILEDB_DAY:
 	{
-		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%S\\%S_%04u-%02u-%02u.log",
-			m_wszDirName, m_wszFileName, st.wYear, st.wMonth, st.wDay);
+		_snprintf_s(temp_file_name, _countof(temp_file_name), _TRUNCATE, "%s/%s_%04u-%02u-%02u.log",
+			szDirName, szFileName, st.wYear, st.wMonth, st.wDay);
 
 		if (m_nOldDay != nDayKey || m_pFile == NULL)
 		{
@@ -312,9 +311,7 @@ bool CLog::Filelog(wchar_t* buf)
 
 			if (fopen_s(&m_pFile, temp_file_name, "a") != 0 || m_pFile == NULL)
 			{
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 				m_LogLock.UnLock();
-#endif
 				return false;
 			}
 		}
@@ -328,9 +325,7 @@ bool CLog::Filelog(wchar_t* buf)
 		fflush(m_pFile);
 	}
 
-#if defined (_DBSERVER) || defined (_CASHSERVER)
 	m_LogLock.UnLock();
-#endif
 	return true;
 }
 
@@ -354,10 +349,7 @@ void CLog::LogVA( const SLogSourceLoc& loc, LogType::eLogType eType, int iWorldI
 	DNFormatLogLineW(wszFormatted, _countof(wszFormatted), DNGetLogSeverityW(eType), loc, wszRaw);
 
 	{
-#if defined( PRE_DELETE_LOGLOCK )
-#else
 		ScopeLock<CSyncLock> lock(m_LogLock);
-#endif
 
 #if !defined( _FINAL_BUILD )
 		const wchar_t* pSev = DNGetLogSeverityW(eType);
@@ -397,10 +389,7 @@ void CLog::LogVW( const SLogSourceLoc& loc, LogType::eLogType eType, int iWorldI
 	DNFormatLogLineW(wszFormatted, _countof(wszFormatted), DNGetLogSeverityW(eType), loc, wszRaw);
 
 	{
-#if defined( PRE_DELETE_LOGLOCK )
-#else
 		ScopeLock<CSyncLock> lock(m_LogLock);
-#endif
 
 #if !defined( _FINAL_BUILD )
 		const wchar_t* pSev = DNGetLogSeverityW(eType);
@@ -648,10 +637,10 @@ CTimeParamSet::CTimeParamSet(CQueryTimeLog* pQuery, __time64_t& pTime64, TIMESTA
 {
 	CTimeSet TimeChecker(dbtime.year, dbtime.month, dbtime.day, dbtime.hour, dbtime.minute, dbtime.second);
 
-	// NULL date
+	// NULL date — match MSVC _mktime64 sentinel (-1) across Windows and Linux
 	if (!dbtime.year && !dbtime.month && !dbtime.day && !dbtime.hour && !dbtime.minute && !dbtime.second)
 	{
-		pTime64 = TimeChecker.GetTimeT64_LC();
+		pTime64 = static_cast<__time64_t>(-1);
 		m_bValid = true;
 		return;
 	}

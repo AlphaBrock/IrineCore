@@ -116,7 +116,7 @@ public:
 	Cell* GetFieldPtr( int iItemID, int iFieldNum );
 	Cell* GetFieldFromLablePtr( int iItemID, const char* pszFieldName );
 	Cell* GetFieldFromLablePtr( int iStartCellIndex, int iFieldNum );
-	int GetItemCount(){ return static_cast<int>(m_mItemIDStartCellIndex.size()); }
+	int GetItemCount(){ return static_cast<int>(m_vItemIDStartCellIndex.size()); }
 	int GetItemID( UINT uiIndex );
 	int GetArrayIndex( int iItemID );
 	int GetFieldCount(){ return m_nFieldCount; }
@@ -130,6 +130,7 @@ public:
 
 private:
 	void _Reset();
+	void _FinalizeIndex();
 	bool _Load( CStream* pStream, bool bResetData=true );
 	int _GetStartCellIndexFromItemID( int iItemID );
 	int	_GetFieldIndexFromFieldName( const char* pszFieldName );
@@ -141,16 +142,16 @@ private:
 	typedef std::map<int, std::vector<int>> TDIntItemID;
 	typedef std::map<float, std::vector<int>> TDFloatItemID;
 	typedef std::map<std::string,int> TDFieldNameFieldIndex;
-	typedef std::map<int,int> TDItemIDCellIndex;
+	typedef std::vector<std::pair<int,int>> TDItemIDCellIndex;
 
 	std::vector<std::string> m_vLabel;
+	std::vector<FieldType::eCode> m_vFieldType;
 	std::vector<int> m_vItemID;
 	
-	TDStringItemID* m_pmStringItemID;
-	TDIntItemID* m_pmIntItemID;
-	TDFloatItemID* m_pmFloatItemID;
+	std::vector<TDStringItemID*> m_vStringItemID;
+	std::vector<TDIntItemID*> m_vIntItemID;
 	TDFieldNameFieldIndex m_mFieldNameFieldIndex;
-	TDItemIDCellIndex m_mItemIDStartCellIndex;
+	TDItemIDCellIndex m_vItemIDStartCellIndex;
 
 	std::vector<Cell> m_vCellRepository;
 	std::vector<std::string> m_vGenerationInverseLabel;

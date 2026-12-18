@@ -90,7 +90,7 @@ void CDNBestFriendTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, 
 				CDNMessageTask* pTask = NULL;
 				pTask = m_pConnection->GetMessageTask(MAINCMD_STATUS);
 				if (pTask)
-					pTask->OnRecvMessage( pPacket->cThreadID, MAINCMD_STATUS, QUERY_MOD_VARIABLERESET, reinterpret_cast<char*>(&FromVariable) );
+					pTask->OnRecvMessage( nThreadID, MAINCMD_STATUS, QUERY_MOD_VARIABLERESET, reinterpret_cast<char*>(&FromVariable) );
 
 				TQModVariableReset ToVariable;
 				memset( &ToVariable, 0, sizeof(ToVariable) );
@@ -103,7 +103,7 @@ void CDNBestFriendTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, 
 				pTask = NULL;
 				pTask = m_pConnection->GetMessageTask(MAINCMD_STATUS);
 				if (pTask)
-					pTask->OnRecvMessage( pPacket->cThreadID, MAINCMD_STATUS, QUERY_MOD_VARIABLERESET, reinterpret_cast<char*>(&ToVariable) );
+					pTask->OnRecvMessage( nThreadID, MAINCMD_STATUS, QUERY_MOD_VARIABLERESET, reinterpret_cast<char*>(&ToVariable) );
 				
 			
 				TQUseItem UseItem;
@@ -119,7 +119,7 @@ void CDNBestFriendTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, 
 				pTask = NULL;
 				pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 				if (pTask)
-					pTask->OnRecvMessage( pPacket->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
+					pTask->OnRecvMessage( nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
 			}
 
 			m_pConnection->AddSendData(nMainCmd, nSubCmd, reinterpret_cast<char*>(&BestFriend), sizeof(BestFriend));

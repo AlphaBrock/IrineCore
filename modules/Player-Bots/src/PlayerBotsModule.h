@@ -81,7 +81,7 @@ struct PlayerBotsConfig
     bool matchPlayerPotentials   = true;
     bool matchPlayerCashCostumes = true;
     bool matchPlayerGlyphs       = true;
-    bool matchPlayerTalismans    = true;
+    bool matchPlayerTalismans    = false; // Cap 60 authentic default (Talismans were introduced in Cap 70)
 
     // [Skills]
     bool syncSkillsToLevel        = true;

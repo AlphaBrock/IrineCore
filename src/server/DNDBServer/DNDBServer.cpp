@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "ServerConsole.h"
 #include "IniFile.h"
 #include "DNIocpManager.h"
 #include "DNThreadManager.h"
@@ -20,7 +21,7 @@ TDBConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TDBConfig));
+	g_Config = TDBConfig();
 	WCHAR wszBuf[128] = { 0, };
 	
 	//Version
@@ -102,11 +103,9 @@ bool LoadConfig(int argc, TCHAR * argv[])
 		}
 	}
 
-	//Varies by country, and fixed values are commonly read from config.
+	// Respect ThreadMax from DNDB.ini while clamping safely to [1, THREADMAX]
+	if (g_Config.nThreadMax < 1) g_Config.nThreadMax = 1;
 	if (g_Config.nThreadMax > THREADMAX) g_Config.nThreadMax = THREADMAX;
-
-	// Hardcoded in code regardless of middleware thread argument.
-	g_Config.nThreadMax = THREADMAX;
 
 
 	return true;
@@ -156,10 +155,13 @@ bool InitApp(int argc, TCHAR * argv[])
 	// Create ResourceMng
 	CEtResourceMng::CreateInstance();
 
-	// Set Path
+	// Set Path (only index server-relevant directories, skipping client art assets)
 	std::string szResource = g_Config.szResourcePath + "\\Resource";
 
-	CEtResourceMng::GetInstance().AddResourcePath( szResource, true );
+	CEtResourceMng::GetInstance().AddResourcePath( szResource.c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Ext").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\UIString").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Etc").c_str() );
 
 	g_pSPErrorCheckManager = new CDNSPErrorCheckManager;
 	if( !g_pSPErrorCheckManager )
@@ -279,8 +281,7 @@ int _tmain(int argc, TCHAR* argv[])
 		if (strcmp(szCmd, "offsp") == 0)
 			g_SPLog.SetActive(false);
 
-		printf("CMD>");
-		(fgets(szCmd, sizeof(szCmd), stdin) ? (szCmd[strcspn(szCmd, "\r\n")] = '\0') : (szCmd[0] = '\0'));
+		if (!Irine::ServerConsole::ReadCommand(szCmd, sizeof(szCmd))) break;
 	}
 
 	ClearApp();

@@ -32,7 +32,7 @@ $cmakeArgs = @(
     "-A", "x64",
     "-DCMAKE_INSTALL_PREFIX=$DistDir",
     "-DIRINE_MODULES=$(if ($IRINE_MODULES) { $IRINE_MODULES } else { 'static' })",
-    "-DIRINE_BUILD_TOOLS=$(if ($IRINE_BUILD_TOOLS) { $IRINE_BUILD_TOOLS } else { 'ON' })"
+    "-DIRINE_BUILD_TOOLS=$(if ($IRINE_BUILD_TOOLS) { $IRINE_BUILD_TOOLS } else { 'OFF' })"
 )
 if ($DISABLED_IRINE_MODULES) { $cmakeArgs += "-DDISABLED_IRINE_MODULES=$DISABLED_IRINE_MODULES" }
 if ($IRINE_CMAKE_EXTRA_ARGS) { $cmakeArgs += $IRINE_CMAKE_EXTRA_ARGS }

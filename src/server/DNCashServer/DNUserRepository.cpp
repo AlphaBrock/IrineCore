@@ -1031,10 +1031,7 @@ bool CDNUserRepository::OnRecvBillingCoupon(int nBillingResult, int nResult, int
 	BYTE cOption = -1;
 
 	TCashCommodityData CashData;
-	memset(&CashData, 0, sizeof(CashData));
-
 	TCashPackageData PackageData;
-	memset(&PackageData, 0, sizeof(PackageData));
 	bool bPackage = g_pExtManager->GetCashPackageData(nItemSN, PackageData);
 
 	if (bPackage){	// package
@@ -1047,7 +1044,7 @@ bool CDNUserRepository::OnRecvBillingCoupon(int nBillingResult, int nResult, int
 				ItemOptionStr.append("|");
 			}
 
-			memset(&CashData, 0, sizeof(TCashCommodityData));
+			CashData = TCashCommodityData();
 			bool bCash = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[i], CashData);
 			if (!bCash) continue;
 
@@ -1056,7 +1053,7 @@ bool CDNUserRepository::OnRecvBillingCoupon(int nBillingResult, int nResult, int
 		}
 	}
 	else{
-		memset(&CashData, 0, sizeof(TCashCommodityData));
+		CashData = TCashCommodityData();
 		SNStr = FormatA("%d", nItemSN);
 		bool bCash = g_pExtManager->GetCashCommodityData(nItemSN, CashData);
 		if (bCash){

@@ -772,8 +772,7 @@ bool CDNGameDataManager::LoadMapInfo()
 	for( int i=0 ; i<pSox->GetItemCount() ; i++ )
 	{
 		int nItemID = pSox->GetItemID(i);
-		TMapInfo* pMapInfo = new TMapInfo;
-		memset(pMapInfo, 0, sizeof(TMapInfo));
+		TMapInfo* pMapInfo = new TMapInfo();
 
 		int iIdx = pSox->GetIDXprimary( nItemID );
 
@@ -824,6 +823,7 @@ bool CDNGameDataManager::LoadMapInfo()
 					g_Log.Log(LogType::_FILELOG, L"[Map] Grid:%S does not existed \r\n", pMapInfo->szMapName[j] );
 					vFailMap.push_back(pMapInfo->szMapName[j]);
 				}
+				pCheckWorld->Destroy();
 			}
 #endif	// #if defined(_GAMESERVER)
 		}
@@ -2605,12 +2605,13 @@ bool CDNGameDataManager::ReadTalkFile(const char* szFolderName)
 	std::vector<CFileNameString> FileList;
 	CEtResourceMng::GetInstance().FindFileListAll_IgnoreExistFile( szFolderName, "*.xml", FileList );
 
+	int nLoadedCount = 0;
 	for( size_t i = 0 ; i < FileList.size() ; i++ )
 	{
 		WCHAR wszFile[2048] = {0,};
 		if ((int)FileList[i].size() >= 2048)
 			_ASSERT(0);
-		MultiByteToWideChar(CP_ACP, 0, FileList[i].c_str(), -1, wszFile, (int)FileList[i].size() );
+		MultiByteToWideChar(CP_ACP, 0, FileList[i].c_str(), -1, wszFile, _countof(wszFile) );
 
 		// 20100624 Added to extract filename only from full file path (b4nfter)
 		{
@@ -2620,17 +2621,18 @@ bool CDNGameDataManager::ReadTalkFile(const char* szFolderName)
 			errno_t nRetVal = _wsplitpath_s(wszFile, NULL, 0, NULL, 0, szFileName, _countof(szFileName), szExecName, _countof(szExecName));
 			if (nRetVal) {
 				// Error occurred
-				g_Log.Log( LogType::_FILELOG, L"%s(%s) failed\r\n", szFolderName, szFileName);
+				g_Log.Log( LogType::_FILELOG, L"%S(%s) failed\r\n", szFolderName, szFileName);
 				return false;
 			}
 
 			_sntprintf_s(wszFile, _countof(wszFile), _T("%s%s"), szFileName, szExecName);
 		}
 
-		AddTalk(wszFile);
+		if (AddTalk(wszFile))
+			++nLoadedCount;
 	}
 
-	g_Log.Log( LogType::_FILELOG, "%s...Size : %d\n", szFolderName, (int)FileList.size());
+	g_Log.Log( LogType::_FILELOG, "%s...Size : %d (Loaded : %d)\n", szFolderName, (int)FileList.size(), nLoadedCount);
 
 	return true;
 }
@@ -2678,7 +2680,7 @@ bool CDNGameDataManager::AddTalk(const WCHAR* _wszTalkFileName)
 	CFileStream Stream( CEtResourceMng::GetInstance().GetFullName(szTalkFileName).c_str(), CFileStream::OPEN_READ );
 	if( Stream.IsValid() == false )
 	{
-		g_Log.Log(LogType::_ERROR, L"Cannot open file : %s\n" , wszTalkFileName);
+		g_Log.Log(LogType::_ERROR, L"Cannot open file : %s\n" , wszTalkFileName.c_str());
 		return false;
 	}
 
@@ -6882,8 +6884,7 @@ bool CDNGameDataManager::LoadCollectionBookData()
 		int nItemID = pTable->GetItemID(i);
 		int iIdx = pTable->GetIDXprimary( nItemID );
 
-		TCollectionBookData Data;
-		memset( &Data, 0, sizeof(TCollectionBookData) );
+		TCollectionBookData Data = {};
 #if defined(PRE_MOD_APPELLATIONBOOK_RENEWAL)
 		int nRewardAppellationID = pTable->GetFieldFromLablePtr( iIdx, sFieldNum._RewardAppellation )->GetInteger();
 		Data.nRewardAppellationArrayIndex = ( nRewardAppellationID < 1 ) ? -1 : GetAppellationArrayIndex( nRewardAppellationID );
@@ -7985,11 +7986,10 @@ bool CDNGameDataManager::GetCashCommodityItemSNListByPackage(int nPackageSN, std
 
 	ScopeLock <CSyncLock> Lock(m_Sync);
 
-	TCashCommodityData CashData;
 	for (int i = 0; i < (int)Package.nVecCommoditySN.size(); i++){
 		if (VecItemSNIDList[i].nItemSN > 0) continue;
 
-		memset(&CashData, 0, sizeof(TCashCommodityData));
+		TCashCommodityData CashData = {};
 		bool bRet = GetCashCommodityData(Package.nVecCommoditySN[i], CashData);
 		if (!bRet) continue;
 
@@ -14580,8 +14580,7 @@ bool CDNGameDataManager::LoadRemoteQuestData()
 
 		int iIdx = pTable->GetIDXprimary( nItemID );
 
-		TRemoteQuestData *pData = new TRemoteQuestData;
-		memset( pData, 0, sizeof(TRemoteQuestData) );
+		TRemoteQuestData *pData = new TRemoteQuestData();
 
 		pData->bActivate		= ( pTable->GetFieldFromLablePtr( iIdx, sFieldNum._Activate )->GetInteger() == TRUE ) ? true : false;
 		pData->nQuestID			= pTable->GetFieldFromLablePtr( iIdx, sFieldNum._QuestID )->GetInteger();

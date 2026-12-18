@@ -33,6 +33,9 @@ protected:
 
 	TSocketContextList m_SocketContexts;	// Pre-create socket
 	CSyncLock m_SocketLock;
+	int m_nSocketCountMax;
+	int m_nSocketContextAllocated;
+	int m_nWorkerThreadCount;
 
 	EventAcceptor*	m_pAcceptor;
 

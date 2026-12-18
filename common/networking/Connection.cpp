@@ -384,10 +384,20 @@ int CConnection::FlushSendData()
 			if( m_pSocketContext->m_SendIO.Len > 0 )
 			{
 				//Calling PostSend performs the actual AsyncroSend.
-				if( m_pIocpManager->PostSend(m_pSocketContext) == 0 )
+				int PostSendRet = m_pIocpManager->PostSend(m_pSocketContext);
+				if( PostSendRet == 0 )
 				{
 					//SendCount Test Codes
 					m_pIocpManager->m_nPostSendSize += m_pSocketContext->m_SendIO.Len;
+				}
+				else
+				{
+					m_pSocketContext->m_SendIO.Len = 0;
+#if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+					if( PostSendRet == IN_DISCONNECT )
+						return IN_DISCONNECT;
+#endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+					return 1;
 				}
 			}
 
@@ -654,7 +664,7 @@ void CConnection::SendBufferClear()
 
 void CConnection::DetachConnection(wchar_t *pwszIdent)
 {
-	printf("[DETACH_CONNECTION] : %ws \n",pwszIdent);
+	g_Log.Log(LogType::_NORMAL, L"[DETACH_CONNECTION] SID:%u Reason:%s\r\n", m_nSessionID, pwszIdent ? pwszIdent : L"(null)");
 	if( pwszIdent && wcslen(pwszIdent) > 0)	
 		m_pSocketContext->SetDetachReason(pwszIdent);
 

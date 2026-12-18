@@ -11,6 +11,9 @@
 #endif
 
 #include "../Platform.h"
+#if defined(__GLIBC__)
+#include <malloc.h>
+#endif
 #include <signal.h>
 #include <string>
 #include <vector>
@@ -19,7 +22,15 @@ extern int _tmain(int argc, WCHAR* argv[]);
 
 int main(int argc, char* argv[])
 {
+#if defined(__GLIBC__)
+    // Tune glibc allocator for low-RAM multi-threaded servers (4 GB+ hosts):
+    // cap per-thread arenas and return freed startup buffers promptly to the OS.
+    mallopt(M_ARENA_MAX, 2);
+    mallopt(M_MMAP_THRESHOLD, 131072);
+    mallopt(M_TRIM_THRESHOLD, 131072);
+#endif
     ::signal(SIGPIPE, SIG_IGN);
+    Irine::Platform::InstallCrashHandler(argc > 0 && argv[0] ? argv[0] : "IrineCore");
 
     std::vector<std::wstring> wideArgs;
     wideArgs.reserve(static_cast<size_t>(argc > 0 ? argc : 0));

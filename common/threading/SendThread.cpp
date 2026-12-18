@@ -16,6 +16,8 @@ CSendThread::CSendThread():Thread( "SendThread" )
 CSendThread::~CSendThread()
 {
 	m_bRunning = false;
+	if (m_SendQueueEvent)
+		SetEvent( m_SendQueueEvent );
 	WaitForTerminate( INFINITE );
 
 	FlushAllSendQueue();
@@ -50,8 +52,9 @@ void CSendThread::PushSendQueue( CSocketContext* pSocketContext )
 
 CSocketContext*	CSendThread::PopSendQueue()
 {
-	// Check empty() before calling function.
 	ScopeLock<CSyncLock> Lock( m_SendQueueLock );
+	if( m_SendQueue.empty() )
+		return NULL;
 
 	CSocketContext* pSocketContext = m_SendQueue.front();
 	m_SendQueue.pop();
@@ -89,11 +92,11 @@ void CSendThread::Run()
 {
 	while( m_bRunning )
 	{
-		if( !m_SendQueue.empty() )
+		CSocketContext* pSocketContext = PopSendQueue();
+		if( pSocketContext != NULL )
 		{
 			CConnection* pDeleteCon = NULL;
 			{
-				CSocketContext* pSocketContext = PopSendQueue();
 #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
 				CScopeInterlocked Scope( &pSocketContext->m_lActiveCount );
 				if( Scope.bIsDelete() )
@@ -116,6 +119,7 @@ void CSendThread::Run()
 					if (nRet > 0)
 					{
 						PushSendQueue( pSocketContext );
+						Sleep( 1 );
 					}
 				}
 			}

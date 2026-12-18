@@ -197,13 +197,7 @@ void CEtUIXML::ParsingMessage( TiXmlElement *pElement )
 	}
 	
 	pCurMapCategory->insert( make_pair( m_nCurMessageId, wszBuff ));
-
-	if (m_nCurCategoryId == idCategory1)
-	{
-		std::wstring wstrName = wszBuff;
-		std::transform(wstrName.begin(), wstrName.end(), wstrName.begin(), towlower);
-		m_mapStringCategory1.insert(std::make_pair(wstrName.c_str(), m_nCurMessageId));
-	}
+	// m_mapStringCategory1 is populated lazily in GetUIMessageID() to avoid duplicating all UI strings on servers.
 
 
 	//TiXmlNode *child(NULL);
@@ -324,6 +318,16 @@ bool CEtUIXML::CheckKoreanWord( const wchar_t *szString )
 int CEtUIXML::GetUIMessageID(const WCHAR * pwszString)
 {
 	if (pwszString == NULL) return -1;
+
+	if (m_mapStringCategory1.empty() && !m_mapCategory1.empty())
+	{
+		for (XML_STRING_MAP_ITER it = m_mapCategory1.begin(); it != m_mapCategory1.end(); ++it)
+		{
+			std::wstring wstrKey = it->second;
+			std::transform(wstrKey.begin(), wstrKey.end(), wstrKey.begin(), towlower);
+			m_mapStringCategory1.insert(std::make_pair(wstrKey, it->first));
+		}
+	}
 
 	std::wstring wstrName = pwszString;
 	std::transform(wstrName.begin(), wstrName.end(), wstrName.begin(), towlower);

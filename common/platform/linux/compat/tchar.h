@@ -68,7 +68,7 @@ using _TUCHAR = uint16_t;
 #define _vsntprintf  _vsnwprintf
 #define _vsntprintf_s _vsnwprintf_s
 #define _stscanf     swscanf
-#define _stscanf_s   swscanf
+#define _stscanf_s   swscanf_s
 #define _tfopen      _wfopen
 #define _tfopen_s    _wfopen_s
 #define _fgetts      fgetws
@@ -130,7 +130,7 @@ using _TUCHAR = unsigned char;
 #define _vsntprintf  _vsnprintf
 #define _vsntprintf_s _vsnprintf_s
 #define _stscanf     sscanf
-#define _stscanf_s   sscanf
+#define _stscanf_s   sscanf_s
 #define _tfopen      fopen
 #define _tfopen_s    fopen_s
 #define _fgetts      fgets

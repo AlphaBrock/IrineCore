@@ -20,6 +20,51 @@
 //	IMPLEMENTATION
 ///////////////////////////////////////////////////////////////////
 
+namespace
+{
+	// Match MSVC CRT _mktime32/_mktime64/_mkgmtime32/_mkgmtime64 contract on Linux LP64:
+	// pre-1970 (including all-zero SQL NULL dates) and out-of-range dates must return -1.
+	inline __time32_t IrineMktime32(tm* lpTm)
+	{
+		if (!lpTm || lpTm->tm_year < 70)
+			return static_cast<__time32_t>(-1);
+		__time64_t t = ::_mktime64(lpTm);
+		if (t < 0 || t > DF_TIME32_MAX)
+			return static_cast<__time32_t>(-1);
+		return static_cast<__time32_t>(t);
+	}
+
+	inline __time64_t IrineMktime64(tm* lpTm)
+	{
+		if (!lpTm || lpTm->tm_year < 70)
+			return static_cast<__time64_t>(-1);
+		__time64_t t = ::_mktime64(lpTm);
+		if (t < 0 || t > DF_TIME64_MAX)
+			return static_cast<__time64_t>(-1);
+		return t;
+	}
+
+	inline __time32_t IrineMkgmtime32(tm* lpTm)
+	{
+		if (!lpTm || lpTm->tm_year < 70)
+			return static_cast<__time32_t>(-1);
+		__time64_t t = ::_mkgmtime64(lpTm);
+		if (t < 0 || t > DF_TIME32_MAX)
+			return static_cast<__time32_t>(-1);
+		return static_cast<__time32_t>(t);
+	}
+
+	inline __time64_t IrineMkgmtime64(tm* lpTm)
+	{
+		if (!lpTm || lpTm->tm_year < 70)
+			return static_cast<__time64_t>(-1);
+		__time64_t t = ::_mkgmtime64(lpTm);
+		if (t < 0 || t > DF_TIME64_MAX)
+			return static_cast<__time64_t>(-1);
+		return t;
+	}
+}
+
 //*---------------------------------------------------------------
 // TYPE : FUNCTION
 // NAME : CTimeSet::CTimeSet
@@ -63,6 +108,12 @@ CTimeSet::CTimeSet(const __time64_t& pTime, bool pIsLocal)
 
 CTimeSet::CTimeSet(const char* szTime, bool pIsLocal)
 {
+	if (!szTime || !szTime[0])
+	{
+		Reset();
+		return;
+	}
+
 	char szYear[5]	= {0,};
 	char szMonth[3]	= {0,};
 	char szDay[3]	= {0,};
@@ -486,7 +537,7 @@ __time32_t CTimeSet::GetTimeT32_LC() const
 	stTm.tm_sec		= m_stLocalTime.wSecond;
 	stTm.tm_isdst = 0;
 
-	return(::_mktime32(&stTm));
+	return IrineMktime32(&stTm);
 }
 
 
@@ -514,7 +565,7 @@ __time64_t CTimeSet::GetTimeT64_LC() const
 	stTm.tm_min		= m_stLocalTime.wMinute;
 	stTm.tm_sec		= m_stLocalTime.wSecond;
 	stTm.tm_isdst = 0;
-	return(::_mktime64(&stTm));
+	return IrineMktime64(&stTm);
 }
 
 
@@ -541,8 +592,9 @@ __time32_t CTimeSet::GetTimeT32_GM() const
 	stTm.tm_hour	= m_stLocalTime.wHour;
 	stTm.tm_min		= m_stLocalTime.wMinute;
 	stTm.tm_sec		= m_stLocalTime.wSecond;
+	stTm.tm_isdst = 0;
 
-	return(::_mkgmtime32(&stTm));
+	return IrineMkgmtime32(&stTm);
 }
 
 
@@ -569,8 +621,9 @@ __time64_t CTimeSet::GetTimeT64_GM() const
 	stTm.tm_hour	= m_stLocalTime.wHour;
 	stTm.tm_min		= m_stLocalTime.wMinute;
 	stTm.tm_sec		= m_stLocalTime.wSecond;
+	stTm.tm_isdst = 0;
 
-	return(::_mkgmtime64(&stTm));
+	return IrineMkgmtime64(&stTm);
 }
 
 
@@ -696,7 +749,7 @@ __time32_t CTimeSet::ConvertTmToTimeT32_LC(tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
 
-	return(::_mktime32(lpTm));
+	return IrineMktime32(lpTm);
 }
 
 
@@ -716,7 +769,7 @@ __time64_t CTimeSet::ConvertTmToTimeT64_LC(tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
 
-	return(::_mktime64(lpTm));
+	return IrineMktime64(lpTm);
 }
 
 
@@ -736,7 +789,7 @@ __time32_t CTimeSet::ConvertTmToTimeT32_GM(tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
 
-	return(::_mkgmtime32(lpTm));
+	return IrineMkgmtime32(lpTm);
 }
 
 
@@ -756,7 +809,7 @@ __time64_t CTimeSet::ConvertTmToTimeT64_GM(tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
 
-	return(::_mkgmtime64(lpTm));
+	return IrineMkgmtime64(lpTm);
 }
 
 
@@ -786,7 +839,7 @@ __time32_t CTimeSet::ConvertDbTimeStampToTimeT32_LC(const DBTIMESTAMP*lpDbTime)
 	stTm.tm_min		= lpDbTime->minute;
 	stTm.tm_sec		= lpDbTime->second;
 	stTm.tm_isdst = 0;
-	return(::_mktime32(&stTm));
+	return IrineMktime32(&stTm);
 }
 
 
@@ -816,7 +869,7 @@ __time64_t CTimeSet::ConvertDbTimeStampToTimeT64_LC(const DBTIMESTAMP* lpDbTime)
 	stTm.tm_min		= lpDbTime->minute;
 	stTm.tm_sec		= lpDbTime->second;
 	stTm.tm_isdst = 0;
-	return(::_mktime64(&stTm));
+	return IrineMktime64(&stTm);
 }
 
 
@@ -845,8 +898,9 @@ __time32_t CTimeSet::ConvertDbTimeStampToTimeT32_GM(const DBTIMESTAMP*lpDbTime)
 	stTm.tm_hour	= lpDbTime->hour;
 	stTm.tm_min		= lpDbTime->minute;
 	stTm.tm_sec		= lpDbTime->second;
+	stTm.tm_isdst = 0;
 
-	return(::_mkgmtime32(&stTm));
+	return IrineMkgmtime32(&stTm);
 }
 
 
@@ -875,8 +929,9 @@ __time64_t CTimeSet::ConvertDbTimeStampToTimeT64_GM(const DBTIMESTAMP* lpDbTime)
 	stTm.tm_hour	= lpDbTime->hour;
 	stTm.tm_min		= lpDbTime->minute;
 	stTm.tm_sec		= lpDbTime->second;
+	stTm.tm_isdst = 0;
 
-	return(::_mkgmtime64(&stTm));
+	return IrineMkgmtime64(&stTm);
 }
 
 
@@ -896,6 +951,7 @@ __time64_t CTimeSet::ConvertDbTimeStampToTimeT64_GM(const DBTIMESTAMP* lpDbTime)
 BOOL CTimeSet::ConvertTimeT32ToTm_LC(__time32_t pTimeT32, tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
+	if (pTimeT32 < 0) return FALSE;
 
 	errno_t aRetVal = ::_localtime32_s(lpTm, &pTimeT32);
 	if (aRetVal) {
@@ -925,6 +981,7 @@ BOOL CTimeSet::ConvertTimeT32ToTm_LC(__time32_t pTimeT32, tm* lpTm)
 BOOL CTimeSet::ConvertTimeT64ToTm_LC(__time64_t pTimeT64, tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
+	if (pTimeT64 < 0 || pTimeT64 > DF_TIME64_MAX) return FALSE;
 
 	errno_t aRetVal = ::_localtime64_s(lpTm, &pTimeT64);
 	if (aRetVal) {
@@ -954,6 +1011,7 @@ BOOL CTimeSet::ConvertTimeT64ToTm_LC(__time64_t pTimeT64, tm* lpTm)
 BOOL CTimeSet::ConvertTimeT32ToTm_GM(__time32_t pTimeT32, tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
+	if (pTimeT32 < 0) return FALSE;
 
 	errno_t aRetVal = ::_gmtime32_s(lpTm, &pTimeT32);
 	if (aRetVal) {
@@ -983,6 +1041,7 @@ BOOL CTimeSet::ConvertTimeT32ToTm_GM(__time32_t pTimeT32, tm* lpTm)
 BOOL CTimeSet::ConvertTimeT64ToTm_GM(__time64_t pTimeT64, tm* lpTm)
 {
 	DN_ASSERT(NULL != lpTm,	"Invalid!");
+	if (pTimeT64 < 0 || pTimeT64 > DF_TIME64_MAX) return FALSE;
 
 	errno_t aRetVal = ::_gmtime64_s(lpTm, &pTimeT64);
 	if (aRetVal) {
@@ -1012,6 +1071,7 @@ BOOL CTimeSet::ConvertTimeT64ToTm_GM(__time64_t pTimeT64, tm* lpTm)
 BOOL CTimeSet::ConvertTimeT32ToDbTimeStamp_LC(__time32_t pTimeT32, DBTIMESTAMP* lpDbTime)
 {
 	DN_ASSERT(NULL != lpDbTime,	"Invalid!");
+	if (pTimeT32 < 0) return FALSE;
 
 	tm stTm;
 	errno_t aRetVal = ::_localtime32_s(&stTm, &pTimeT32);
@@ -1047,6 +1107,7 @@ BOOL CTimeSet::ConvertTimeT32ToDbTimeStamp_LC(__time32_t pTimeT32, DBTIMESTAMP* 
 BOOL CTimeSet::ConvertTimeT64ToDbTimeStamp_LC(__time64_t pTimeT64, DBTIMESTAMP* lpDbTime)
 {
 	DN_ASSERT(NULL != lpDbTime,	"Invalid!");
+	if (pTimeT64 < 0 || pTimeT64 > DF_TIME64_MAX) return FALSE;
 
 	tm stTm;
 	errno_t aRetVal = ::_localtime64_s(&stTm, &pTimeT64);
@@ -1082,6 +1143,7 @@ BOOL CTimeSet::ConvertTimeT64ToDbTimeStamp_LC(__time64_t pTimeT64, DBTIMESTAMP* 
 BOOL CTimeSet::ConvertTimeT32ToDbTimeStamp_GM(__time32_t pTimeT32, DBTIMESTAMP* lpDbTime)
 {
 	DN_ASSERT(NULL != lpDbTime,	"Invalid!");
+	if (pTimeT32 < 0) return FALSE;
 
 	tm stTm;
 	errno_t aRetVal = ::_gmtime32_s(&stTm, &pTimeT32);
@@ -1117,6 +1179,7 @@ BOOL CTimeSet::ConvertTimeT32ToDbTimeStamp_GM(__time32_t pTimeT32, DBTIMESTAMP* 
 BOOL CTimeSet::ConvertTimeT64ToDbTimeStamp_GM(__time64_t pTimeT64, DBTIMESTAMP* lpDbTime)
 {
 	DN_ASSERT(NULL != lpDbTime,	"Invalid!");
+	if (pTimeT64 < 0 || pTimeT64 > DF_TIME64_MAX) return FALSE;
 
 	tm stTm;
 	errno_t aRetVal = ::_gmtime64_s(&stTm, &pTimeT64);

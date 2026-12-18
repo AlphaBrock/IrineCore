@@ -65,8 +65,8 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
             check(cfg.syncLevelToPlayer && cfg.unlockJobByLevel && cfg.resyncOnStageTransition,
                   "Player-Bots [Scaling] config loaded");
-            check(cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && cfg.matchPlayerGlyphs && cfg.matchPlayerTalismans,
-                  "Player-Bots [Gear] config loaded");
+            check(cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && cfg.matchPlayerGlyphs && !cfg.matchPlayerTalismans,
+                  "Player-Bots [Gear] config loaded (Cap 60: MatchPlayerTalismans defaults OFF)");
             check(cfg.syncSkillsToLevel && cfg.respectSkillPrerequisites && cfg.healerManaReservePercent == 25,
                   "Player-Bots [Skills] config loaded");
             check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader,

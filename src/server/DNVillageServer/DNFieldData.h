@@ -29,6 +29,7 @@ public:
 	virtual ~CDNFieldData(void);
 
 	bool Init(char *pszMapName, int nMapIndex);
+	bool EnsureWorldLoaded();
 	void GetWidthHeight(UINT &nWidth, UINT &nHeight);
 
 	int CheckGateArea(TPosition &Position);

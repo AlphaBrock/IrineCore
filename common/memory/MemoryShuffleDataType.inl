@@ -412,8 +412,8 @@ inline bool CMemoryShuffleAllocator<TDATA>::Shuffle(CMemoryShuffleBaseUnit<TDATA
 
 	CMemoryShuffleDervUnit<TDATA>* aUnit1 = static_cast<CMemoryShuffleDervUnit<TDATA>*>(pUnit);
 	
-	unsigned long aCurTick = ::GetTickCount();	// Okay even if resolution is low?
-	if (m_TickTerm < ((aCurTick >= aUnit1->GetLastTick())?(aCurTick - aUnit1->GetLastTick()):(ULONG_MAX - aUnit1->GetLastTick() + aCurTick))) {
+	DWORD aCurTick = ::GetTickCount();	// Okay even if resolution is low?
+	if (m_TickTerm < ((aCurTick >= aUnit1->GetLastTick())?(aCurTick - aUnit1->GetLastTick()):(UINT_MAX - aUnit1->GetLastTick() + aCurTick))) {
 		TDATA aData = aUnit1->GetValue();
 
 		char* aUnit2 = static_cast<char*>(malloc(sizeof(CMemoryShuffleDervUnit<TDATA>)));	// Allocate first to prevent getting the same address if reallocated after freeing memory
@@ -731,7 +731,7 @@ inline void CMemoryShuffleDataType<TDATA>::SetAllocTickTerm(unsigned long pTickT
 // PRGM : B4nFter
 //*---------------------------------------------------------------
 /* export */ template<typename TDATA>
-inline CMemoryShuffleDataType<TDATA>::operator TDATA const ()
+inline CMemoryShuffleDataType<TDATA>::operator TDATA const () const
 {
 	TP_SYNCAUTO aSyncAuto(&m_Allocator);
 

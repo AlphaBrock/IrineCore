@@ -1264,6 +1264,7 @@ void CDnWeapon::RecreateCashWeapon( CDnActor *pActor, int nEquipIndex )
 		case Staff:
 		case Shield:
 		case Arrow:
+		case Glove:
 		case Charm:
 		case Bracelet:
 		case KnuckleGear:

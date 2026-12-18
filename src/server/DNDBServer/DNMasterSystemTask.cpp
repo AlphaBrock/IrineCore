@@ -214,7 +214,7 @@ void CDNMasterSystemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd
 				Request.bClientSend		= true;
 				Request.EventCode		= MasterSystem::EventType::Join;
 
-				OnRecvMessage( pPacket->cThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
+				OnRecvMessage( nThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
 			}
 
 			m_pConnection->AddSendData( nMainCmd, nSubCmd, reinterpret_cast<char*>(&Packet), sizeof(Packet) );
@@ -251,7 +251,7 @@ void CDNMasterSystemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd
 				Request.biCharacterDBID	= (pPacket->Code == DBDNWorldDef::TransactorCode::Master) ? pPacket->biMasterCharacterDBID : pPacket->biPupilCharacterDBID;
 				Request.bClientSend		= true;
 
-				OnRecvMessage( pPacket->cThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
+				OnRecvMessage( nThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
 			}
 
 			m_pConnection->AddSendData( nMainCmd, nSubCmd, reinterpret_cast<char*>(&Packet), sizeof(Packet) );
@@ -357,7 +357,7 @@ void CDNMasterSystemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd
 				Request.bClientSend		= true;
 				Request.EventCode		= MasterSystem::EventType::Graduate;
 
-				OnRecvMessage( pPacket->cThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
+				OnRecvMessage( nThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_SIMPLEINFO, reinterpret_cast<char*>(&Request) );
 
 				int iSize = sizeof(Packet)-sizeof(Packet.biMasterCharacterDBIDList)+Packet.cCount*sizeof(Packet.biMasterCharacterDBIDList[0]);
 				m_pConnection->AddSendData( nMainCmd, nSubCmd, reinterpret_cast<char*>(&Packet), iSize );

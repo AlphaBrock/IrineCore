@@ -2,8 +2,8 @@
 Version=53
 
 IocpMax=200
-SQLMax = 8
-WorkerThreadMax = 4
+SQLMax = 2
+WorkerThreadMax = 2
 ServerLogLevel = 1
 
 [Connection]

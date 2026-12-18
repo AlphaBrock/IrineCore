@@ -3,11 +3,70 @@
 // Unit tests for PlatformTypes, UTF-16LE WCHAR, and EtMathPortable.h.
 // =============================================================================
 #include "../../common/platform/Platform.h"
+#include <windows.h>
 #include "EtMathPortable.h"
+#include "MtRandom.h"
+#include <map>
+#include <vector>
+#ifndef ASSERT
+#define ASSERT(x) ((void)0)
+#endif
+#include "DNTableFile.h"
+#include "Stream.h"
+#include "TimeSet.h"
+#include "MultiSmartPtr.h"
+#include "SundriesFunc.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+
+namespace TestMultiSmartPtrInternal {
+struct DummyFirstPolyBase {
+    int pad = 0x12345678;
+    virtual ~DummyFirstPolyBase() {}
+    virtual int GetPad() const { return pad; }
+};
+
+// Matches CDnWorldProp layout: polymorphic first base + CMultiSmartPtrBase second base
+class DummyMultiProp
+    : public DummyFirstPolyBase
+    , public CMultiSmartPtrBase<DummyMultiProp, 4>
+{
+public:
+    explicit DummyMultiProp(CMultiRoom* pRoom)
+        : CMultiSmartPtrBase<DummyMultiProp, 4>(pRoom)
+    {}
+    virtual ~DummyMultiProp() {}
+    int propTag = 42;
+};
+
+struct DummyVirtualStateA {
+    int stateA = 7;
+    virtual ~DummyVirtualStateA() {}
+};
+
+// Matches CDnActor-style multi-virtual-base layout
+class DummyMultiActor
+    : virtual public CMultiElement
+    , public CMultiSmartPtrBase<DummyMultiActor, 4>
+    , virtual public DummyVirtualStateA
+{
+public:
+    explicit DummyMultiActor(CMultiRoom* pRoom)
+        : CMultiSmartPtrBase<DummyMultiActor, 4>(pRoom)
+    {}
+    virtual ~DummyMultiActor() {}
+    int actorTag = 99;
+};
+} // namespace TestMultiSmartPtrInternal
+
+DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiProp, 4, 8)
+DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiActor, 4, 8)
 
 int RunUnitTests()
 {
@@ -72,6 +131,252 @@ int RunUnitTests()
     D3DXMatrixMultiply(&mProd, &mTrans, &mInv);
     check(std::fabs(det - 1.0f) < 1e-5f && D3DXMatrixIsIdentity(&mProd) != 0,
           "D3DXMatrixTranslation * D3DXMatrixInverse == Identity");
+
+    // 3b. CMtRandom 64-bit safety (exercises next_state() including M - N twist)
+    {
+        CMtRandom rng;
+        rng.srand(123456789UL);
+        bool rangeOk = true;
+        for (int i = 0; i < 700; ++i)
+        {
+            int r = rng.rand(100);
+            if (r < 0 || r >= 100) { rangeOk = false; break; }
+        }
+        check(rangeOk, "CMtRandom::next_state() & rand(100) work safely across full 624-word twist on x86_64");
+    }
+
+    // 3c. CDNTableFile::Cell null-this safety (requires -fno-delete-null-pointer-checks under GCC -O3)
+    {
+        volatile CDNTableFile::Cell* vNull = nullptr;
+        const CDNTableFile::Cell* pNull = const_cast<const CDNTableFile::Cell*>(vNull);
+        check(pNull->GetInteger() == 0 && pNull->GetFloat() == 0.0f && std::string(pNull->GetString()).empty(),
+              "CDNTableFile::Cell null-this getters safely return defaults under Release optimization");
+    }
+
+    // 3d. CDNTableFile sorted-vector PK index, duplicate-ID first-occurrence, sparse inverse index & fallback scan
+    {
+        std::vector<char> dnt;
+        auto appendBytes = [&](const void* p, size_t n) {
+            const char* c = static_cast<const char*>(p);
+            dnt.insert(dnt.end(), c, c + n);
+        };
+        auto appendI16 = [&](short v) { appendBytes(&v, sizeof(v)); };
+        auto appendI32 = [&](int v) { appendBytes(&v, sizeof(v)); };
+        auto appendU8  = [&](unsigned char v) { appendBytes(&v, sizeof(v)); };
+        auto appendStr = [&](const char* s) {
+            short len = static_cast<short>(std::strlen(s));
+            appendI16(len);
+            if (len > 0) appendBytes(s, static_cast<size_t>(len));
+        };
+
+        // Header: Version(2) + ReserveLen(2) + FieldCount(2) + DataCount(4)
+        appendI16(1);
+        appendI16(0);
+        appendI16(3);
+        appendI32(4); // 4 rows, including one duplicate ItemID=20
+
+        // Fields: _GroupID (INT, indexed), _Tag (INT, unindexed), _Name (STRING, unindexed)
+        appendStr("_GroupID"); appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::INT));
+        appendStr("_Tag");     appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::INT));
+        appendStr("_Name");    appendU8(static_cast<unsigned char>(CDNTableFile::FieldType::STRING));
+
+        // Row 0: ID=30, GroupID=7, Tag=100, Name="Alpha"
+        appendI32(30); appendI32(7); appendI32(100); appendStr("Alpha");
+        // Row 1: ID=20, GroupID=7, Tag=200, Name="FirstTwenty"
+        appendI32(20); appendI32(7); appendI32(200); appendStr("FirstTwenty");
+        // Row 2: ID=10, GroupID=9, Tag=100, Name="Beta"
+        appendI32(10); appendI32(9); appendI32(100); appendStr("Beta");
+        // Row 3: duplicate ID=20, GroupID=99, Tag=999, Name="DupTwenty"
+        appendI32(20); appendI32(99); appendI32(999); appendStr("DupTwenty");
+
+        CMemoryStream memStream(&dnt[0], static_cast<int>(dnt.size()));
+        std::vector<CStream*> streams;
+        streams.push_back(&memStream);
+
+        CDNTableFile tbl;
+        char invLabel[] = "_GroupID";
+        tbl.SetGenerationInverseLabel(invLabel);
+        bool loaded = tbl.Load(streams, false);
+
+        std::vector<int> group7;
+        int group7Cnt = tbl.GetItemIDListFromField("_GroupID", 7, group7);
+        std::vector<int> tag100;
+        int tag100Cnt = tbl.GetItemIDListFromField("_Tag", 100, tag100);
+        int byName = tbl.GetItemIDFromField("_Name", "Beta");
+        int byTag  = tbl.GetItemIDFromField("_Tag", 200);
+
+        check(loaded && tbl.GetItemCount() == 3 &&
+              tbl.GetItemID(0) == 30 && tbl.GetItemID(1) == 20 && tbl.GetItemID(2) == 10 &&
+              std::string(tbl.GetFieldFromLablePtr(20, "_Name")->GetString()) == "FirstTwenty",
+              "CDNTableFile sorted-vector PK lookup preserves order & first occurrence on duplicate IDs");
+
+        check(group7Cnt == 2 && group7.size() == 2 && group7[0] == 30 && group7[1] == 20 &&
+              tag100Cnt == 2 && tag100.size() == 2 && tag100[0] == 30 && tag100[1] == 10 &&
+              byName == 10 && byTag == 20,
+              "CDNTableFile supports both sparse inverse indexes and lock-free fallback scans");
+    }
+
+    // 3e. 32-bit DWORD tick wraparound invariant (LP64 safety: must use UINT_MAX, not ULONG_MAX)
+    {
+        DWORD oldTick = 0xFFFFFFF0u;
+        DWORD curTick = 0x00000010u;
+        DWORD elapsed = (curTick >= oldTick) ? (curTick - oldTick) : (UINT_MAX - oldTick + curTick);
+        check(elapsed == 0x1Fu, "32-bit DWORD tick wraparound uses UINT_MAX cleanly on LP64");
+    }
+
+    // 3f. CTimeSet NULL SQL date (0-0-0) must return MSVC sentinel -1 (prevents 0-0-0 2nd password popup)
+    {
+        CTimeSet nullDate(0, 0, 0, 0, 0, 0);
+        CTimeSet validDate(2026, 12, 18, 8, 0, 0);
+        check(nullDate.GetTimeT64_LC() == static_cast<__time64_t>(-1) &&
+              nullDate.GetTimeT64_GM() == static_cast<__time64_t>(-1) &&
+              validDate.GetTimeT64_LC() > 0 && validDate.GetTimeT64_GM() > 0,
+              "CTimeSet returns -1 for all-zero/pre-1970 SQL NULL dates (MSVC CRT parity)");
+    }
+
+    // 3g. CMultiSmartPtrBase multi-inheritance / virtual-base construction safety under Itanium ABI (CDnWorldProp / CDnActor)
+    {
+        CMultiRoom room(1);
+        CMultiSmartPtr<TestMultiSmartPtrInternal::DummyMultiProp> hProp;
+        CMultiSmartPtr<TestMultiSmartPtrInternal::DummyMultiActor> hActor;
+        check(!hProp && static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == NULL,
+              "CMultiSmartPtr default-constructed null handle evaluates safely without dereference");
+        {
+            TestMultiSmartPtrInternal::DummyMultiProp prop(&room);
+            hProp = prop.GetMySmartPtr();
+            check(!(!hProp) &&
+                  static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == &prop &&
+                  hProp.GetRoom() == &room &&
+                  hProp.GetRoomID() == 1 &&
+                  hProp->GetRoom() == &room &&
+                  hProp->propTag == 42 &&
+                  hProp->GetPad() == 0x12345678,
+                  "CMultiSmartPtrBase constructs safely as non-first polymorphic base (CDnWorldProp ABI)");
+
+            TestMultiSmartPtrInternal::DummyMultiActor actor(&room);
+            hActor = actor.GetMySmartPtr();
+            check(!(!hActor) &&
+                  static_cast<TestMultiSmartPtrInternal::DummyMultiActor*>(hActor) == &actor &&
+                  hActor.GetRoom() == &room &&
+                  hActor->GetRoom() == &room &&
+                  hActor->actorTag == 99 &&
+                  hActor->stateA == 7,
+                  "CMultiSmartPtrBase constructs safely with multiple virtual bases (CDnActor ABI)");
+        }
+        check(!hProp && static_cast<TestMultiSmartPtrInternal::DummyMultiProp*>(hProp) == NULL &&
+              !hActor && static_cast<TestMultiSmartPtrInternal::DummyMultiActor*>(hActor) == NULL,
+              "CMultiSmartPtr handles automatically invalidate after object destruction");
+    }
+
+    // 3h. SetBitFlag / GetBitFlag unsigned-safe MSB-first bit layout across all 32 bits (cash equipment & helmet hide flags)
+    {
+        char bits[4] = { 0, 0, 0, 0 };
+        bool bitOk = true;
+        // Toggle every bit 0..31 individually (includes CASHEQUIP_WEAPON1=13, CASHEQUIP_WEAPON2=14, HIDEHELMET=31)
+        for (int b = 0; b < 32; ++b)
+        {
+            SetBitFlag(bits, b, true);
+            for (int j = 0; j < 32; ++j)
+            {
+                if (GetBitFlag(bits, j) != (j == b)) { bitOk = false; break; }
+            }
+            SetBitFlag(bits, b, false);
+            if (GetBitFlag(bits, b)) { bitOk = false; break; }
+            if (!bitOk) break;
+        }
+        // Verify MSB-first byte layout matches Dragon Nest client protocol (bit 0 -> 0x80, bit 7 -> 0x01, bit 13 -> byte1 0x04)
+        SetBitFlag(bits, 0, true);
+        SetBitFlag(bits, 13, true);
+        SetBitFlag(bits, 14, true);
+        SetBitFlag(bits, 31, true);
+        bool layoutOk = (static_cast<unsigned char>(bits[0]) == 0x80u) &&
+                        (static_cast<unsigned char>(bits[1]) == 0x06u) &&
+                        (static_cast<unsigned char>(bits[2]) == 0x00u) &&
+                        (static_cast<unsigned char>(bits[3]) == 0x01u);
+        check(bitOk && layoutOk, "SetBitFlag / GetBitFlag operate cleanly across all 32 bits with MSB-first layout");
+    }
+
+#if !defined(_WIN32)
+    // 4. Case-insensitive path resolution on Linux (ext4 / GameRes paths)
+    {
+        char rootBuf[128] = { 0 };
+        std::snprintf(rootBuf, sizeof(rootBuf), "/tmp/irine_ci_test_%d", static_cast<int>(::getpid()));
+        std::string root = rootBuf;
+        std::string dir1 = root + "/GameRes";
+        std::string dir2 = dir1 + "/Resource";
+        std::string dir3 = dir2 + "/Ext";
+        std::string realFile = dir3 + "/SampleTable.dnt";
+
+        ::mkdir(root.c_str(), 0755);
+        ::mkdir(dir1.c_str(), 0755);
+        ::mkdir(dir2.c_str(), 0755);
+        ::mkdir(dir3.c_str(), 0755);
+        FILE* wf = std::fopen(realFile.c_str(), "wb");
+        if (wf) { std::fputs("IRINE_OK", wf); std::fclose(wf); }
+
+        std::string mixedQuery = root + "\\gameres\\RESOURCE\\ext\\sampletable.dnt";
+        std::string resolved = Irine::Platform::ResolveCaseInsensitivePath(mixedQuery, false);
+        check(resolved == realFile,
+              "ResolveCaseInsensitivePath maps mixed-case backslash GameRes path on Linux");
+
+        FILE* rf = nullptr;
+        errno_t ferc = fopen_s(&rf, mixedQuery.c_str(), "rb");
+        char readBuf[16] = { 0 };
+        if (rf) { std::fread(readBuf, 1, 8, rf); std::fclose(rf); }
+        check(ferc == 0 && std::string(readBuf) == "IRINE_OK",
+              "fopen_s opens mixed-case backslash GameRes file on Linux");
+
+        ::unlink(realFile.c_str());
+        ::rmdir(dir3.c_str());
+        ::rmdir(dir2.c_str());
+        ::rmdir(dir1.c_str());
+        ::rmdir(root.c_str());
+    }
+
+    // 5. MSVC-compatible sscanf_s / swscanf_s with extra buffer-size arguments (CTimeSet / DnGameTask / DNFieldData)
+    {
+        char y[5] = { 0 }, mo[3] = { 0 }, d[3] = { 0 }, h[3] = { 0 }, mi[3] = { 0 };
+        int n1 = sscanf_s("202612180530", "%4s%2s%2s%2s%2s",
+            y, static_cast<unsigned int>(sizeof(y)),
+            mo, static_cast<unsigned int>(sizeof(mo)),
+            d, static_cast<unsigned int>(sizeof(d)),
+            h, static_cast<unsigned int>(sizeof(h)),
+            mi, static_cast<unsigned int>(sizeof(mi)));
+        check(n1 == 5 && std::string(y) == "2026" && std::string(mo) == "12" &&
+              std::string(d) == "18" && std::string(h) == "05" && std::string(mi) == "30",
+              "sscanf_s parses CTimeSet YYYYMMDDHHMM format with MSVC buffer-size args safely");
+
+        char area[32] = { 0 };
+        int monsterId = 0;
+        int n2 = sscanf_s("MonsterArea_Boss 40123", "%s %d", area, static_cast<unsigned int>(sizeof(area)), &monsterId);
+        check(n2 == 2 && std::string(area) == "MonsterArea_Boss" && monsterId == 40123,
+              "sscanf_s parses '%s %d' with buffer-size argument before integer output");
+
+        char tiny[4] = { 0 };
+        int n3 = sscanf_s("LongTokenName", "%s", tiny, static_cast<unsigned int>(sizeof(tiny)));
+        check(n3 == 1 && std::string(tiny) == "Lon",
+              "sscanf_s clamps %s output cleanly to caller buffer size");
+    }
+
+    // 6. MultiByteToWideChar partial-copy Win32 parity + _wsplitpath_s/_snwprintf_s Talk XML path extraction
+    {
+        const char* sample = "n125_lily.xml";
+        WCHAR partialBuf[64] = { 0 };
+        int rcExactLen = MultiByteToWideChar(CP_ACP, 0, sample, -1, partialBuf, static_cast<int>(std::strlen(sample)));
+        check(rcExactLen == 0 && std::wstring(partialBuf) == L"n125_lily.xml",
+              "MultiByteToWideChar matches Win32 partial copy when cchWideChar == strlen(src)");
+
+        WCHAR fullPath[2048] = { 0 };
+        const char* linuxPath = "/srv/irine/GameRes/Resource/script/talk_npc/n125_lily.xml";
+        int rcFull = MultiByteToWideChar(CP_ACP, 0, linuxPath, -1, fullPath, _countof(fullPath));
+        WCHAR fname[MAX_PATH] = { 0 };
+        WCHAR fext[MAX_PATH] = { 0 };
+        errno_t spRc = _wsplitpath_s(fullPath, NULL, 0, NULL, 0, fname, _countof(fname), fext, _countof(fext));
+        _snwprintf_s(fullPath, _countof(fullPath), L"%s%s", fname, fext);
+        check(rcFull > 0 && spRc == 0 && std::wstring(fullPath) == L"n125_lily.xml",
+              "ReadTalkFile path conversion + _wsplitpath_s + _snwprintf_s extracts Talk XML basename");
+    }
+#endif
 
     return failures;
 }

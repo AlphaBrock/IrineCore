@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "ServerConsole.h"
 #include "DNConfig.h"
 #include "IniFile.h"
 #include "Log.h"
@@ -32,7 +33,7 @@ TCashConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TCashConfig));
+	g_Config = TCashConfig();
 	WCHAR wszBuf[128] = { 0, }, wszStr[64] = { 0, };
 	char szData[128] = { 0, };
 
@@ -132,10 +133,13 @@ bool InitApp(int argc, TCHAR * argv[])
 	// Create ResourceMng
 	CEtResourceMng::CreateInstance();
 
-	// Set Path
+	// Set Path (only index server-relevant directories, skipping client art assets)
 	std::string szResource = g_Config.szResourcePath + "\\Resource";
 
-	CEtResourceMng::GetInstance().AddResourcePath( szResource, true );
+	CEtResourceMng::GetInstance().AddResourcePath( szResource.c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Ext").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\UIString").c_str() );
+	CEtResourceMng::GetInstance().AddResourcePath( std::string(szResource + "\\Etc").c_str() );
 
 #if defined(PRE_FIX_DEBUGSET_INIT)
 	CDebugSet::Initialize( CEtResourceMng::GetInstance().GetCurrentDirectory().c_str(), true );
@@ -301,8 +305,7 @@ int _tmain(int argc, _TCHAR* argv[])
 			g_pExtManager->SetProhibitSaleList();
 		}
 
-		printf("CMD>");
-		(fgets(szCmd, sizeof(szCmd), stdin) ? (szCmd[strcspn(szCmd, "\r\n")] = '\0') : (szCmd[0] = '\0'));
+		if (!Irine::ServerConsole::ReadCommand(szCmd, sizeof(szCmd))) break;
 	}	
 
 	ClearApp();

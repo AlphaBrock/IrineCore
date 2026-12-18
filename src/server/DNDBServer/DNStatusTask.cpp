@@ -349,7 +349,7 @@ void CDNStatusTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char
 
 					CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_MASTERSYSTEM);
 					if (pTask)
-						pTask->OnRecvMessage(pUpdate->cThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_MASTERANDFAVORPOINT, reinterpret_cast<char*>(&TxPacket));
+						pTask->OnRecvMessage(nThreadID, MAINCMD_MASTERSYSTEM, QUERY_GET_MASTERANDFAVORPOINT, reinterpret_cast<char*>(&TxPacket));
 				}
 			}
 			else{

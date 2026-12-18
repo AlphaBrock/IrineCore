@@ -111,12 +111,20 @@ UINT __stdcall CDNIocpManager::ProcessThread(void *pParam)
 		}
 #endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
 
-		if (!pIocp->m_ProcessCalls.empty())
+		bool bProcessed = false;
 		{
 			pIocp->m_ProcessLock.Lock();
-			pSocketContext = pIocp->m_ProcessCalls.front();
-			pIocp->m_ProcessCalls.pop();
+			if (!pIocp->m_ProcessCalls.empty())
+			{
+				pSocketContext = pIocp->m_ProcessCalls.front();
+				pIocp->m_ProcessCalls.pop();
+				bProcessed = true;
+			}
 			pIocp->m_ProcessLock.UnLock();
+		}
+
+		if (bProcessed)
+		{
 #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
 			if( std::find( listDeleteContext.begin(), listDeleteContext.end(), pSocketContext ) != listDeleteContext.end() )
 				continue;
@@ -150,11 +158,6 @@ UINT __stdcall CDNIocpManager::ProcessThread(void *pParam)
 				}
 			}
 		}
-		// Loop furiously and process them.
-		if (++nCount > 10000){
-			nCount = 0;
-			Sleep(1);
-		}
 
 		DWORD dwTime = timeGetTime();
 		if (g_pGuildManager) 
@@ -168,6 +171,20 @@ UINT __stdcall CDNIocpManager::ProcessThread(void *pParam)
 			g_pUserSessionManager->InternalDoUpdate(dwTime);
 
 		g_pDataManager->DoUpdate(dwTime, 0);
+
+		if (bProcessed)
+		{
+			if (++nCount > 256)
+			{
+				nCount = 0;
+				Sleep(1);
+			}
+		}
+		else
+		{
+			nCount = 0;
+			Sleep(2);
+		}
 	}
 
 	g_Log.Log(LogType::_NORMAL, L"## ProcessThread Finalize\r\n" );
@@ -198,7 +215,7 @@ UINT __stdcall CDNIocpManager::UpdateThread(void *pParam)
 			CDNDonationScheduler::GetInstance().DoUpdate(CurTick);
 #endif // #if defined (PRE_ADD_DONATION)
 
-		Sleep(1);
+		Sleep(5);
 	}
 
 	g_Log.Log(LogType::_NORMAL, L"## UpdateThread Finalize\r\n" );

@@ -11,6 +11,7 @@
 #include <fstream>
 #if !defined(_WIN32)
 #include <ifaddrs.h>
+#include <net/if.h>
 #endif
 
 #ifdef _DEBUG
@@ -262,29 +263,62 @@ void CRUDPSocketFrame::GetHostAddr()
 #if !defined(_WIN32)
 	DWORD dwPrivateIP = 0;
 	DWORD dwPublicIP  = 0;
+	DWORD dwFallbackPrivateIP = 0;
+	DWORD dwFallbackPublicIP  = 0;
+	auto isVirtualIface = [](const char* name) -> bool {
+		if (!name) return true;
+		return strncmp(name, "docker", 6) == 0 ||
+		       strncmp(name, "br-", 3) == 0 ||
+		       strncmp(name, "veth", 4) == 0 ||
+		       strncmp(name, "virbr", 5) == 0 ||
+		       strncmp(name, "cni", 3) == 0 ||
+		       strncmp(name, "flannel", 7) == 0 ||
+		       strncmp(name, "cali", 4) == 0 ||
+		       strncmp(name, "podman", 6) == 0 ||
+		       strncmp(name, "wg", 2) == 0 ||
+		       strncmp(name, "tailscale", 9) == 0;
+	};
 	struct ifaddrs* ifaddr = nullptr;
 	if (::getifaddrs(&ifaddr) == 0)
 	{
 		for (struct ifaddrs* ifa = ifaddr; ifa != nullptr; ifa = ifa->ifa_next)
 		{
 			if (!ifa->ifa_addr || ifa->ifa_addr->sa_family != AF_INET) continue;
+			if (!(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_LOOPBACK)) continue;
 			DWORD dwIP = ntohl(reinterpret_cast<struct sockaddr_in*>(ifa->ifa_addr)->sin_addr.s_addr);
 			if (CXIP_A(dwIP) == 127 || dwIP == 0) continue;
 			bool bPrivate = (CXIP_A(dwIP) == 10) ||
 			                (CXIP_A(dwIP) == 172 && CXIP_B(dwIP) >= 16 && CXIP_B(dwIP) <= 31) ||
 			                (CXIP_A(dwIP) == 192 && CXIP_B(dwIP) == 168);
-			if (bPrivate)
+			bool bVirt = isVirtualIface(ifa->ifa_name) || !(ifa->ifa_flags & IFF_RUNNING);
+			if (!bVirt)
 			{
-				if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwPrivateIP || dwPrivateIP > dwIP) dwPrivateIP = dwIP;
+				}
+				else if (!dwPublicIP)
+				{
+					dwPublicIP = dwIP;
+				}
 			}
-			else if (!dwPublicIP)
+			else
 			{
-				dwPublicIP = dwIP;
+				if (bPrivate)
+				{
+					if (!dwFallbackPrivateIP || dwFallbackPrivateIP > dwIP) dwFallbackPrivateIP = dwIP;
+				}
+				else if (!dwFallbackPublicIP)
+				{
+					dwFallbackPublicIP = dwIP;
+				}
 			}
 		}
 		::freeifaddrs(ifaddr);
 	}
-	if (!dwPublicIP) dwPublicIP = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
+	if (!dwPrivateIP) dwPrivateIP = dwFallbackPrivateIP;
+	if (!dwPublicIP)  dwPublicIP  = dwFallbackPublicIP;
+	if (!dwPublicIP)  dwPublicIP  = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
 	if (!dwPrivateIP) dwPrivateIP = dwPublicIP;
 	in_addr pubAddr{}, privAddr{};
 	pubAddr.s_addr  = htonl(dwPublicIP);
@@ -293,9 +327,6 @@ void CRUDPSocketFrame::GetHostAddr()
 	const char* privStr = inet_ntoa(privAddr);
 	if (pubStr)  _strcpy(m_szPublicIP,  _countof(m_szPublicIP),  pubStr,  (int)strlen(pubStr));
 	if (privStr) _strcpy(m_szPrivateIP, _countof(m_szPrivateIP), privStr, (int)strlen(privStr));
-	printf("public [ip:%s]\n", m_szPublicIP);
-	printf("private [ip:%s]\n", m_szPrivateIP);
-	return;
 #else
 	DWORD dwPrivateIP		= 0;
 	DWORD dwPrivateIPMask	= 0;
@@ -466,18 +497,40 @@ void CRUDPSocketFrame::GetHostAddr()
 	}
 
 	// Check IP
-	if(!dwPrivateIP && !dwPublicIP)
-		return;
+	if(dwPrivateIP || dwPublicIP)
+	{
+		DWORD dwNPublicIP = htonl(dwPublicIP);
+		const char* pszPub = inet_ntoa(*((in_addr*)&dwNPublicIP));
+		if (pszPub)
+			_strcpy(m_szPublicIP, _countof(m_szPublicIP), pszPub, (int)strlen(pszPub));
 
-	DWORD dwNPublicIP = htonl(dwPublicIP);
-	_strcpy(m_szPublicIP, _countof(m_szPublicIP), inet_ntoa(*((in_addr*)&dwNPublicIP)), (int)strlen(inet_ntoa(*((in_addr*)&dwNPublicIP))) );
+		DWORD dwNPrivateIP = htonl(dwPrivateIP);
+		const char* pszPriv = inet_ntoa(*((in_addr*)&dwNPrivateIP));
+		if (pszPriv)
+			_strcpy(m_szPrivateIP, _countof(m_szPrivateIP), pszPriv, (int)strlen(pszPriv));
+	}
+#endif
 
-	DWORD dwNPrivateIP = htonl(dwPrivateIP);
-	_strcpy(m_szPrivateIP, _countof(m_szPrivateIP), inet_ntoa(*((in_addr*)&dwNPrivateIP)), (int)strlen(inet_ntoa(*((in_addr*)&dwNPrivateIP))) );
+	// Optional explicit IP overrides for Docker bridge networks, NAT, and VPS hosting
+	if (const char* envPublicIP = std::getenv("IRINE_PUBLIC_IP"))
+	{
+		if (envPublicIP[0] != '\0' && inet_addr(envPublicIP) != INADDR_NONE)
+		{
+			_strcpy(m_szPublicIP, _countof(m_szPublicIP), envPublicIP, (int)strlen(envPublicIP));
+			if (m_szPrivateIP[0] == '\0')
+				_strcpy(m_szPrivateIP, _countof(m_szPrivateIP), envPublicIP, (int)strlen(envPublicIP));
+		}
+	}
+	if (const char* envPrivateIP = std::getenv("IRINE_PRIVATE_IP"))
+	{
+		if (envPrivateIP[0] != '\0' && inet_addr(envPrivateIP) != INADDR_NONE)
+		{
+			_strcpy(m_szPrivateIP, _countof(m_szPrivateIP), envPrivateIP, (int)strlen(envPrivateIP));
+		}
+	}
 
 	printf("public [ip:%s]\n", m_szPublicIP);
 	printf("private [ip:%s]\n", m_szPrivateIP);
-#endif
 }
 
 bool CRUDPSocketFrame::Open(int nID, int nAffinity, int iPort, bool bIsClient, bool bUseAffinity)

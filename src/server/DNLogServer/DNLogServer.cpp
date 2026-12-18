@@ -2,6 +2,7 @@
 //
 
 #include "stdafx.h"
+#include "ServerConsole.h"
 #include "IniFile.h"
 #include "DNIocpManager.h"
 #include "DNThreadManager.h"
@@ -16,7 +17,7 @@ TLogConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TLogConfig));
+	g_Config = TLogConfig();
 	WCHAR wszBuf[128] = { 0, };
 
 	//Version
@@ -184,8 +185,7 @@ int _tmain(int argc, TCHAR* argv[])
 
 		if (strcmp(szCmd, "exit") == 0)	break;		
 
-		printf("CMD>");
-		(fgets(szCmd, sizeof(szCmd), stdin) ? (szCmd[strcspn(szCmd, "\r\n")] = '\0') : (szCmd[0] = '\0'));
+		if (!Irine::ServerConsole::ReadCommand(szCmd, sizeof(szCmd))) break;
 	}
 
 	ClearApp();

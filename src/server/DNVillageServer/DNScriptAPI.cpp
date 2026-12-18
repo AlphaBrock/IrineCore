@@ -1832,7 +1832,7 @@ int api_quest_IncQuestMemo(UINT nUserObjectID, int nQuestID, char nMemoIndex)
 {
 	CDNUserSession* pUser = __GetUserObj(nUserObjectID);
 	if ( !pUser ) {
-		return LONG_MIN;
+		return INT_MIN;
 	}
 
 	return DNScriptAPI::api_quest_IncQuestMemo(pUser, nQuestID, nMemoIndex);
@@ -1842,7 +1842,7 @@ int api_quest_DecQuestMemo(UINT nUserObjectID, int nQuestID, char nMemoIndex)
 {
 	CDNUserSession* pUser = __GetUserObj(nUserObjectID);
 	if ( !pUser ) {
-		return LONG_MAX;
+		return INT_MAX;
 	}
 
 	return DNScriptAPI::api_quest_DecQuestMemo(pUser, nQuestID, nMemoIndex);

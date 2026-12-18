@@ -441,6 +441,8 @@ void CDnWeapon::RecreateCashWeapon( DnActorHandle hActor, int nEquipIndex )
 		case Staff:
 		case Shield:
 		case Arrow:
+		case Glove:
+		case Charm:
 			return;
 	}
 

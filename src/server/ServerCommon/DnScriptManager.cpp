@@ -109,7 +109,9 @@ bool DnScriptManager::LoadScript(const char* szLuaFile, bool bIsCheckServer, int
 		if(bQuestScript)
 			CheckRemoteComplete(szLuaFile, LuaChunkSub);
 
-		if (lua_tinker::dobuffer(pLua, CT2A(LuaChunkSub.Get()), LuaChunkSub.GetLength(), &strErrMsg) != 0) {
+		CT2A szLuaChunkA(LuaChunkSub.Get());
+		const char* pszLuaChunk = static_cast<const char*>(szLuaChunkA);
+		if (lua_tinker::dobuffer(pLua, pszLuaChunk, strlen(pszLuaChunk), &strErrMsg) != 0) {
 			OutputDebug("Cannot open file : %s (%s)\n" , szLuaFile, strErrMsg.c_str());
 			g_Log.Log( LogType::_FILELOG, "Cannot open file : %s (%s)\n" , szLuaFile, strErrMsg.c_str());
 			DN_RETURN(false);
@@ -205,7 +207,7 @@ void DnScriptManager::CheckRemoteComplete(const char* szLuaFile, CStringSet& Lua
 		return;
 
 	std::vector<std::string> paths;
-	TokenizeA(szLuaFile, paths, "\\");
+	TokenizeA(szLuaFile, paths, "\\/");
 
 	if(paths.size() < 1)
 		return;

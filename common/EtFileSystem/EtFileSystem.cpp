@@ -746,7 +746,7 @@ void CEtPackingFile::GeneratePackingMap()
 int	CEtPackingFile::FindSuitableEmptySpace( DWORD dwSize )
 {
 	int i, nMinAllocIndex = -1;
-	DWORD dwMinAllocSize = ULONG_MAX;
+	DWORD dwMinAllocSize = UINT_MAX;
 
 	for( i = 0; i < ( int )m_vecPackingFileInfo.size(); i++ )
 	{

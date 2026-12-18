@@ -400,6 +400,7 @@ int CDNUserConnection::RequestSelectServer(CSSelectServer *pSelectServer, int nL
 	int iRet = g_pSQLMembershipManager->QueryGetSecondAuthStatus( m_nAccountDBID, m_bIsSetSecondAuthPW, m_bIsSetSecondAuthLock, m_tSecondAuthResetDate );
 	if( iRet != ERROR_NONE )
 	{
+		g_Log.Log(LogType::_ERROR, this, L"[ADBID:%u, SID:%u] QueryGetSecondAuthStatus Failed(ret:%d)\r\n", m_nAccountDBID, m_nSessionID, iRet);
 		DetachConnection(L"QueryGetSecondAuthStatus Failed");
 		return ERROR_NONE;
 	}
@@ -415,6 +416,7 @@ int CDNUserConnection::RequestSelectServer(CSSelectServer *pSelectServer, int nL
 		}
 		else
 		{
+			g_Log.Log(LogType::_ERROR, this, L"[ADBID:%u, SID:%u] QueryModSecondAuthLockFlag Failed(ret:%d)\r\n", m_nAccountDBID, m_nSessionID, iRet);
 			DetachConnection(L"QueryModSecondAuthLockFlag Failed");
 			return ERROR_NONE;
 		}
@@ -688,8 +690,10 @@ int CDNUserConnection::RequestSelectCharacter(CSSelectChar *pSelect, int nLen)
 
 #if defined(PRE_MOD_SELECT_CHAR)
 	if (!IsValidCharacter(pSelect->biCharacterDBID)){
+		g_Log.Log(LogType::_ERROR, this, L"[ADBID:%u, SID:%u] Select Char Fail(CDBID:%I64d not found, listSize:%u)\r\n", m_nAccountDBID, m_nSessionID, pSelect->biCharacterDBID, static_cast<UINT>(m_MapCharacterList.size()));
 #else	// #if defined(PRE_MOD_SELECT_CHAR)
 	if (!IsValidCharacterIndex(pSelect->cCharIndex)){
+		g_Log.Log(LogType::_ERROR, this, L"[ADBID:%u, SID:%u] Select Char Fail(Index:%d not found)\r\n", m_nAccountDBID, m_nSessionID, static_cast<int>(pSelect->cCharIndex));
 #endif	// #if defined(PRE_MOD_SELECT_CHAR)
 		DetachConnection(L"Select Char Fail(Index not found)");
 		return ERROR_NONE;

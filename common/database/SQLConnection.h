@@ -159,6 +159,9 @@ public :
 
 inline __time32_t _dbStamptoTime32_t(TIMESTAMP_STRUCT &dbtime)
 {
+	if (dbtime.year < 1970)
+		return static_cast<__time32_t>(-1);
+
 	struct tm Tm;
 	Tm.tm_year = dbtime.year - 1900;	//struct tm years since 1900
 	Tm.tm_mon = dbtime.month - 1;		//starting at 0
@@ -170,11 +173,17 @@ inline __time32_t _dbStamptoTime32_t(TIMESTAMP_STRUCT &dbtime)
 	Tm.tm_yday  = 0;
 	Tm.tm_isdst = 0;
 
-	return _mktime32(&Tm);
+	__time64_t t = _mktime64(&Tm);
+	if (t < 0 || t > 0x7FFFFFFFLL)
+		return static_cast<__time32_t>(-1);
+	return static_cast<__time32_t>(t);
 }
 
 inline __time64_t _dbStamptoTime64_t(TIMESTAMP_STRUCT &dbtime)
 {
+	if (dbtime.year < 1970)
+		return static_cast<__time64_t>(-1);
+
 	struct tm Tm;
 	Tm.tm_year = dbtime.year - 1900;	//struct tm years since 1900
 	Tm.tm_mon = dbtime.month - 1;		//starting at 0
@@ -186,5 +195,8 @@ inline __time64_t _dbStamptoTime64_t(TIMESTAMP_STRUCT &dbtime)
 	Tm.tm_yday  = 0;
 	Tm.tm_isdst = 0;
 
-	return _mktime64(&Tm);
+	__time64_t t = _mktime64(&Tm);
+	if (t < 0 || t > 0x00000007933FF16FLL)
+		return static_cast<__time64_t>(-1);
+	return t;
 }

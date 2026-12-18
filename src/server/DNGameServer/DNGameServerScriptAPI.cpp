@@ -2015,7 +2015,7 @@ int api_quest_IncQuestMemo(CDNGameRoom *pRoom, UINT nUserObjectID, int nQuestID,
 {
 	CDNUserSession * pUser = pRoom->GetUserSession(nUserObjectID);
 	if ( !pUser ) {
-		return LONG_MIN;
+		return INT_MIN;
 	}
 
 	return DNScriptAPI::api_quest_IncQuestMemo(pUser, nQuestID, nMemoIndex);
@@ -2027,7 +2027,7 @@ int api_quest_DecQuestMemo(CDNGameRoom *pRoom, UINT nUserObjectID, int nQuestID,
 
 	CDNUserSession * pUser = pRoom->GetUserSession(nUserObjectID);
 	if ( !pUser ) {
-		return LONG_MAX;
+		return INT_MAX;
 	}
 
 	return DNScriptAPI::api_quest_DecQuestMemo(pUser, nQuestID, nMemoIndex);
