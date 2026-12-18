@@ -16,6 +16,8 @@
 #include "TimeSet.h"
 #include "MultiSmartPtr.h"
 #include "SundriesFunc.h"
+#include "DNLevelCap.h"
+#include "DNStaffIdentity.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -377,6 +379,67 @@ int RunUnitTests()
               "ReadTalkFile path conversion + _wsplitpath_s + _snwprintf_s extracts Talk XML basename");
     }
 #endif
+
+    // 7. Compile-time Level Cap feature guards (DNLevelCap.h)
+    {
+        check(IRINE_LEVEL_CAP == 60, "IRINE_LEVEL_CAP defaults to 60");
+#if defined(CAP_60)
+        check(IRINE_CAP_EQ(60) && IRINE_CAP_AT_LEAST(60) && !IRINE_CAP_AT_LEAST(70),
+              "CAP_60 macro and IRINE_CAP_* predicates evaluate accurately");
+        check(IRINE_FEATURE_WELLSPRING == 1 &&
+              IRINE_FEATURE_DRAGON_FELLOWSHIP_GLYPH == 1 &&
+              IRINE_FEATURE_PREFIX_POTENTIAL == 1 &&
+              IRINE_FEATURE_TALISMAN_GAMEPLAY == 0 &&
+              IRINE_FEATURE_DRAGON_JADE_GAMEPLAY == 0,
+              "CAP_60 isolates Cap 60 Wellsprings/Crests ON and Cap 70 Talismans/Dragon Jades OFF");
+#else
+        check(IRINE_LEVEL_CAP >= 40 && IRINE_LEVEL_CAP <= 90,
+              "IRINE_LEVEL_CAP is within supported Dragon Nest cap bounds");
+#endif
+    }
+
+    // 8. GM / Developer title & [GM]/[Dev] display-name fallback helpers (DNStaffIdentity.h)
+    {
+        using namespace Irine::StaffIdentity;
+        check(ClassifyAccountLevel(0) == StaffRole::None &&
+              ClassifyAccountLevel(10) == StaffRole::GM &&
+              ClassifyAccountLevel(30) == StaffRole::GM &&
+              ClassifyAccountLevel(99) == StaffRole::GM &&
+              ClassifyAccountLevel(100) == StaffRole::Developer &&
+              ClassifyAccountLevel(110) == StaffRole::None,
+              "StaffIdentity::ClassifyAccountLevel maps Player/GM/Developer/DWC cleanly");
+
+        WCHAR dispBuf[17] = { 0 };
+        // GM with existing [GM] title keeps clean character name (overhead title handles badge)
+        FormatStaffDisplayName(L"Aria", 99, true, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"Aria",
+              "StaffIdentity keeps raw character name when matching appellation title exists");
+
+        // GM without title gets "[GM] " prefix
+        FormatStaffDisplayName(L"Aria", 99, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[GM] Aria",
+              "StaffIdentity prepends [GM] when GM title is absent");
+
+        // Developer without [Dev] title gets "[Dev] " prefix, safely clamped to 16 WCHARs (NAMELENMAX - 1)
+        FormatStaffDisplayName(L"VeryLongDeveloperName", 100, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[Dev] VeryLongDe" && std::wcslen(dispBuf) == 16,
+              "StaffIdentity prepends [Dev] and clamps safely to NAMELENMAX - 1 (16 WCHARs)");
+
+        // Already-prefixed name is not double-prefixed
+        FormatStaffDisplayName(L"[Dev] Boss", 100, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[Dev] Boss",
+              "StaffIdentity avoids double-prefixing already-tagged names");
+
+        // StripStaffNamePrefix recovers raw DB name for whispers/invites/lookups
+        check(std::wstring(StripStaffNamePrefix(L"[Dev] Moonlord")) == L"Moonlord" &&
+              std::wstring(StripStaffNamePrefix(L"[GM] Admin")) == L"Admin" &&
+              std::wstring(StripStaffNamePrefix(L"NormalPlayer")) == L"NormalPlayer",
+              "StaffIdentity::StripStaffNamePrefix cleanly recovers underlying DB character name");
+
+        check(IsGMTitleName(L"[GM]") && !IsGMTitleName(L"[RGM]") &&
+              IsDevTitleName(L"[Dev]") && IsDevTitleName(L"Developer") && !IsDevTitleName(L"[GM]"),
+              "StaffIdentity title matchers accurately distinguish [GM] vs [Dev] appellations");
+    }
 
     return failures;
 }

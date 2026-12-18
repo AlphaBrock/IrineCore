@@ -65,12 +65,20 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
             check(cfg.syncLevelToPlayer && cfg.unlockJobByLevel && cfg.resyncOnStageTransition,
                   "Player-Bots [Scaling] config loaded");
-            check(cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && cfg.matchPlayerGlyphs && !cfg.matchPlayerTalismans,
-                  "Player-Bots [Gear] config loaded (Cap 60: MatchPlayerTalismans defaults OFF)");
+            check(cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && cfg.matchPlayerGlyphs &&
+                  cfg.fullBotGear && cfg.fullBotCostume && cfg.fullBotCrests && cfg.equipBotWellsprings &&
+                  !cfg.matchPlayerCashCostumes && !cfg.matchPlayerTalismans,
+                  "Player-Bots [Gear] config loaded (full gear/costume/crests/wellsprings; Cap 60 talismans OFF)");
+            check(cfg.botImmortal && cfg.botUnlimitedHP && cfg.botUnlimitedMP,
+                  "Player-Bots [Survivability] config loaded (BotImmortal, BotUnlimitedHP, BotUnlimitedMP)");
+            check(cfg.enableBotPartyGlobalBuffs && cfg.botPartyAtkBonusPercent == 25 &&
+                  cfg.botPartyDefBonusPercent == 25 && cfg.botPartyHpMpBonusPercent == 25 &&
+                  cfg.botPartySpeedBonusPercent == 15 && cfg.botPartyFinalDmgBonusPercent == 15,
+                  "Player-Bots [PartyBuffs] config loaded (bot-party-only global buffs)");
             check(cfg.syncSkillsToLevel && cfg.respectSkillPrerequisites && cfg.healerManaReservePercent == 25,
                   "Player-Bots [Skills] config loaded");
-            check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader,
-                  "Player-Bots [Strategies] & [CombatAI] config loaded");
+            check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader && cfg.smartDodgeAllFoes,
+                  "Player-Bots [Strategies] & [CombatAI] config loaded (SmartDodgeAllFoes enabled)");
 
             // Unit-test job tier unlocking by level (Base Lv 1-14, 1st Job Lv 15-44, 2nd Job Lv 45-60)
             check(BotStrategyUtil::ResolveUnlockedJobTier(1, true) == 0 &&

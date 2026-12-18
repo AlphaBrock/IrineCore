@@ -138,7 +138,7 @@ To populate an existing local or remote SQL Server on Windows without Docker:
 
 ## 2.5 Creating Accounts (Without a Web Registration Page)
 
-The bundled Nginx server only hosts launcher/patch files. To create normal player or GM accounts directly in SQL Server using **Navicat**, **SSMS**, **DBeaver**, **Azure Data Studio**, or **`sqlcmd`**, see the complete step-by-step **[Account Creation Guide](ACCOUNT_CREATION.md)**.
+The bundled Nginx server only hosts launcher/patch files. To create normal player or GM accounts directly in SQL Server using **Navicat**, **SSMS**, **DBeaver**, **Azure Data Studio**, or **`sqlcmd`**—or to configure automated hourly Cash payouts (`P_SetTimedCashRewardConfig`)—see the complete **[Account Creation & Timed Cash Guide](ACCOUNT_CREATION.md)**. For all in-game slash commands, see the **[Complete GM, QA & Player-Bots Commands Reference](../guides/GM_COMMANDS.md)**.
 
 Quick SQL snippet (run against **`DNMembership`**):
 ```sql

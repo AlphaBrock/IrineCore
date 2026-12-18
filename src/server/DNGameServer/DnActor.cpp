@@ -45,6 +45,7 @@ bool g_bEnableShadow[MAX_SESSION_COUNT] = { 0, };
 #include "DnChangeActionSetBlow.h"
 #ifdef IRINE_MOD_PLAYER_BOTS
 #include "DnAIBotController.h"
+#include "PlayerBotsModule.h"
 #endif
 #include "DnInvincibleAtBlow.h"
 #include "DnBreakSuperArmorBlow.h"
@@ -3500,6 +3501,30 @@ float CDnActor::CalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam )
 	return fResult;
 #endif
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( IsPlayerActor() )
+	{
+		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
+		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
+		{
+			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+			if( botCfg.botUnlimitedHP )
+			{
+				if( m_nMaxHP > 0 && m_nHP < m_nMaxHP )
+					SetHP( m_nMaxHP );
+				return 0.f;
+			}
+			if( botCfg.botImmortal && (INT64)( m_nHP - fResult ) <= 0 )
+			{
+				float fClamped = ( m_nHP > 1 ) ? (float)( m_nHP - 1 ) : 0.f;
+				SetHP( 1 );
+				m_nHP = 1;
+				return fClamped;
+			}
+		}
+	}
+#endif
+
 #if defined(PRE_ADD_MISSION_COUPON)
 	INT64 nSaveHP = m_nHP;
 	SetHP((INT64)( m_nHP - fResult ));
@@ -3546,6 +3571,24 @@ float CDnActor::CalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam )
 
 void CDnActor::Die( DnActorHandle hHitter )
 {
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( IsPlayerActor() )
+	{
+		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
+		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
+		{
+			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+			if( botCfg.botImmortal )
+			{
+				INT64 nRestoreHP = ( botCfg.botUnlimitedHP && m_nMaxHP > 0 ) ? m_nMaxHP : 1;
+				INT64 nRestoreSP = ( botCfg.botUnlimitedMP && m_nMaxSP > 0 ) ? m_nMaxSP : m_nSP;
+				CmdRefreshHPSP( nRestoreHP, nRestoreSP );
+				return;
+			}
+		}
+	}
+#endif
+
 	// Monster last-hit also needs CP score processing, so substitute it here.
 	if( hHitter && hHitter->IsMonsterActor() && IsMonsterActor() )
 	{
@@ -6851,6 +6894,23 @@ void CDnActor::OnDie( DnActorHandle hHitter )
 
 void CDnActor::UseMP( int iMPDelta )
 {
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( iMPDelta < 0 && IsPlayerActor() )
+	{
+		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
+		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
+		{
+			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+			if( botCfg.botUnlimitedMP )
+			{
+				if( m_nMaxSP > 0 && GetSP() < m_nMaxSP )
+					SetSP( m_nMaxSP );
+				return;
+			}
+		}
+	}
+#endif
+
 	int iResult = m_pStateBlow->OnUseMP( iMPDelta );
 	SetSP( GetSP() + iResult );
 
@@ -6862,6 +6922,26 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 	// Ignore if invincibility state effect is active.
 	if( hFromBlow && false == IsAppliedThisStateBlow( STATE_BLOW::BLOW_099 ) )
 	{
+#ifdef IRINE_MOD_PLAYER_BOTS
+		bool bAIBotUnlimitedMP = false;
+		bool bAIBotImmortal = false;
+		if( IsPlayerActor() )
+		{
+			CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
+			if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
+			{
+				const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+				if( botCfg.botUnlimitedHP )
+				{
+					if( m_nMaxHP > 0 && GetHP() < m_nMaxHP )
+						SetHP( m_nMaxHP );
+					return;
+				}
+				bAIBotUnlimitedMP = botCfg.botUnlimitedMP;
+				bAIBotImmortal = botCfg.botImmortal;
+			}
+		}
+#endif
 		// Must not die while the Highlander state effect is active.
 		float fDamage = (float)iDamage;
 		if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_143 ) )
@@ -6909,8 +6989,16 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 				fAbsorbDamage = fDamage;
 
 			fDamage -= fAbsorbDamage;
+#ifdef IRINE_MOD_PLAYER_BOTS
+			if( !bAIBotUnlimitedMP )
+			{
+				SetSP( GetSP() -nAbsorbSP );
+				RequestHPMPDelta( ElementEnum::ElementEnum_Amount, -nAbsorbSP, UINT_MAX, true , true );
+			}
+#else
 			SetSP( GetSP() -nAbsorbSP );
 			RequestHPMPDelta( ElementEnum::ElementEnum_Amount, -nAbsorbSP, UINT_MAX, true , true );
+#endif
 		}
 
 #if defined(PRE_FIX_59347)
@@ -6927,7 +7015,15 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 			eElement = pHitParam->HasElement;
 #endif // PRE_FIX_59347
 
-		SetHP( GetHP()-(INT64)fDamage );
+		INT64 nNextHP = GetHP() - (INT64)fDamage;
+#ifdef IRINE_MOD_PLAYER_BOTS
+		if( bAIBotImmortal && nNextHP <= 0 )
+		{
+			fDamage = ( GetHP() > 1 ) ? (float)( GetHP() - 1 ) : 0.f;
+			nNextHP = 1;
+		}
+#endif
+		SetHP( nNextHP );
 #ifdef PRE_FIX_77172
 		if( hFromBlow->GetBlowIndex() == STATE_BLOW::BLOW_042 )
 			RequestHPMPDelta( eElement, -(INT64)fDamage, dwHitterUniqueID, false, true, pHitParam, true );

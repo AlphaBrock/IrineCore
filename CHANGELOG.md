@@ -4,6 +4,21 @@ All notable changes to **IrineCore — OpenSource Dragon Nest Server Emulator** 
 
 ## [Unreleased]
 
+### Level Cap Compile-Time Safeguards (`CAP_60` / `IRINE_LEVEL_CAP`)
+- Added unified compile-time level cap architecture (`common/core/DNLevelCap.h`, CMake `-DIRINE_LEVEL_CAP=60` defining `CAP_60=1` & `IRINE_LEVEL_CAP=60`) so cap-specific gameplay features (`IRINE_FEATURE_WELLSPRING`, `IRINE_FEATURE_DRAGON_FELLOWSHIP_GLYPH`, `IRINE_FEATURE_PREFIX_POTENTIAL` for Cap 60; `IRINE_FEATURE_TALISMAN_GAMEPLAY`, `IRINE_FEATURE_DRAGON_JADE_GAMEPLAY` for Cap 70+) are cleanly isolated on a single `master` branch without maintaining divergent per-cap branches.
+
+### Player-Bots Enhancements (`modules/Player-Bots/`)
+- Upgraded AI party bots to equip **full 13/13 regular gear** (including all 4 accessories), **full 16/16 cash costumes** (slots `0..15`, including main/sub cash weapons and `CASHEQUIP_EFFECT` slot 15), **full 20/20 crest/heraldry slots** (8 Enhancement + 4 Skill + 1 Special + 3 Cash + 4 stat-scored Dragon Expedition), and **Cap 60 Wellsprings** (`ITEMTYPE_SOURCE = 90` from `itemtable_source.dnt`).
+- Added **bot-party-only global buffs** (`CDnPlayerActor::ApplyBotPartyGlobalBuffs` / `RemoveBotPartyGlobalBuffs`, configurable under `[PartyBuffs]` in `Player-Bots.ini`) that boost party P.Atk/M.Atk, P.Def/M.Def, Max HP/MP, Move Speed (compatible with Acrobat Spirit Boost), and Final Damage ONLY while in a party with AI bots and disappear immediately upon leaving the bot party, despawning bots, or returning to village.
+- Accelerated proactive bot party skill buffing and extended **smart dodging** (`SmartDodgeAllFoes=1`) from Elites/Bosses to **all foes** (Normal, Champion, Elite, Boss) with action-signal, projectile, learned-memory, and melee-swing cone evasion.
+- Added toggleable bot survivability controls in `Player-Bots.ini` under `[Survivability]`: `BotImmortal`, `BotUnlimitedHP`, and `BotUnlimitedMP`.
+
+### Gameplay Fixes, Staff Identity & Automated Cash Rewards
+- Fixed item crafting in stages/dungeons bug on both **server** (`DNGameServer` `DnItemTask`, `DNUserBase`, `DNUserItem`, `DNGameServerScriptAPI`) and **client** (`DnItemCompoundNotifyDlg`, `DnMainMenuDlg`, `DnInterface`, `DnLocalPlayerActor`, `DnInvenSlotDlg`): crafting HUD icon, menu, remote crafting items, and crafting packets are now restricted strictly to Villages.
+- Added automatic **GM / Developer staff identity** (`common/core/DNStaffIdentity.h`, `CDNGameDataManager::GetStaffAppellationArrayIndex`, `CDNAppellation::EnsureStaffAppellation`): automatically grants & equips the matching title if it exists in `appellationtable.dnt` (e.g. `[GM]` AppID `1162` on Cap 60), and automatically prepends `[GM] ` or `[Dev] ` before the character's in-game display name when no matching title exists (e.g. `AccountLevelCode = 100` Developer), while preserving raw DB names for whispers/invites/lookups.
+- Added **Timed Cash Reward system via SQL Server Agent** (`data/sql/updates/2026_12_19_01_timed_cash_reward.sql`, `deploy/mssql/scripts/setup-cash-reward-agent.sql`, and `MSSQL_AGENT_ENABLED=true` in `docker-compose.yml` / `deploy/mssql/docker-compose.yml`) defaulting to 1,000 Cash every 1 hour with live customization of hours, seconds, cash amount, and online-only filtering via `DNMembership.dbo.P_SetTimedCashRewardConfig`.
+- Added complete **[GM, QA & Player-Bots Commands Reference](docs/guides/GM_COMMANDS.md)** covering all 27 GM commands, 157 QA commands, and Player-Bots party chat commands.
+
 ### Linux Server Port, Compatibility & Optimization
 - Completed full native Linux (`x86_64`) server cluster parity across all 7 daemons (`DNLogServer64`, `DNDBServer64`, `DNCashServer64`, `DNLoginServer64`, `DNMasterServer64`, `DNVillageServer64`, `DNGameServer64`) with automated Microsoft ODBC Driver 18 installation (`deploy/linux/install-odbc.sh`).
 - Reduced server memory and CPU footprint for lightweight hosting (4 GB RAM / 1+ CPU core minimum): lazy `.dnt` table loading with lock-free atomic cache, compact sorted-vector `CDNTableFile` primary-key index with fallback scans, selective server-only resource indexing, `IRINE_BUILD_TOOLS=OFF` default for server builds, Lua GC cleanup after script loads, and dynamic `CSocketContext` pool growth.

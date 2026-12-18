@@ -8,6 +8,7 @@
 #include "Log.h"
 #include "DNPeriodQuestSystem.h"
 #include "DNGuildWarManager.h"
+#include "DNStaffIdentity.h"
 
 CDNUserSessionManager* g_pUserSessionManager;
 
@@ -752,12 +753,20 @@ CDNUserSession *CDNUserSessionManager::FindUserSession(UINT nSessionID)
 
 CDNUserSession *CDNUserSessionManager::FindUserSessionByName(const WCHAR *pwszName)
 {
-	if (m_pMapName.empty()) return NULL;
+	if (m_pMapName.empty() || pwszName == NULL) return NULL;
 
 	ScopeLock<CSyncLock> Lock(m_NameLock);
 	TMapNameSession::iterator iter = m_pMapName.find(pwszName);
 	if (iter != m_pMapName.end())
 		return iter->second;
+
+	const WCHAR* pStripped = Irine::StaffIdentity::StripStaffNamePrefix(pwszName);
+	if (pStripped && pStripped != pwszName)
+	{
+		iter = m_pMapName.find(pStripped);
+		if (iter != m_pMapName.end())
+			return iter->second;
+	}
 
 	return NULL;
 }

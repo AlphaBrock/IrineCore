@@ -355,8 +355,8 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     // [Scaling]
     m_config.syncLevelToPlayer       = (ReadIniInt(L"Scaling", L"SyncLevelToPlayer", 1, path) != 0);
     m_config.levelOffset             = ClampInt(ReadIniSignedInt(L"Scaling", L"LevelOffset", 0, path), -20, 20);
-    m_config.minBotLevel             = ClampInt(ReadIniInt(L"Scaling", L"MinBotLevel", 1, path), 1, 60);
-    m_config.maxBotLevel             = ClampInt(ReadIniInt(L"Scaling", L"MaxBotLevel", 60, path), m_config.minBotLevel, 60);
+    m_config.minBotLevel             = ClampInt(ReadIniInt(L"Scaling", L"MinBotLevel", 1, path), 1, IRINE_LEVEL_CAP);
+    m_config.maxBotLevel             = ClampInt(ReadIniInt(L"Scaling", L"MaxBotLevel", IRINE_LEVEL_CAP, path), m_config.minBotLevel, IRINE_LEVEL_CAP);
     m_config.unlockJobByLevel        = (ReadIniInt(L"Scaling", L"UnlockJobByLevel", 1, path) != 0);
     m_config.resyncOnStageTransition = (ReadIniInt(L"Scaling", L"ResyncOnStageTransition", 1, path) != 0);
 
@@ -369,9 +369,30 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.enchantOffset           = ClampInt(ReadIniSignedInt(L"Gear", L"EnchantOffset", 0, path), -15, 15);
     m_config.maxEnchantLevel         = ClampInt(ReadIniInt(L"Gear", L"MaxEnchantLevel", 12, path), 0, 15);
     m_config.matchPlayerPotentials   = (ReadIniInt(L"Gear", L"MatchPlayerPotentials", 1, path) != 0);
-    m_config.matchPlayerCashCostumes = (ReadIniInt(L"Gear", L"MatchPlayerCashCostumes", 1, path) != 0);
+    m_config.fullBotGear             = (ReadIniInt(L"Gear", L"FullBotGear", 1, path) != 0);
+    m_config.fullBotCostume          = (ReadIniInt(L"Gear", L"FullBotCostume", 1, path) != 0);
+    m_config.fullBotCrests           = (ReadIniInt(L"Gear", L"FullBotCrests", 1, path) != 0);
+    m_config.equipBotWellsprings     = (ReadIniInt(L"Gear", L"EquipBotWellsprings", (IRINE_FEATURE_WELLSPRING != 0) ? 1 : 0, path) != 0);
+    m_config.matchPlayerCashCostumes = (ReadIniInt(L"Gear", L"MatchPlayerCashCostumes", 0, path) != 0);
     m_config.matchPlayerGlyphs       = (ReadIniInt(L"Gear", L"MatchPlayerGlyphs", 1, path) != 0);
-    m_config.matchPlayerTalismans    = (ReadIniInt(L"Gear", L"MatchPlayerTalismans", 0, path) != 0);
+#if IRINE_FEATURE_TALISMAN_GAMEPLAY
+    m_config.matchPlayerTalismans    = (ReadIniInt(L"Gear", L"MatchPlayerTalismans", 1, path) != 0);
+#else
+    m_config.matchPlayerTalismans    = false; // Safeguarded OFF on CAP_60 (Cap 70+ feature)
+#endif
+
+    // [Survivability]
+    m_config.botImmortal             = (ReadIniInt(L"Survivability", L"BotImmortal", 1, path) != 0);
+    m_config.botUnlimitedHP          = (ReadIniInt(L"Survivability", L"BotUnlimitedHP", 1, path) != 0);
+    m_config.botUnlimitedMP          = (ReadIniInt(L"Survivability", L"BotUnlimitedMP", 1, path) != 0);
+
+    // [PartyBuffs]
+    m_config.enableBotPartyGlobalBuffs    = (ReadIniInt(L"PartyBuffs", L"EnableBotPartyGlobalBuffs", 1, path) != 0);
+    m_config.botPartyAtkBonusPercent      = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartyAtkBonusPercent", 25, path), 0, 300);
+    m_config.botPartyDefBonusPercent      = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartyDefBonusPercent", 25, path), 0, 300);
+    m_config.botPartyHpMpBonusPercent     = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartyHpMpBonusPercent", 25, path), 0, 300);
+    m_config.botPartySpeedBonusPercent    = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartySpeedBonusPercent", 15, path), 0, 100);
+    m_config.botPartyFinalDmgBonusPercent = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartyFinalDmgBonusPercent", 15, path), 0, 200);
 
     // [Skills]
     m_config.syncSkillsToLevel         = (ReadIniInt(L"Skills", L"SyncSkillsToLevel", 1, path) != 0);
@@ -403,6 +424,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.overkillSkipHpPercent    = ClampInt(ReadIniInt(L"CombatAI", L"OverkillSkipHpPercent", 18, path), 0, 50);
     m_config.allySpreadRadius         = ClampInt(ReadIniInt(L"CombatAI", L"AllySpreadRadius", 115, path), 0, 300);
     m_config.assistHumanLeader        = (ReadIniInt(L"CombatAI", L"AssistHumanLeader", 1, path) != 0);
+    m_config.smartDodgeAllFoes        = (ReadIniInt(L"CombatAI", L"SmartDodgeAllFoes", 1, path) != 0);
     m_config.allowBotChatCommands     = (ReadIniInt(L"CombatAI", L"AllowBotChatCommands", 1, path) != 0);
     m_config.enableTacticalCallouts   = (ReadIniInt(L"CombatAI", L"EnableTacticalCallouts", 1, path) != 0);
 

@@ -421,7 +421,7 @@ void CDnMainMenuDlg::InitialUpdate()
 
 #ifdef PRE_ADD_NOTIFY_ITEM_COMPOUND
 	m_pItemCompoundNotifyDlg = new CDnItemCompoundNotifyDlg( UI_TYPE_CHILD, this, ITEM_COMPOUND_NOTIFY_DIALOG, this );
-	m_pItemCompoundNotifyDlg->Initialize( true );
+	m_pItemCompoundNotifyDlg->Initialize( GetInterface().GetInterfaceType() == CDnInterface::Village );
 	m_RightDlgGroup.AddDialog( ITEM_COMPOUND_NOTIFY_DIALOG, m_pItemCompoundNotifyDlg );
 #endif
 
@@ -1438,13 +1438,16 @@ void CDnMainMenuDlg::SetQuestSumInfoDlg()
 		m_RightDlgGroup.ShowDialog( NOTIFIER_DIALOG, bShow );
 
 #ifdef PRE_ADD_NOTIFY_ITEM_COMPOUND // Uses the same space as quest notifications, so handle them together.
-	if( m_pItemCompoundNotifyDlg && !m_pItemCompoundNotifyDlg->IsShow() )
+	if( m_pItemCompoundNotifyDlg )
 	{
+		bool bShowCompound = bShow && ( GetInterface().GetInterfaceType() == CDnInterface::Village );
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 		int nLimitLevel = (int)CGlobalWeightTable::GetInstance().GetValue(CGlobalWeightTable::CompoundLimitMaxLevel) ;
-		if( CDnActor::s_hLocalActor && CDnActor::s_hLocalActor->GetLevel() >= nLimitLevel )
+		if( bShowCompound && ( !CDnActor::s_hLocalActor || CDnActor::s_hLocalActor->GetLevel() < nLimitLevel ) )
+			bShowCompound = false;
 #endif 
-		m_pItemCompoundNotifyDlg->Show( bShow );
+		if( m_pItemCompoundNotifyDlg->IsShow() != bShowCompound )
+			m_pItemCompoundNotifyDlg->Show( bShowCompound );
 	}
 #endif
 
@@ -1846,10 +1849,14 @@ void CDnMainMenuDlg::ToggleShowDialog( DWORD dwDialogID )
 		{
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 			bShow = m_pItemCompoundRenewalDlg->IsShow();
-			if( ! bShow ) GetInterface().ForceShowCashShopMenuDlg(false);
 #else
 			bShow = m_pItemCompound2Dlg->IsShow();
 #endif 
+			if( !bShow && GetInterface().GetInterfaceType() != CDnInterface::Village )
+				break;
+#ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
+			if( ! bShow ) GetInterface().ForceShowCashShopMenuDlg(false);
+#endif
 			if( !bShow ) 
 			{
 				m_RightDlgGroup.CloseAllDialog();

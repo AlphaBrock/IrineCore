@@ -21,6 +21,7 @@
 #include "DNFarm.h"
 #include "TimeSet.h"
 #include "DNGuildWarManager.h"
+#include "DNStaffIdentity.h"
 #ifdef PRE_ADD_DOORS
 #include "DNDoorsConnection.h"
 #endif		//#ifdef PRE_ADD_DOORS
@@ -1882,11 +1883,19 @@ CDNUser * CDivisionManager::GetUserByCharacterDBID( INT64 biCharacterDBID )
 
 CDNUser * CDivisionManager::GetUserByName(const WCHAR * pName)
 {
-	if (m_UserNameList.empty()) return NULL;
+	if (m_UserNameList.empty() || pName == NULL) return NULL;
 
 	std::map <std::wstring, CDNUser*>::iterator ii = m_UserNameList.find(pName);
 	if (ii != m_UserNameList.end())
 		return (*ii).second;
+
+	const WCHAR* pStripped = Irine::StaffIdentity::StripStaffNamePrefix(pName);
+	if (pStripped && pStripped != pName)
+	{
+		ii = m_UserNameList.find(pStripped);
+		if (ii != m_UserNameList.end())
+			return (*ii).second;
+	}
 	return NULL;
 }
 

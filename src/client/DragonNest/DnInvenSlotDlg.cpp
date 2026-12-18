@@ -1056,6 +1056,9 @@ void CDnInvenSlotDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, CEtU
 							case ITEMTYPE_REMOTE_ITEMCOMPOUND:
 							case ITEMTYPE_REMOTE_WAREHOUSE:
 								{
+									if( pItem->GetItemType() == ITEMTYPE_REMOTE_ITEMCOMPOUND && GetInterface().GetInterfaceType() != CDnInterface::Village )
+										break;
+
 									if(CDnPartyTask::IsActive() && GetPartyTask().IsLocalActorEnterGateReady())
 										break;
 

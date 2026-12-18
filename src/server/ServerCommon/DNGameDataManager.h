@@ -115,6 +115,8 @@ private:
 #endif
 	typedef map<int, TAppellationData> TMapAppellationData;
 	TMapAppellationData m_MapAppellationData;
+	int m_nGMAppellationArrayIndex;
+	int m_nDevAppellationArrayIndex;
 	std::vector<TMissionData *> m_pMissionTable;
 	typedef map<int, TDailyMissionData *> TMapDailyMissionData;
 	TMapDailyMissionData m_pDailyMissionTable;
@@ -729,6 +731,7 @@ public:
 	int LoadAppellationData();
 	TAppellationData *GetAppellationData(int nAppellationItemID);
 	int GetAppellationArrayIndex(int nAppellationItemID);
+	int GetStaffAppellationArrayIndex(int nAccountLevel) const;
 	int GetAppellationLevelLimit(int nAppellationItemID);
 	void ResetPeriodAppellation(char *Appellation, std::map<int, int> &mapDelAppellation);
 	int GetPeriodAppellationArrayID(int nItemID);

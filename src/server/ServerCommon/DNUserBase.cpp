@@ -30,6 +30,7 @@
 #include "DNVoiceChat.h"
 #endif
 #include "DNCommonVariable.h"
+#include "DNStaffIdentity.h"
 
 #if defined(_VILLAGESERVER)
 #include "DNPartyManager.h"
@@ -7869,6 +7870,13 @@ bool CDNUserBase::HasGesture(int nGestureID)
 
 	return false;
 }
+void CDNUserBase::GetDisplayCharacterName(WCHAR* pOutBuf, size_t cchOut) const
+{
+	int nAccountLevel = static_cast<int>(m_UserData.Status.cAccountLevel);
+	bool bHasStaffTitle = (g_pDataManager != NULL && g_pDataManager->GetStaffAppellationArrayIndex(nAccountLevel) >= 0);
+	Irine::StaffIdentity::FormatStaffDisplayName(GetCharacterName(), nAccountLevel, bHasStaffTitle, pOutBuf, cchOut);
+}
+
 void CDNUserBase::GetPartyMemberInfo(SPartyMemberInfo &Info)
 {
 	Info.nSessionID = m_nSessionID;
@@ -7886,7 +7894,7 @@ void CDNUserBase::GetPartyMemberInfo(SPartyMemberInfo &Info)
 	Info.cPvPLevel = m_UserData.PvP.cLevel;
 	Info.wStdRebirthCoin = GetRebirthCoin() + GetPCBangRebirthCoin() + GetVIPRebirthCoin();
 	Info.wCashRebirthCoin = GetRebirthCashCoin();
-	_wcscpy(Info.wszCharacterName, _countof(Info.wszCharacterName), GetCharacterName(), (int)wcslen(GetCharacterName()));
+	GetDisplayCharacterName(Info.wszCharacterName, _countof(Info.wszCharacterName));
 
 	int nEquipID = 0;
 	const TItem* pHelmetEquipItemData = m_pItem->GetEquip(EQUIP_HELMET);
@@ -9395,6 +9403,11 @@ int CDNUserBase::ParseEnchantCancel( int nLen )
 
 int CDNUserBase::ParseItemCompound( CSItemCompoundOpenReq* pPacket, int nLen )
 {
+#if defined( _GAMESERVER )
+	// Disallow item crafting outside villages (stages/dungeons/fields)
+	SendItemCompoundOpen( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+	return ERROR_NONE;
+#endif
 	if( !bIsRemoteItemCompound() && !IsValidPacketByNpcClick()){	// Check NPC distance
 		return ERROR_GENERIC_INVALIDREQUEST;
 	}
@@ -9494,6 +9507,11 @@ int CDNUserBase::ParseItemCompound( CSItemCompoundOpenReq* pPacket, int nLen )
 
 int CDNUserBase::ParseItemCompoundComplete( CSCompoundItemReq* pCompoundItem, int nLen )
 {
+#if defined( _GAMESERVER )
+	// Disallow item crafting outside villages (stages/dungeons/fields)
+	SendItemCompoundRes( ERROR_ITEM_ITEM_COMPOUND_FAIL, 0, 0, 0 );
+	return ERROR_NONE;
+#endif
 	if( !bIsRemoteItemCompound() && !IsValidPacketByNpcClick()){	// Check NPC distance
 		return ERROR_GENERIC_INVALIDREQUEST;
 	}
@@ -9647,6 +9665,11 @@ int CDNUserBase::ParseItemCompoundComplete( CSCompoundItemReq* pCompoundItem, in
 
 int CDNUserBase::ParseItemCompoundCancel( CSItemCompoundCancelReq* pPacket, int nLen )
 {
+#if defined( _GAMESERVER )
+	// Disallow item crafting outside villages (stages/dungeons/fields)
+	SendItemCompoundCancel( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+	return ERROR_NONE;
+#endif
 	if( !bIsRemoteItemCompound() && !IsValidPacketByNpcClick()){	// Check NPC distance
 		return ERROR_GENERIC_INVALIDREQUEST;
 	}

@@ -4302,7 +4302,7 @@ void CDnLocalPlayerActor::OnDispatchMessage( DWORD dwActorProtocol, BYTE *pPacke
 				
 #ifdef PRE_ADD_NOTIFY_ITEM_COMPOUND			
 				CDnItemCompoundNotifyDlg* pItemCompoundNotifyDlg = static_cast<CDnItemCompoundNotifyDlg*>( GetInterface().GetMainMenuDialog( CDnMainMenuDlg::ITEM_COMPOUND_NOTIFY_DIALOG ) );
-				if( pItemCompoundNotifyDlg && !pItemCompoundNotifyDlg->IsShow() )
+				if( pItemCompoundNotifyDlg && !pItemCompoundNotifyDlg->IsShow() && GetInterface().GetInterfaceType() == CDnInterface::Village )
 				{
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 					int nLimitLevel = (int)CGlobalWeightTable::GetInstance().GetValue(CGlobalWeightTable::CompoundLimitMaxLevel) ;

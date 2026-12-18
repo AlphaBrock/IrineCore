@@ -14,10 +14,9 @@
 
 **IrineCore** is a modular, cross-platform (**Windows + Linux**) C++ open-source **Dragon Nest MMORPG Server Emulator**.
 
-### Branch Strategy
+### Level Cap Architecture (`#if defined(CAP_60)`)
 
-- **`master`**: Progressive development branch advancing across level caps (Cap 60 -> Cap 70 and beyond).
-- **`Cap-60`**: Isolated Cap 60 branch preserving the complete Cap 60 emulator, client, launcher, and tooling baseline.
+IrineCore maintains a single unified **`master`** branch with compile-time level-cap guards defined in [`common/core/DNLevelCap.h`](../common/core/DNLevelCap.h) (`-DIRINE_LEVEL_CAP=60` by default, defining `CAP_60` and `IRINE_FEATURE_*` feature gates). Cap-specific gameplay features (such as Cap 60 Wellsprings, Potentials/Suffixes, and Dragon Expedition Crests vs. Cap 70+ Talismans and Dragon Jades) are isolated behind `#if defined(CAP_60)` / `#if IRINE_CAP_AT_LEAST(70)` rather than maintaining separate branches.
 
 ## Philosophy
 
@@ -80,7 +79,8 @@ IrineCore isolates gameplay extensions as standalone static libraries under `mod
 ### Documentation
 - **Linux Setup & `GameRes` Guide**: [`docs/deployment/LINUX_SETUP.md`](../docs/deployment/LINUX_SETUP.md)
 - **Deployment & Docker Guide**: [`docs/deployment/DEPLOYMENT_GUIDE.md`](../docs/deployment/DEPLOYMENT_GUIDE.md)
-- **Account Creation Guide (Navicat, SSMS, DBeaver, `sqlcmd`)**: [`docs/deployment/ACCOUNT_CREATION.md`](../docs/deployment/ACCOUNT_CREATION.md)
+- **Account Creation & Timed Cash Rewards Guide**: [`docs/deployment/ACCOUNT_CREATION.md`](../docs/deployment/ACCOUNT_CREATION.md)
+- **Complete GM, QA & Player-Bots Commands Guide**: [`docs/guides/GM_COMMANDS.md`](../docs/guides/GM_COMMANDS.md)
 - **Cross-Platform Architecture**: [`docs/cross-platform/PLATFORM_COMPATIBILITY.md`](../docs/cross-platform/PLATFORM_COMPATIBILITY.md)
 
 ### 3. Build Windows-Only Client & Launcher (`src/client/`)

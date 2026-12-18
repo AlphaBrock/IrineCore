@@ -1633,16 +1633,25 @@ int CDnItemTask::OnRecvItemEnchantCancel( CDNUserSession* pSession, int nLen )
 
 int CDnItemTask::OnRecvItemCompoundOpenReq( CDNUserSession* pSession, CSItemCompoundOpenReq* pPacket, int nLen )
 {
-	return pSession->ParseItemCompound( pPacket, nLen );
+	// Item crafting is allowed ONLY in Villages, never inside dungeons/stages/fields.
+	if( pSession )
+		pSession->SendItemCompoundOpen( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+	return ERROR_NONE;
 }
 
 int CDnItemTask::OnrecvItemCompoundReq( CDNUserSession* pSession, CSCompoundItemReq* pPacket, int nLen )
 {
-	return pSession->ParseItemCompoundComplete( pPacket, nLen );
+	// Item crafting is allowed ONLY in Villages, never inside dungeons/stages/fields.
+	if( pSession )
+		pSession->SendItemCompoundRes( ERROR_ITEM_ITEM_COMPOUND_FAIL, 0, 0, 0 );
+	return ERROR_NONE;
 }
 int CDnItemTask::OnRecvItemCompoundCancelReq( CDNUserSession* pSession, CSItemCompoundCancelReq* pPacket, int nLen )
 {
-	return pSession->ParseItemCompoundCancel( pPacket, nLen );
+	// Item crafting is allowed ONLY in Villages, never inside dungeons/stages/fields.
+	if( pSession )
+		pSession->SendItemCompoundCancel( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+	return ERROR_NONE;
 }
 
 

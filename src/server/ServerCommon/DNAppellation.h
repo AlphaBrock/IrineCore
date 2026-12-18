@@ -18,6 +18,7 @@ protected:
 
 public:
 	bool LoadUserData();
+	void EnsureStaffAppellation();
 	void CheckCollectionBookReward();
 
 	bool IsExistAppellation( int nArrayIndex );	// Since it searches by ArrayIndex, subtract 1 when looking up by id in ext. Added this note because it's confusing /saset

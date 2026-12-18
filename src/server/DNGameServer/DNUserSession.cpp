@@ -3064,6 +3064,10 @@ void CDNUserSession::SendSeqLevel(BYTE cSeqLevel)
 
 void CDNUserSession::SendBackToVillage( bool bIsPartyOut, char cKickKind/*=-1*/, const int iMapIndex/*=-1*/ )
 {
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( GetPlayerActor() )
+		GetPlayerActor()->RemoveBotPartyGlobalBuffs();
+#endif
 	m_cKickKind = cKickKind;
 	if(m_cKickKind == 1)
 	{

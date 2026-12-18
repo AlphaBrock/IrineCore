@@ -385,7 +385,7 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fRecoveryCooldown( 0.f )
 	, m_fDashGapCooldown( 0.f )
 	, m_fComboChainTimer( 0.f )
-	, m_fBuffCheckTimer( 0.5f )
+	, m_fBuffCheckTimer( 0.05f )
 	, m_nBasicComboStep( 0 )
 	, m_bLoggedStageSummary( false )
 	, m_bLoggedFirstCombat( false )
@@ -448,7 +448,7 @@ void CDnAIBotController::OnStageStart()
 	m_fRecoveryCooldown = 0.f;
 	m_fDashGapCooldown = 0.f;
 	m_fComboChainTimer = 0.f;
-	m_fBuffCheckTimer = 0.6f + (float)( m_nBotSlotIndex % 3 ) * 0.3f;
+	m_fBuffCheckTimer = 0.05f + (float)( m_nBotSlotIndex % 3 ) * 0.15f;
 	m_fPostCombatPauseTimer = 0.f;
 	m_fOutOfCombatTimer = 0.f;
 	m_bWasInCombatLastTick = false;
@@ -779,10 +779,30 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 {
 	if( !m_pActor || !m_pActor->GetUserSession() || !m_pActor->GetGameRoom() )
 		return;
+
+	const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
 	if( m_pActor->IsDie() )
 	{
-		CancelSprintPassiveIfActive( false );
-		return;
+		if( botCfg.botImmortal )
+		{
+			INT64 nRestoreHP = ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : 1;
+			INT64 nRestoreSP = ( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
+			m_pActor->CmdRefreshHPSP( nRestoreHP, nRestoreSP );
+		}
+		else
+		{
+			CancelSprintPassiveIfActive( false );
+			return;
+		}
+	}
+
+	// Enforce configurable unlimited HP / MP from Player-Bots.ini
+	if( ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 && m_pActor->GetHP() < m_pActor->GetMaxHP() ) ||
+		( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 && m_pActor->GetSP() < m_pActor->GetMaxSP() ) )
+	{
+		INT64 nTargetHP = ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : m_pActor->GetHP();
+		INT64 nTargetSP = ( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
+		m_pActor->CmdRefreshHPSP( nTargetHP, nTargetSP );
 	}
 
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
@@ -876,12 +896,13 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		return;
 	}
 
-	// 3. Periodic battlefield, boss telegraph, ally & portal perception (faster during Nests/active boss fights!)
+	// 3. Periodic battlefield, foe telegraph, ally & portal perception (fast reaction for smart dodging!)
 	if( m_fScanTimer <= 0.f )
 	{
 		ScanArenaAndParty( LocalTime );
-		bool bHighTempo = ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest || (bool)m_LastScan.hPriorityBoss );
-		m_fScanTimer = ( bHighTempo ? 0.12f : 0.18f ) + ( m_fReactionJitter * 0.5f );
+		bool bHighTempo = ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest ||
+			(bool)m_LastScan.hPriorityBoss || ( botCfg.smartDodgeAllFoes && m_LastScan.bHasAnyEnemy ) );
+		m_fScanTimer = ( bHighTempo ? 0.10f : 0.18f ) + ( m_fReactionJitter * 0.4f );
 	}
 
 	// Sync portal readiness whenever human enters/leaves an active stage portal
@@ -937,7 +958,8 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		{
 			const BossThreatInfo& T = m_LastScan.BossThreat;
 			bool bLethalUrgent = ( T.eKind == Threat_RoomWipe || T.eKind == Threat_StompJump ||
-				( T.fThreatDamageRatio >= 0.28f && T.fTimeToImpact <= 0.30f ) ||
+				( T.fThreatDamageRatio >= 0.25f && T.fTimeToImpact <= 0.32f ) ||
+				( botCfg.smartDodgeAllFoes && T.fTimeToImpact <= 0.26f ) ||
 				( m_LastScan.bSelfInCriticalHp && T.fTimeToImpact <= 0.34f ) );
 			if( bLethalUrgent && TryReactToBossThreat() )
 				return;
@@ -1264,16 +1286,20 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 				res.bBossInvulnerable = true;
 		}
 
-		// Analyze real-time attack telegraphs for ANY Boss or Elite nearby!
-		if( pMon->GetGrade() >= CDnMonsterState::Elite && fDistSq < ( 1500.f * 1500.f ) )
+		// Analyze real-time attack telegraphs for ALL nearby foes (when SmartDodgeAllFoes=1) or Elites/Bosses!
+		const bool bSmartAllFoes = Irine::Modules::PlayerBotsModule::GetActiveConfig().smartDodgeAllFoes;
+		const bool bIsEliteOrBoss = ( pMon->GetGrade() >= CDnMonsterState::Elite );
+		const float fThreatScanRangeSq = bIsEliteOrBoss ? ( 1500.f * 1500.f ) : ( 900.f * 900.f );
+		if( ( bIsEliteOrBoss || bSmartAllFoes ) && fDistSq < fThreatScanRangeSq )
 		{
 			BossThreatInfo candThreat;
 			AnalyzeBossThreat( pMon, vMyPos, candThreat );
 			if( candThreat.eKind != Threat_None && candThreat.bBotCurrentlyInDanger )
 			{
-				// Prioritize the threat hitting soonest (or RoomWipe/Stomp)
+				// Prioritize RoomWipe / Stomp, then whichever incoming attack hits soonest
 				if( !res.BossThreat.bBotCurrentlyInDanger ||
 					candThreat.eKind == Threat_RoomWipe ||
+					( candThreat.eKind == Threat_StompJump && res.BossThreat.eKind != Threat_RoomWipe ) ||
 					candThreat.fTimeToImpact < res.BossThreat.fTimeToImpact )
 				{
 					res.BossThreat = candThreat;
@@ -1644,6 +1670,38 @@ void CDnAIBotController::AnalyzeBossThreat( CDnMonsterActor* pBoss, const EtVect
 						outThreat.eKind = Threat_FrontalCleave;
 					else
 						outThreat.eKind = Threat_PointBlankAoE;
+				}
+			}
+		}
+	}
+
+	// 4. Smart Melee / Skill Swing Fallback (catches fast un-signaled foe attacks on any enemy grade!)
+	if( !outThreat.bBotCurrentlyInDanger && Irine::Modules::PlayerBotsModule::GetActiveConfig().smartDodgeAllFoes )
+	{
+		bool bEnemyAttacking = pBoss->IsAttack() || pBoss->IsProcessSkill()
+			|| strstr( szActName, "Attack" ) != NULL || strstr( szActName, "Skill" ) != NULL;
+		if( bEnemyAttacking )
+		{
+			float fFoeRad = GetActorEffectiveRadius( pBoss );
+			float fDistToFoe = XZDist( vBossPos, vMyPos ) - fMyRadius;
+			if( fDistToFoe < 0.f ) fDistToFoe = 0.f;
+			float fDangerReach = fFoeRad + 195.f + fDefensivePad;
+			if( fDistToFoe <= fDangerReach )
+			{
+				EtVector2 vToMe = SafeDir2( vBossPos, vMyPos );
+				float fAngDiff = ComputeAngleDiffDeg( EtVector2( vBossFwd3.x, vBossFwd3.z ), vToMe );
+				if( fAngDiff <= 72.f )
+				{
+					float fRemainSec = ( (float)pElem->dwLength - fCurFrame ) / fFPS;
+					outThreat.eKind = Threat_FrontalCleave;
+					outThreat.hBoss = pBoss->GetActorHandle();
+					outThreat.vBossPos = vBossPos;
+					outThreat.vBossForward = vBossFwd3;
+					outThreat.vHitOrigin = vBossPos;
+					outThreat.fTimeToImpact = ClampF( fRemainSec * 0.40f, 0.05f, 0.38f );
+					outThreat.fSafeMaxDist = fDangerReach + 65.f;
+					outThreat.fThreatDamageRatio = ( pBoss->GetGrade() >= CDnMonsterState::Elite ) ? 0.28f : 0.16f;
+					outThreat.bBotCurrentlyInDanger = true;
 				}
 			}
 		}
@@ -2216,17 +2274,17 @@ bool CDnAIBotController::TryReactToBossThreat()
 		case Threat_FrontalCleave:
 		case Threat_Projectile:
 		{
-			// Sidestep / tumble laterally behind or beside the boss's line of fire
-			if( T.fTimeToImpact <= 0.42f && m_fDodgeCooldown <= 0.f )
+			// Sidestep / tumble laterally behind or beside the foe's line of fire
+			if( T.fTimeToImpact <= 0.45f && m_fDodgeCooldown <= 0.f )
 			{
-				if( TryDirectionalTumble( vSide, &T.vBossPos ) )
+				if( TryDirectionalTumble( vSide, &T.vBossPos ) || TryDirectionalTumble( vAway, &T.vBossPos ) )
 				{
-					m_fDodgeCooldown = 2.2f;
-					m_fSkillDelayTimer = 0.22f;
+					m_fDodgeCooldown = 1.5f;
+					m_fSkillDelayTimer = 0.18f;
 					return true;
 				}
 			}
-			else if( T.fTimeToImpact <= 0.22f && TryCastIFrameSkill( vSide ) )
+			else if( T.fTimeToImpact <= 0.24f && TryCastIFrameSkill( vSide ) )
 			{
 				return true;
 			}
@@ -2234,15 +2292,15 @@ bool CDnAIBotController::TryReactToBossThreat()
 		}
 		case Threat_PointBlankAoE:
 		{
-			if( T.fTimeToImpact <= 0.36f )
+			if( T.fTimeToImpact <= 0.40f )
 			{
 				if( m_fDodgeCooldown <= 0.f && TryDirectionalTumble( vAway, &T.vBossPos ) )
 				{
-					m_fDodgeCooldown = 2.2f;
-					m_fSkillDelayTimer = 0.22f;
+					m_fDodgeCooldown = 1.6f;
+					m_fSkillDelayTimer = 0.18f;
 					return true;
 				}
-				if( T.fTimeToImpact <= 0.20f && TryCastIFrameSkill( vAway ) )
+				if( T.fTimeToImpact <= 0.22f && TryCastIFrameSkill( vAway ) )
 					return true;
 			}
 			break;
@@ -3561,11 +3619,11 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 			CancelSprintPassiveIfActive( false );
 	}
 
-	// 1. Heal / Cure / Party Buff triage comes first (including out-of-combat pre-buffing when NCS_BUFF is enabled)
+	// 1. Heal / Cure / Party Buff triage comes first (including rapid out-of-combat full party pre-buffing)
 	if( bNeedHeal || bNeedCure || ( bWantBuff && !( HasNonCombatStrategy( NCS_GATHER_GATE ) && m_LastScan.bHumanInGate ) ) )
 	{
 		if( bWantBuff )
-			m_fBuffCheckTimer = 4.2f;
+			m_fBuffCheckTimer = 1.8f;
 		if( TryCastSupportOrHeal( bNeedHeal, bNeedCure, bWantBuff, fAllyDist ) )
 			return;
 	}
@@ -3713,7 +3771,7 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 				continue;
 			}
 
-			// Out of combat: only pre-buff long-duration buffs/auras/summons (avoid wasting short 5-10s combat blocks!)
+			// Out of combat: pre-buff all lasting party/self buffs & auras (>= 10s or permanent)
 			if( !m_LastScan.bHasAnyEnemy && eDur == CDnSkill::Buff )
 			{
 				int nMaxDurMs = 0;
@@ -3723,7 +3781,7 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 					if( pSE && pSE->nDurationTime > nMaxDurMs )
 						nMaxDurMs = pSE->nDurationTime;
 				}
-				if( nMaxDurMs > 0 && nMaxDurMs < 20000 )
+				if( nMaxDurMs > 0 && nMaxDurMs < 10000 )
 					continue;
 			}
 		}
@@ -3809,14 +3867,15 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
 
 	// Context Multiplier / Resource Gate: Healers preserve MP for heals & cures when CS_SAVE_MANA is active
-	if( HasCombatStrategy( CS_SAVE_MANA ) && HasCombatStrategy( CS_HEALER ) )
+	// (bypassed when BotUnlimitedMP=1 in Player-Bots.ini)
+	if( !cfg.botUnlimitedMP && HasCombatStrategy( CS_SAVE_MANA ) && HasCombatStrategy( CS_HEALER ) )
 	{
 		float fReserve = ClampF( (float)cfg.healerManaReservePercent / 100.f, 0.f, 0.80f );
 		if( m_LastScan.fMyManaRatio < fReserve )
 			return false;
 	}
 
-	bool bLowManaConserve = HasCombatStrategy( CS_SAVE_MANA ) && !HasCombatStrategy( CS_HEALER ) &&
+	bool bLowManaConserve = !cfg.botUnlimitedMP && HasCombatStrategy( CS_SAVE_MANA ) && !HasCombatStrategy( CS_HEALER ) &&
 		( m_LastScan.fMyManaRatio < ClampF( (float)cfg.dpsManaConservePercent / 100.f, 0.f, 0.60f ) );
 
 	CDnSkill* pBestSkill = NULL;

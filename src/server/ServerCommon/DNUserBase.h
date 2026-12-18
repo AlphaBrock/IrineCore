@@ -532,6 +532,8 @@ public:
 	char *GetAccountNameA() { return m_szAccountName; }
 
 	WCHAR *GetCharacterName() { return m_UserData.Status.wszCharacterName; }
+	const WCHAR *GetCharacterName() const { return m_UserData.Status.wszCharacterName; }
+	void GetDisplayCharacterName(WCHAR* pOutBuf, size_t cchOut) const;
 	char *GetCharacterNameA() { return m_szCharacterName; }
 	char GetClassID() { return m_UserData.Status.cClass; }
 

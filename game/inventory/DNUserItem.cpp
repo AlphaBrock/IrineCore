@@ -9598,11 +9598,12 @@ void CDNUserItem::OnRecvUseItem(CSUseItem *pPacket)
 	{
 #if defined( _VILLAGESERVER )
 		int iRet = api_ui_OpenCompound2Item( m_pSession->GetObjectID(), pItemData->nTypeParam[1], pItemData->nItemID );
-#elif defined( _GAMESERVER )
-		int iRet = api_ui_OpenCompound2Item( m_pSession->GetGameRoom(), m_pSession->GetSessionID(), pItemData->nTypeParam[1], pItemData->nItemID );
-#endif // #if defined( _VILLAGESERVER )
 		if( iRet <= 0 )
 			break;
+#elif defined( _GAMESERVER )
+		// Item crafting is restricted to Villages only (disallowed in stages/dungeons/fields)
+		m_pSession->SendItemCompoundOpen( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+#endif // #if defined( _VILLAGESERVER )
 		break;
 	}
 
