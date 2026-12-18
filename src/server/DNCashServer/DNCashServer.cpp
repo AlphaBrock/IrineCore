@@ -33,7 +33,7 @@ TCashConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TCashConfig));
+	g_Config = TCashConfig();
 	WCHAR wszBuf[128] = { 0, }, wszStr[64] = { 0, };
 	char szData[128] = { 0, };
 

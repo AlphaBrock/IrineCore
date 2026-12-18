@@ -2984,8 +2984,7 @@ bool CDNExtManager::LoadPartData()
 	memset(&szTemp, 0, sizeof(szTemp));
 
 	for (int i = 0; i < pSox->GetItemCount(); i++){
-		pPartData = new TPartData;
-		memset(pPartData, 0, sizeof(TPartData));
+		pPartData = new TPartData();
 
 		pPartData->nPartIndex = pSox->GetItemID(i);
 		pPartData->nParts = pSox->GetFieldFromLablePtr(pPartData->nPartIndex, "_Parts")->GetInteger();
@@ -3083,8 +3082,7 @@ bool CDNExtManager::LoadPvPGameModeTable()
 
 		int nItemID = pSox->GetItemID(i);
 
-		TPvPGameModeTable Data;
-		memset( &Data, 0, sizeof(Data) );
+		TPvPGameModeTable Data{};
 
 		Data.nItemID	= nItemID;
 		Data.uiGameMode = pSox->GetFieldFromLablePtr( nItemID, "GamemodeID" )->GetInteger();

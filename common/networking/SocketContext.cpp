@@ -121,6 +121,11 @@ void CSocketContext::Clear()
 
 	SetParam(NULL);
 
+	{
+		ScopeLock<CSyncLock> sync(m_DetachReasonLock);
+		m_wstrDestachReason.clear();
+	}
+
 #ifdef _USE_ACCEPTEX
 	m_dwCloseTime = 0;
 	m_RecvIO.pSocketContext	= this;

@@ -15,6 +15,7 @@
 #include "Stream.h"
 #include "TimeSet.h"
 #include "MultiSmartPtr.h"
+#include "SundriesFunc.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -267,6 +268,34 @@ int RunUnitTests()
               "CMultiSmartPtr handles automatically invalidate after object destruction");
     }
 
+    // 3h. SetBitFlag / GetBitFlag unsigned-safe MSB-first bit layout across all 32 bits (cash equipment & helmet hide flags)
+    {
+        char bits[4] = { 0, 0, 0, 0 };
+        bool bitOk = true;
+        // Toggle every bit 0..31 individually (includes CASHEQUIP_WEAPON1=13, CASHEQUIP_WEAPON2=14, HIDEHELMET=31)
+        for (int b = 0; b < 32; ++b)
+        {
+            SetBitFlag(bits, b, true);
+            for (int j = 0; j < 32; ++j)
+            {
+                if (GetBitFlag(bits, j) != (j == b)) { bitOk = false; break; }
+            }
+            SetBitFlag(bits, b, false);
+            if (GetBitFlag(bits, b)) { bitOk = false; break; }
+            if (!bitOk) break;
+        }
+        // Verify MSB-first byte layout matches Dragon Nest client protocol (bit 0 -> 0x80, bit 7 -> 0x01, bit 13 -> byte1 0x04)
+        SetBitFlag(bits, 0, true);
+        SetBitFlag(bits, 13, true);
+        SetBitFlag(bits, 14, true);
+        SetBitFlag(bits, 31, true);
+        bool layoutOk = (static_cast<unsigned char>(bits[0]) == 0x80u) &&
+                        (static_cast<unsigned char>(bits[1]) == 0x06u) &&
+                        (static_cast<unsigned char>(bits[2]) == 0x00u) &&
+                        (static_cast<unsigned char>(bits[3]) == 0x01u);
+        check(bitOk && layoutOk, "SetBitFlag / GetBitFlag operate cleanly across all 32 bits with MSB-first layout");
+    }
+
 #if !defined(_WIN32)
     // 4. Case-insensitive path resolution on Linux (ext4 / GameRes paths)
     {
@@ -327,6 +356,25 @@ int RunUnitTests()
         int n3 = sscanf_s("LongTokenName", "%s", tiny, static_cast<unsigned int>(sizeof(tiny)));
         check(n3 == 1 && std::string(tiny) == "Lon",
               "sscanf_s clamps %s output cleanly to caller buffer size");
+    }
+
+    // 6. MultiByteToWideChar partial-copy Win32 parity + _wsplitpath_s/_snwprintf_s Talk XML path extraction
+    {
+        const char* sample = "n125_lily.xml";
+        WCHAR partialBuf[64] = { 0 };
+        int rcExactLen = MultiByteToWideChar(CP_ACP, 0, sample, -1, partialBuf, static_cast<int>(std::strlen(sample)));
+        check(rcExactLen == 0 && std::wstring(partialBuf) == L"n125_lily.xml",
+              "MultiByteToWideChar matches Win32 partial copy when cchWideChar == strlen(src)");
+
+        WCHAR fullPath[2048] = { 0 };
+        const char* linuxPath = "/srv/irine/GameRes/Resource/script/talk_npc/n125_lily.xml";
+        int rcFull = MultiByteToWideChar(CP_ACP, 0, linuxPath, -1, fullPath, _countof(fullPath));
+        WCHAR fname[MAX_PATH] = { 0 };
+        WCHAR fext[MAX_PATH] = { 0 };
+        errno_t spRc = _wsplitpath_s(fullPath, NULL, 0, NULL, 0, fname, _countof(fname), fext, _countof(fext));
+        _snwprintf_s(fullPath, _countof(fullPath), L"%s%s", fname, fext);
+        check(rcFull > 0 && spRc == 0 && std::wstring(fullPath) == L"n125_lily.xml",
+              "ReadTalkFile path conversion + _wsplitpath_s + _snwprintf_s extracts Talk XML basename");
     }
 #endif
 

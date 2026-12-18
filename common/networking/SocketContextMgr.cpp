@@ -34,6 +34,18 @@ bool CSocketContextMgr::bInitialize()
 
 CSocketContext* CSocketContextMgr::pGetSocketContext()
 {
+#if !defined(_WIN32)
+	{
+		ScopeLock<CSyncLock> Lock( m_Lock );
+		if( !m_listFreeSocketContext.empty() )
+		{
+			CSocketContext* pReuse = m_listFreeSocketContext.front();
+			m_listFreeSocketContext.pop_front();
+			pReuse->Clear();
+			return pReuse;
+		}
+	}
+#endif
 	CSocketContext* pSocketContext = new (std::nothrow) CSocketContext();
 	if( pSocketContext )
 	{
@@ -70,9 +82,17 @@ void CSocketContextMgr::Run()
 				CSocketContext* pSocketContext = (*aIt);
 				DN_ASSERT(NULL != pSocketContext,	"Invalid!");
 
-				if((1) > ::timeGetTime() - pSocketContext->dwGetCloseTime()) {
+#if !defined(_WIN32)
+				if((1000) > ::timeGetTime() - pSocketContext->dwGetCloseTime()) {
+					aList.erase(aIt, aList.end());
 					break;
 				}
+#else
+				if((1) > ::timeGetTime() - pSocketContext->dwGetCloseTime()) {
+					aList.erase(aIt, aList.end());
+					break;
+				}
+#endif
 
 				if( m_pIOCP ) {
 					bool bRetVal = m_pIOCP->bOnReUse(pSocketContext);
@@ -97,6 +117,9 @@ void CSocketContextMgr::Run()
 				std::list<CSocketContext*>::iterator aIt2 = std::find(m_listCloseSocketContext.begin(), m_listCloseSocketContext.end(), pSocketContext);
 				if (aIt2 != m_listCloseSocketContext.end()) {
 					m_listCloseSocketContext.erase(aIt2);
+#if !defined(_WIN32)
+					m_listFreeSocketContext.push_back(pSocketContext);
+#endif
 				}
 			}
 		}

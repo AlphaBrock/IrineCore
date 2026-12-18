@@ -7386,11 +7386,11 @@ bool CDNUserItem::CreateCashInvenItemByMailID(int nMailID)
 			TCashCommodityData CashData;
 			TCashPackageData PackageData;
 
-			memset(&PackageData, 0, sizeof(TCashPackageData));
+			PackageData = TCashPackageData();
 			bool bPackage = g_pDataManager->GetCashPackageData(pMailData->ItemSNArr[i], PackageData);
 			if (bPackage){
 				for (int k = 0; k < (int)PackageData.nVecCommoditySN.size(); k++){
-					memset(&CashData, 0, sizeof(TCashCommodityData));
+					CashData = TCashCommodityData();
 					bool bRet = g_pDataManager->GetCashCommodityData(PackageData.nVecCommoditySN[k], CashData);
 					if (!bRet) continue;
 
@@ -7404,7 +7404,7 @@ bool CDNUserItem::CreateCashInvenItemByMailID(int nMailID)
 				}
 			}
 			else{
-				memset(&CashData, 0, sizeof(TCashCommodityData));
+				CashData = TCashCommodityData();
 				bool bRet = g_pDataManager->GetCashCommodityData(pMailData->ItemSNArr[i], CashData);
 				if (!bRet) continue;
 

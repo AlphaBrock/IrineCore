@@ -160,7 +160,7 @@ error:
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TVillageConfig));
+	g_Config = TVillageConfig();
 	
 	//Version
 	_strcpy(g_Config.szVersion, _countof(g_Config.szVersion), szVillageVersion, (int)strlen(szVillageVersion));

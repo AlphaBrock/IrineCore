@@ -66,11 +66,11 @@ void CDNMailSender::MakeMailData(TMailTableData* pData, std::wstring& wstrTitle,
 			TCashCommodityData CashData;
 			TCashPackageData PackageData;
 
-			memset(&PackageData, 0, sizeof(TCashPackageData));
+			PackageData = TCashPackageData();
 			bool bPackage = g_pDataManager->GetCashPackageData(pData->ItemSNArr[i], PackageData);
 			if (bPackage){
 				for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++){
-					memset(&CashData, 0, sizeof(TCashCommodityData));
+					CashData = TCashCommodityData();
 					bool bRet = g_pDataManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 					if (!bRet) continue;
 
@@ -81,7 +81,7 @@ void CDNMailSender::MakeMailData(TMailTableData* pData, std::wstring& wstrTitle,
 				}
 			}
 			else{
-				memset(&CashData, 0, sizeof(TCashCommodityData));
+				CashData = TCashCommodityData();
 				bool bRet = g_pDataManager->GetCashCommodityData(pData->ItemSNArr[i], CashData);
 				if (!bRet) continue;
 

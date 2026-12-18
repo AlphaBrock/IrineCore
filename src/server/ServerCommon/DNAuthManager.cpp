@@ -19,6 +19,10 @@ CDNAuthManager::CDNAuthManager()
 
 int CDNAuthManager::QueryStoreAuth(char cLastServerType, CDNUserSession *pUserSesion)
 {
+#if defined(_GAMESERVER)
+	if (!pUserSesion || pUserSesion->bIsAIBot())
+		return ERROR_NONE;
+#endif
 	pUserSesion->FinalizeEvent();
 
 	// StoreAuth must be serialized with existing DB packets.

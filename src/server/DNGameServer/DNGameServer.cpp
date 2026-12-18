@@ -143,7 +143,7 @@ error:
 bool LoadConfig(int argc, TCHAR * argv[])
 {
 	
-	memset(&g_Config, 0, sizeof(TGameConfig));
+	g_Config = TGameConfig();
 
 	WCHAR wszBuf[128] = { 0, }, wszStr[64] = { 0, };
 	char szData[128] = { 0, };

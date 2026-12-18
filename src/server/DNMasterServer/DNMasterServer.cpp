@@ -114,7 +114,7 @@ void SaveVoiceChannelID()
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TMasterConfig));
+	g_Config = TMasterConfig();
 
 	//Version
 	_strcpy(g_Config.szVersion, _countof(g_Config.szVersion), szMasterVersion, (int)strlen(szMasterVersion));

@@ -2605,12 +2605,13 @@ bool CDNGameDataManager::ReadTalkFile(const char* szFolderName)
 	std::vector<CFileNameString> FileList;
 	CEtResourceMng::GetInstance().FindFileListAll_IgnoreExistFile( szFolderName, "*.xml", FileList );
 
+	int nLoadedCount = 0;
 	for( size_t i = 0 ; i < FileList.size() ; i++ )
 	{
 		WCHAR wszFile[2048] = {0,};
 		if ((int)FileList[i].size() >= 2048)
 			_ASSERT(0);
-		MultiByteToWideChar(CP_ACP, 0, FileList[i].c_str(), -1, wszFile, (int)FileList[i].size() );
+		MultiByteToWideChar(CP_ACP, 0, FileList[i].c_str(), -1, wszFile, _countof(wszFile) );
 
 		// 20100624 Added to extract filename only from full file path (b4nfter)
 		{
@@ -2620,17 +2621,18 @@ bool CDNGameDataManager::ReadTalkFile(const char* szFolderName)
 			errno_t nRetVal = _wsplitpath_s(wszFile, NULL, 0, NULL, 0, szFileName, _countof(szFileName), szExecName, _countof(szExecName));
 			if (nRetVal) {
 				// Error occurred
-				g_Log.Log( LogType::_FILELOG, L"%s(%s) failed\r\n", szFolderName, szFileName);
+				g_Log.Log( LogType::_FILELOG, L"%S(%s) failed\r\n", szFolderName, szFileName);
 				return false;
 			}
 
 			_sntprintf_s(wszFile, _countof(wszFile), _T("%s%s"), szFileName, szExecName);
 		}
 
-		AddTalk(wszFile);
+		if (AddTalk(wszFile))
+			++nLoadedCount;
 	}
 
-	g_Log.Log( LogType::_FILELOG, "%s...Size : %d\n", szFolderName, (int)FileList.size());
+	g_Log.Log( LogType::_FILELOG, "%s...Size : %d (Loaded : %d)\n", szFolderName, (int)FileList.size(), nLoadedCount);
 
 	return true;
 }
@@ -2678,7 +2680,7 @@ bool CDNGameDataManager::AddTalk(const WCHAR* _wszTalkFileName)
 	CFileStream Stream( CEtResourceMng::GetInstance().GetFullName(szTalkFileName).c_str(), CFileStream::OPEN_READ );
 	if( Stream.IsValid() == false )
 	{
-		g_Log.Log(LogType::_ERROR, L"Cannot open file : %s\n" , wszTalkFileName);
+		g_Log.Log(LogType::_ERROR, L"Cannot open file : %s\n" , wszTalkFileName.c_str());
 		return false;
 	}
 

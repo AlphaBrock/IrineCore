@@ -569,9 +569,17 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 
 void CDNIocpManager::DetachSocket (CSocketContext *pSocketContext, wchar_t *pIdent)
 {
+	if (!pSocketContext)
+		return;
+
 	if (pSocketContext->DelRef() == 0){
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+		if( !pSocketContext->Detach() )
+			return;
+#endif
 		if (pSocketContext->m_dwKeyParam != CONNECTIONKEY_DEFAULT){
-			//g_Log.Log(L"Socket:%d [!] DetachSocket (%x) %S \r\n", pSocketContext->m_Socket, pSocketContext->GetParam(), pIdent);
+			CConnection* pCon = static_cast<CConnection*>(pSocketContext->GetParam());
+			g_Log.Log(LogType::_NORMAL, L"[DetachSocket] Socket:%lld SID:%u Reason:%s\r\n", static_cast<long long>(pSocketContext->m_Socket), pCon ? pCon->GetSessionID() : 0, pIdent ? pIdent : L"(null)");
 		}
 
 		DelSocket(pSocketContext);

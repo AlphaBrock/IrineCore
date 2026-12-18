@@ -123,7 +123,7 @@ void CNetAdapters::_MakeNetAdapterInfo()
 	do {
 		if (pAdapterInfo->AddressLength > 0 && strcmp(pAdapterInfo->IpAddressList.IpAddress.String, "0.0.0.0") != 0)
 		{
-			memset(&Info, 0, sizeof(Info));
+			Info = sAdapterInfo();
 			Info.iIndex = pAdapterInfo->Index;
 			Info.strAdapterName = pAdapterInfo->AdapterName;
 			Info.strDescription = pAdapterInfo->Description;

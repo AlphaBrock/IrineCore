@@ -17,7 +17,7 @@ TLogConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TLogConfig));
+	g_Config = TLogConfig();
 	WCHAR wszBuf[128] = { 0, };
 
 	//Version

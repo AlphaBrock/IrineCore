@@ -156,13 +156,16 @@ struct CIocpManager::LinuxEpollContext
 		}
 	}
 
-	void RemoveSocket(CSocketContext* ctx)
+	SOCKET RemoveSocket(CSocketContext* ctx)
 	{
-		if (!ctx) return;
+		if (!ctx) return INVALID_SOCKET;
 		std::lock_guard<std::mutex> lk(sockMtx);
+		SOCKET oldSock = ctx->m_Socket;
+		ctx->m_Socket = INVALID_SOCKET;
 		sockStates.erase(ctx);
-		if (epollFd >= 0 && ctx->m_Socket != INVALID_SOCKET)
-			::epoll_ctl(epollFd, EPOLL_CTL_DEL, ctx->m_Socket, nullptr);
+		if (epollFd >= 0 && oldSock != INVALID_SOCKET)
+			::epoll_ctl(epollFd, EPOLL_CTL_DEL, oldSock, nullptr);
+		return oldSock;
 	}
 };
 
@@ -349,6 +352,11 @@ int CIocpManager::AttachSocket(CSocketContext *pSocketContext)
 #endif
 	}
 
+	// Mark connection active before arming recv so a worker thread woken immediately
+	// on another core cannot process the first packet while GetActive() is still false.
+	pConnection->SetActive(true);
+	pConnection->SetDelete(false);
+
 	int Ret = PostRecv(pSocketContext);
 	pSocketContext->DelRef();
 
@@ -377,6 +385,12 @@ int CIocpManager::DetachSocket(CSocketContext *pSocketContext, wchar_t *pwszIden
 		pSocketContext->GetDetachReason(wstrDetachReason);
 		if( wstrDetachReason.length() == 0)	
 			pSocketContext->SetDetachReason(pwszIdent);
+		if (pSocketContext->m_dwKeyParam == CONNECTIONKEY_USER)
+		{
+			CConnection* pLogCon = static_cast<CConnection*>(pSocketContext->GetParam());
+			const wchar_t* pReason = wstrDetachReason.empty() ? (pwszIdent ? pwszIdent : L"(null)") : wstrDetachReason.c_str();
+			g_Log.Log(LogType::_NORMAL, L"[DetachSocket] SID:%u Reason:%s\r\n", pLogCon ? pLogCon->GetSessionID() : 0, pReason);
+		}
 		OnDisconnected(pSocketContext);
 	}
 
@@ -385,17 +399,32 @@ int CIocpManager::DetachSocket(CSocketContext *pSocketContext, wchar_t *pwszIden
 
 bool CIocpManager::DelSocket(CSocketContext *pSocketContext)
 {
+#if !defined(_WIN32)
+	SOCKET oldSock = INVALID_SOCKET;
+	if (m_pLinuxEpoll)
+	{
+		oldSock = m_pLinuxEpoll->RemoveSocket(pSocketContext);
+	}
+	else if (pSocketContext->m_Socket != INVALID_SOCKET)
+	{
+		oldSock = pSocketContext->m_Socket;
+		pSocketContext->m_Socket = INVALID_SOCKET;
+	}
+	if (oldSock != INVALID_SOCKET)
+	{
+		closesocket(oldSock);
+		return true;
+	}
+	return false;
+#else
 	if (pSocketContext->m_Socket != INVALID_SOCKET)
 	{
-#if !defined(_WIN32)
-		if (m_pLinuxEpoll)
-			m_pLinuxEpoll->RemoveSocket(pSocketContext);
-#endif
 		closesocket(pSocketContext->m_Socket);
 		pSocketContext->m_Socket = INVALID_SOCKET;	
 		return true;
 	}	
 	return false;
+#endif
 }
 
 int CIocpManager::AddAcceptConnection(const int nKey, const int nPort, int nBackLog)
@@ -823,7 +852,7 @@ int CIocpManager::PostRecv(CSocketContext *pSocketContext)
 int CIocpManager::PostSend(CSocketContext *pSocketContext, TIOContext * pContext)
 {
 	//Synchronized at a higher level!
-	if (pSocketContext->m_Socket == INVALID_SOCKET || pSocketContext->AddRef() == 0 || pContext->Len <= 0)
+	if (pSocketContext->m_Socket == INVALID_SOCKET || pContext->Len <= 0 || pSocketContext->AddRef() == 0)
 		return -1;
 
 #if !defined(_WIN32)
@@ -956,7 +985,7 @@ void CIocpManager::SendComplete(CSocketContext *pSocketContext, TIOContext * pCo
 int CIocpManager::PostSend(CSocketContext *pSocketContext)
 {
 	//Synchronized at a higher level!
-	if (pSocketContext->m_Socket == INVALID_SOCKET || pSocketContext->AddRef() == 0 || pSocketContext->m_SendIO.Len == 0)
+	if (pSocketContext->m_Socket == INVALID_SOCKET || pSocketContext->m_SendIO.Len <= 0 || pSocketContext->AddRef() == 0)
 		return -1;
 
 #if !defined(_WIN32)
@@ -1020,7 +1049,13 @@ int CIocpManager::PostSend(CSocketContext *pSocketContext)
 	}
 	if (sendErr)
 	{
+#if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+		int DetachRet = DetachSocket(pSocketContext, L"PostSend");
+		if (DetachRet == IN_DISCONNECT)
+			return IN_DISCONNECT;
+#else
 		DetachSocket(pSocketContext, L"PostSend");
+#endif
 		return -1;
 	}
 	m_nRealSendSize += pContext->Len;
@@ -1445,7 +1480,11 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 			case IOPOST_RECV:
 				if (&pSocketContext->m_RecvIO == pIOContext)
 				{
-					pSocketContext->m_RecvIO.Len += dwBytesTransferred;
+					// PostDisconnect posts a synthetic IOPOST_RECV completion after DelSocket
+					// has already closed the socket and pushed IN_DISCONNECT into m_pRecvBuffer.
+					// Avoid advancing m_RecvIO.Len over uninitialized buffer bytes in that case.
+					if (pSocketContext->m_Socket != INVALID_SOCKET)
+						pSocketContext->m_RecvIO.Len += dwBytesTransferred;
 					pIOCP->OnReceive(pSocketContext, dwBytesTransferred);
 					pIOCP->PostRecv(pSocketContext);
 					pIOCP->DetachSocket(pSocketContext, L"IOPOST_RECV");
@@ -1483,6 +1522,7 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 		bool doConnect = false;
 		bool doRecv    = false;
 		bool sendError = false;
+		size_t failedSendCount = 0;
 		completedSends.clear();
 
 		{
@@ -1527,7 +1567,11 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 							}
 						}
 						if (sendError)
+						{
+							failedSendCount = st.sendQueue.size();
+							st.sendQueue.clear();
 							break;
+						}
 						if (ps.offset >= ps.total)
 						{
 							completedSends.push_back(std::make_pair(ps.io, static_cast<int>(ps.total)));
@@ -1611,9 +1655,10 @@ UINT __stdcall CIocpManager::WorkerThread(void *pParam)
 				}
 			}
 		}
-		else if (sendError)
+		if (sendError)
 		{
-			pIOCP->DetachSocket(pSocketContext, L"PostSend");
+			for (size_t i = 0; i < failedSendCount; ++i)
+				pIOCP->DetachSocket(pSocketContext, L"WorkerPostSend");
 		}
 	}
 
@@ -1852,7 +1897,6 @@ void CIocpManager::_GetHostIPAddress()
 	privAddr.s_addr = htonl(dwPrivateIP);
 	m_strPublicIP  = inet_ntoa(pubAddr);
 	m_strPrivateIP = inet_ntoa(privAddr);
-	return;
 #else
 	DWORD dwPrivateIP		= 0;
 	DWORD dwPrivateIPMask	= 0;
@@ -2019,15 +2063,33 @@ void CIocpManager::_GetHostIPAddress()
 	FreeLibrary(hIPHLP);
 
 	// Check IP
-	if(!dwPrivateIP && !dwPublicIP)
-		return;
+	if(dwPrivateIP || dwPublicIP)
+	{
+		DWORD dwNPublicIP = htonl(dwPublicIP);
+		m_strPublicIP = inet_ntoa( *((in_addr*)&dwNPublicIP) );
 
-	DWORD dwNPublicIP = htonl(dwPublicIP);
-	m_strPublicIP = inet_ntoa( *((in_addr*)&dwNPublicIP) );
-
-	DWORD dwNPrivateIP = htonl(dwPrivateIP);
-	m_strPrivateIP = inet_ntoa( *((in_addr*)&dwNPrivateIP) );
+		DWORD dwNPrivateIP = htonl(dwPrivateIP);
+		m_strPrivateIP = inet_ntoa( *((in_addr*)&dwNPrivateIP) );
+	}
 #endif // _WIN32
+
+	// Optional explicit IP overrides for Docker bridge networks, NAT, and VPS hosting
+	if (const char* envPublicIP = std::getenv("IRINE_PUBLIC_IP"))
+	{
+		if (envPublicIP[0] != '\0' && inet_addr(envPublicIP) != INADDR_NONE)
+		{
+			m_strPublicIP = envPublicIP;
+			if (m_strPrivateIP.empty())
+				m_strPrivateIP = envPublicIP;
+		}
+	}
+	if (const char* envPrivateIP = std::getenv("IRINE_PRIVATE_IP"))
+	{
+		if (envPrivateIP[0] != '\0' && inet_addr(envPrivateIP) != INADDR_NONE)
+		{
+			m_strPrivateIP = envPrivateIP;
+		}
+	}
 }
 
 #endif	// #if defined(_SERVER)

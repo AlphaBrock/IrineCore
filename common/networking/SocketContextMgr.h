@@ -31,6 +31,9 @@ private:
 
 	std::vector<CSocketContext*>	m_vSocketContext;
 	std::list<CSocketContext*>		m_listCloseSocketContext;
+#if !defined(_WIN32)
+	std::list<CSocketContext*>		m_listFreeSocketContext;
+#endif
 	CSyncLock						m_Lock;
 };
 

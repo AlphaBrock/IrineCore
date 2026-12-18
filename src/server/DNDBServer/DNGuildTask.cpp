@@ -1284,13 +1284,13 @@ void CDNGuildTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char*
 					{
 						if (ItemSN[i] <= 0) continue;
 
-						memset(&PackageData, 0, sizeof(TCashPackageData));
+						PackageData = TCashPackageData();
 						bool bPackage = g_pExtManager->GetCashPackageData(ItemSN[i], PackageData);
 						if (bPackage)
 						{
 							for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++)
 							{
-								memset(&CashData, 0, sizeof(TCashCommodityData));
+								CashData = TCashCommodityData();
 								bool bRet = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 								if (!bRet) continue;
 
@@ -1304,7 +1304,7 @@ void CDNGuildTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char*
 						}
 						else
 						{
-							memset(&CashData, 0, sizeof(TCashCommodityData));
+							CashData = TCashCommodityData();
 							bool bRet = g_pExtManager->GetCashCommodityData(ItemSN[i], CashData);
 							if (!bRet) continue;
 							ItemIDStr = FormatA("%d", CashData.nItemID[0]);
@@ -1395,13 +1395,13 @@ void CDNGuildTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char*
 							{
 								if (ItemSN[i] <= 0) continue;
 
-								memset(&PackageData, 0, sizeof(TCashPackageData));
+								PackageData = TCashPackageData();
 								bool bPackage = g_pExtManager->GetCashPackageData(ItemSN[i], PackageData);
 								if (bPackage)
 								{
 									for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++)
 									{
-										memset(&CashData, 0, sizeof(TCashCommodityData));
+										CashData = TCashCommodityData();
 										bool bRet = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 										if (!bRet) continue;
 
@@ -1415,7 +1415,7 @@ void CDNGuildTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char*
 								}
 								else
 								{
-									memset(&CashData, 0, sizeof(TCashCommodityData));
+									CashData = TCashCommodityData();
 									bool bRet = g_pExtManager->GetCashCommodityData(ItemSN[i], CashData);
 									if (!bRet) continue;
 									ItemIDStr = FormatA("%d", CashData.nItemID[0]);

@@ -370,12 +370,12 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 				{
 					if (pCash->nRewardItemSN[i] <= 0) continue;
 
-					memset(&PackageData, 0, sizeof(TCashPackageData));
+					PackageData = TCashPackageData();
 					bool bPackage = g_pExtManager->GetCashPackageData(pCash->nRewardItemSN[i], PackageData);
 					if (bPackage)
 					{
 						for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++){
-							memset(&CashData, 0, sizeof(TCashCommodityData));
+							CashData = TCashCommodityData();
 
 							bool bRet = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 							if (!bRet) continue;
@@ -391,7 +391,7 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 						Cash.nRetCode = pMembershipDB->QueryMakeGiftByQuest(pCash->biCharacterDBID, pCash->bPCBang, pCash->nRewardItemSN[i], ItemIDStr.c_str(), ItemOptionStr.c_str(), pCash->nQuestID, pCash->wszMemo, pCash->nLifeSpan, pCash->szIp, pCash->bNewFlag, biPurchaseOrderID);
 					}
 					else{
-						memset(&CashData, 0, sizeof(TCashCommodityData));
+						CashData = TCashCommodityData();
 						bool bRet = g_pExtManager->GetCashCommodityData(pCash->nRewardItemSN[i], CashData);
 						if (!bRet) continue;
 
@@ -436,12 +436,12 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 				for (int i = 0; i < pCash->cRewardCount; i++){
 					if (pCash->nRewardItemSN[i] <= 0) continue;
 
-					memset(&PackageData, 0, sizeof(TCashPackageData));
+					PackageData = TCashPackageData();
 					bool bPackage = g_pExtManager->GetCashPackageData(pCash->nRewardItemSN[i], PackageData);
 					if (bPackage){
 						for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++)
 						{
-							memset(&CashData, 0, sizeof(TCashCommodityData));
+							CashData = TCashCommodityData();
 							bool bRet = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 							if (!bRet) continue;
 
@@ -457,7 +457,7 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 					}
 					else
 					{
-						memset(&CashData, 0, sizeof(TCashCommodityData));
+						CashData = TCashCommodityData();
 						bool bRet = g_pExtManager->GetCashCommodityData(pCash->nRewardItemSN[i], CashData);
 						if (!bRet) continue;
 
@@ -505,11 +505,11 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 				for (int i = 0; i < pCash->cRewardCount; i++){
 					if (pCash->nRewardItemSN[i] <= 0) continue;
 
-					memset(&PackageData, 0, sizeof(TCashPackageData));
+					PackageData = TCashPackageData();
 					bool bPackage = g_pExtManager->GetCashPackageData(pCash->nRewardItemSN[i], PackageData);
 					if (bPackage){
 						for (int j = 0; j < (int)PackageData.nVecCommoditySN.size(); j++){
-							memset(&CashData, 0, sizeof(TCashCommodityData));
+							CashData = TCashCommodityData();
 							bool bRet = g_pExtManager->GetCashCommodityData(PackageData.nVecCommoditySN[j], CashData);
 							if (!bRet) continue;
 
@@ -531,7 +531,7 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 #endif		//#ifdef PRE_ADD_LIMITED_CASHITEM
 					}
 					else{
-						memset(&CashData, 0, sizeof(TCashCommodityData));
+						CashData = TCashCommodityData();
 						bool bRet = g_pExtManager->GetCashCommodityData(pCash->nRewardItemSN[i], CashData);
 						if (!bRet) continue;
 
@@ -751,7 +751,7 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 
 						CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 						if (pTask)
-							pTask->OnRecvMessage(pCash->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
+							pTask->OnRecvMessage(nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
 					}
 				}
 				else{
@@ -785,7 +785,7 @@ void CDNCashShopTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, ch
 
 							CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 							if (pTask)
-								pTask->OnRecvMessage(pCash->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
+								pTask->OnRecvMessage(nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
 						}
 					}
 					else{

@@ -1121,15 +1121,19 @@ bool ExecCommand( char *pCommand, std::string *pszOutput )
 
 void SetBitFlag( char *pBuffer, int nArrayIndex, bool bFlag )
 {
-	int nBitSet = 7 - ( nArrayIndex % 8 );
-	if( bFlag ) pBuffer[nArrayIndex/8] |= ( (char)1<<nBitSet );
-	else pBuffer[nArrayIndex/8] &= ~( (char)1<<nBitSet );
+	if( !pBuffer || nArrayIndex < 0 ) return;
+	const unsigned int nBitSet = 7U - static_cast<unsigned int>( nArrayIndex % 8 );
+	unsigned char* pBytes = reinterpret_cast<unsigned char*>( pBuffer );
+	if( bFlag ) pBytes[nArrayIndex / 8] |= static_cast<unsigned char>( 1U << nBitSet );
+	else pBytes[nArrayIndex / 8] &= static_cast<unsigned char>( ~(1U << nBitSet) );
 }
 
 bool GetBitFlag( char *pBuffer, int nArrayIndex )
 {
-	int nBitSet = ( nArrayIndex % 8 );
-	return ( (char)( ( ( ( pBuffer[nArrayIndex/8] << nBitSet ) & 0xff ) >> 7 ) & 0xff ) == 1 ) ? true : false;
+	if( !pBuffer || nArrayIndex < 0 ) return false;
+	const unsigned int nBitSet = 7U - static_cast<unsigned int>( nArrayIndex % 8 );
+	const unsigned char* pBytes = reinterpret_cast<const unsigned char*>( pBuffer );
+	return ( ( pBytes[nArrayIndex / 8] >> nBitSet ) & 1U ) != 0;
 }
 
 void (__stdcall *s_pDefaultOutputDebugFunc)(const char*, ...) = _OutputDebug;

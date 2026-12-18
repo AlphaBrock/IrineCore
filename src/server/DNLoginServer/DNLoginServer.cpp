@@ -133,7 +133,7 @@ void SaveUserSessionID()
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TLoginConfig));
+	g_Config = TLoginConfig();
 
 
 

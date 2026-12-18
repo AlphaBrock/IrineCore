@@ -21,7 +21,7 @@ TDBConfig g_Config;
 
 bool LoadConfig(int argc, TCHAR * argv[])
 {
-	memset(&g_Config, 0, sizeof(TDBConfig));
+	g_Config = TDBConfig();
 	WCHAR wszBuf[128] = { 0, };
 	
 	//Version

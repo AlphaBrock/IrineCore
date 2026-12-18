@@ -541,7 +541,7 @@ void CDNItemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 					UseItem.iMapID			= pItem->iMapID;
 					_wcscpy( UseItem.wszIP, _countof(UseItem.wszIP), pItem->wszIP, (int)wcslen(pItem->wszIP) );
 
-					OnRecvMessage( pItem->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
+					OnRecvMessage( nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
 				}
 			}
 			else
@@ -733,7 +733,7 @@ void CDNItemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 				UseItem.iMapID			= pItem->nMapID;
 				_wcscpy( UseItem.wszIP, _countof(UseItem.wszIP), pItem->wszIP, (int)wcslen(pItem->wszIP) );
 
-				OnRecvMessage( pItem->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
+				OnRecvMessage( nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
 
 				// Delete synthesizer
 				memset( &UseItem, 0, sizeof(UseItem) );
@@ -746,7 +746,7 @@ void CDNItemTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 				UseItem.iMapID			= pItem->nMapID;
 				_wcscpy( UseItem.wszIP, _countof(UseItem.wszIP), pItem->wszIP, (int)wcslen(pItem->wszIP));
 
-				OnRecvMessage( pItem->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
+				OnRecvMessage( nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem) );
 			}
 
 			break;

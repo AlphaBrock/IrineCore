@@ -269,8 +269,7 @@ bool CDNEvent::GetEventQuestList(char cWorldID, std::vector <int> &vList)
 
 bool CDNEvent::GetPeriodQuestList (char cWorldID, std::vector <TEventListInfo> &vList)
 {
-	TEventListInfo _event;
-	memset(&_event, 0, sizeof(TEventListInfo));
+	TEventListInfo _event{};
 	std::multimap <int, TEventListInfo*>::iterator ii;
 
 	time_t Time;

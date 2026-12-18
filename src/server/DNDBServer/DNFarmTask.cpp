@@ -189,7 +189,7 @@ void CDNFarmTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 
 				CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 				if (pTask)
-					pTask->OnRecvMessage(pPacket->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
+					pTask->OnRecvMessage(nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
 
 				// Remove attached item
 				for( int i=0 ; i<pPacket->cAttachCount ; ++i )
@@ -203,7 +203,7 @@ void CDNFarmTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 
 					CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 					if (pTask)
-						pTask->OnRecvMessage(pPacket->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
+						pTask->OnRecvMessage(nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
 				}
 			}
 
@@ -305,7 +305,7 @@ void CDNFarmTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 
 				CDNMessageTask* pTask = m_pConnection->GetMessageTask(MAINCMD_ITEM);
 				if (pTask)
-					pTask->OnRecvMessage(pPacket->cThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
+					pTask->OnRecvMessage(nThreadID, MAINCMD_ITEM, QUERY_USEITEM, reinterpret_cast<char*>(&UseItem));
 			}
 			break;
 		}
