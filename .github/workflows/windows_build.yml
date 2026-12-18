@@ -18,8 +18,8 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Configure CMake (x64 Servers)
-        run: cmake -S . -B build -A x64 -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/env/dist"
+      - name: Configure CMake (x64 Servers Only, Tests)
+        run: cmake -S . -B build -A x64 -DCMAKE_INSTALL_PREFIX="${{ github.workspace }}/env/dist" -DIRINE_BUILD_SERVERS=ON -DIRINE_BUILD_TOOLS=OFF -DIRINE_BUILD_TESTS=ON
 
       - name: Build all libraries, modules & 7 servers
         run: cmake --build build --config Release --parallel
@@ -43,10 +43,6 @@ jobs:
             "env/dist/DNMasterServer64.exe",
             "env/dist/DNVillageServer64.exe",
             "env/dist/DNGameServer64.exe",
-            "env/dist/tools/DnMakeMD5.exe",
-            "env/dist/tools/DnMakeFullPatch.exe",
-            "env/dist/tools/PatchBuilder.exe",
-            "env/dist/tools/DnClientCreator.exe",
             "env/dist/config/DNLogin.ini",
             "env/dist/config/DNLogin.ini.dist",
             "env/dist/config/DNGame.ini",
@@ -57,6 +53,7 @@ jobs:
           foreach ($path in $required) {
             if (-not (Test-Path $path)) { throw "Missing expected file: $path" }
           }
+          if (Test-Path "env/dist/tools") { throw "Unexpected env/dist/tools directory when IRINE_BUILD_TOOLS=OFF" }
           foreach ($cfg in (Get-Content "env/dist/module/modules.manifest" | ForEach-Object { $_.Trim() } | Where-Object { $_ -and -not $_.StartsWith("#") })) {
             $cfgPath = Join-Path "env/dist/module" $cfg
             if (-not (Test-Path $cfgPath)) { throw "Missing auto-discovered module config: $cfgPath" }
