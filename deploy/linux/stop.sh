@@ -28,6 +28,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 PID_DIR="${DIST_DIR}/run"
+mkdir -p "${PID_DIR}"
+STOP_MARKER="${PID_DIR}/.stopping"
+touch "${STOP_MARKER}"
+trap 'rm -f "${STOP_MARKER}"' EXIT
 
 SERVERS_REVERSE=(
     "DNGameServer64"
