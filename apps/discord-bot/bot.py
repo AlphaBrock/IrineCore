@@ -110,6 +110,7 @@ class BotConfig:
 
         self.server_name: str = os.environ.get("IRINE_SERVER_NAME", "IrineCore Dragon Nest Cap 60").strip()
         self.server_host_display: str = os.environ.get("IRINE_HOST_DISPLAY", "localhost").strip()
+        self.client_download_url: str = os.environ.get("DISCORD_CLIENT_DOWNLOAD_URL", "").strip()
         self.dist_dir: Path = Path(os.environ.get("IRINE_DIST_DIR", "/opt/irinecore/env/dist")).resolve()
 
         self.default_account_level: int = int(os.environ.get("DISCORD_DEFAULT_ACCOUNT_LEVEL", "0"))
@@ -582,8 +583,26 @@ class RegisterModal(discord.ui.Modal, title="Create IrineCore Test Account"):
         embed.add_field(name="Username", value=f"`{uname}`", inline=True)
         embed.add_field(name="Account ID", value=f"`{acc_id}`", inline=True)
         embed.add_field(name="Server", value=f"`{self.bot.cfg.server_host_display}`", inline=True)
+        view: Optional[discord.ui.View] = None
+        if self.bot.cfg.client_download_url:
+            embed.add_field(
+                name="Client Download",
+                value=f"[Download Game Client]({self.bot.cfg.client_download_url})",
+                inline=False,
+            )
+            view = discord.ui.View()
+            view.add_item(
+                discord.ui.Button(
+                    label="Download Client",
+                    style=discord.ButtonStyle.link,
+                    url=self.bot.cfg.client_download_url,
+                )
+            )
         embed.set_footer(text="Keep your password private. Use /changepassword or /reset2ndpass anytime.")
-        await interaction.followup.send(embed=embed, ephemeral=True)
+        if view is not None:
+            await interaction.followup.send(embed=embed, view=view, ephemeral=True)
+        else:
+            await interaction.followup.send(embed=embed, ephemeral=True)
 
 
 class ChangePasswordModal(discord.ui.Modal, title="Change Account Password"):
@@ -826,6 +845,12 @@ class IrineDiscordBot(discord.Client):
                     f"**Last Login:** `{last_login}`\n"
                     f"**Characters:** {char_str}"
                 ),
+                inline=False,
+            )
+        if self.cfg.client_download_url:
+            embed.add_field(
+                name="Client Download",
+                value=f"[Download Game Client]({self.cfg.client_download_url})",
                 inline=False,
             )
         embed.set_footer(text=f"Limit: {len(linked)}/{self.cfg.max_accounts_per_user} account(s) per Discord user")
