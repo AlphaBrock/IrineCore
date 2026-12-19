@@ -10,6 +10,7 @@
 #include "DNQuest.h"
 #include "DNQuestManager.h"
 #include "DnUIString.h"
+#include "DNStaffIdentity.h"
 #include "DnWorldGateStruct.h"
 #include "TimeSet.h"
 #include "DNMissionSystem.h"
@@ -39,6 +40,8 @@ CDNGameDataManager::CDNGameDataManager(void)
 	memset(&m_UpdateLocalTime, 0, sizeof(m_UpdateLocalTime));
 
 	m_pSkillTreeSystem = NULL;
+	m_nGMAppellationArrayIndex = -1;
+	m_nDevAppellationArrayIndex = -1;
 
 	m_pMapInfo.clear();
 	m_pSkillData.clear();
@@ -6096,6 +6099,7 @@ int CDNGameDataManager::LoadAppellationData()
 
 	struct TempFieldNum
 	{
+		int	_NameID;
 		int	_LevelLimit;
 		int	_Color;
 		int _Type;
@@ -6105,12 +6109,17 @@ int CDNGameDataManager::LoadAppellationData()
 	};
 
 	TempFieldNum sFieldNum;
+	sFieldNum._NameID = pAppellationTable->GetFieldNum( "_NameID" );
 	sFieldNum._LevelLimit = pAppellationTable->GetFieldNum( "_LevelLimit" );
 	sFieldNum._Color = pAppellationTable->GetFieldNum( "_Color" );
 	sFieldNum._Type = pAppellationTable->GetFieldNum( "_Type" );	
 #if defined( PRE_ADD_NEWCOMEBACK )
 	sFieldNum._SkillLinkItemID = pAppellationTable->GetFieldNum( "_SkillLinkItemID" );	
 #endif
+
+	m_nGMAppellationArrayIndex = -1;
+	m_nDevAppellationArrayIndex = -1;
+	int nFallbackGMArrayIndex = -1;
 
 	//##################################################################
 	// Load
@@ -6131,6 +6140,35 @@ int CDNGameDataManager::LoadAppellationData()
 #if defined( PRE_ADD_NEWCOMEBACK )
 		AppellationData.nSkillItemID = pAppellationTable->GetFieldFromLablePtr( iIdx, sFieldNum._SkillLinkItemID )->GetInteger();		
 #endif
+
+		// Dynamically resolve [GM] and [Dev] staff titles if present in appellationtable.dnt + uistring.xml
+		if( AppellationData.nArrayIndex >= 0 && AppellationData.nArrayIndex < APPELLATIONMAX )
+		{
+			const WCHAR* wszTitleName = NULL;
+			if( sFieldNum._NameID >= 0 )
+			{
+				DNTableCell* pNameCell = pAppellationTable->GetFieldFromLablePtr( iIdx, sFieldNum._NameID );
+				int nNameID = pNameCell ? pNameCell->GetInteger() : 0;
+				if( nNameID > 0 )
+					wszTitleName = GetEtUIXML().GetUIString( CEtUIXML::idCategory1, nNameID );
+			}
+
+			if( m_nDevAppellationArrayIndex < 0 && Irine::StaffIdentity::IsDevTitleName( wszTitleName ) )
+			{
+				m_nDevAppellationArrayIndex = AppellationData.nArrayIndex;
+			}
+			else if( AppellationData.nType == AppellationType::Type::GM )
+			{
+				if( m_nGMAppellationArrayIndex < 0 && Irine::StaffIdentity::IsGMTitleName( wszTitleName ) )
+					m_nGMAppellationArrayIndex = AppellationData.nArrayIndex;
+				else if( nFallbackGMArrayIndex < 0 )
+					nFallbackGMArrayIndex = AppellationData.nArrayIndex;
+			}
+			else if( m_nGMAppellationArrayIndex < 0 && Irine::StaffIdentity::IsGMTitleName( wszTitleName ) )
+			{
+				m_nGMAppellationArrayIndex = AppellationData.nArrayIndex;
+			}
+		}
 
 		m_MapAppellationData.insert(make_pair(AppellationData.nAppellationID, AppellationData));
 
@@ -6166,6 +6204,12 @@ int CDNGameDataManager::LoadAppellationData()
 		}
 	}
 
+	if( m_nGMAppellationArrayIndex < 0 && nFallbackGMArrayIndex >= 0 )
+		m_nGMAppellationArrayIndex = nFallbackGMArrayIndex;
+
+	g_Log.Log( LogType::_NORMAL, L"[StaffIdentity] Resolved staff titles: GM_ArrayIdx=%d Dev_ArrayIdx=%d\n",
+		m_nGMAppellationArrayIndex, m_nDevAppellationArrayIndex );
+
 	return true;
 }
 
@@ -6185,6 +6229,19 @@ int CDNGameDataManager::GetAppellationArrayIndex(int nAppellationItemID)
 		nIndex = pData->nArrayIndex;
 
 	return nIndex;
+}
+
+int CDNGameDataManager::GetStaffAppellationArrayIndex(int nAccountLevel) const
+{
+	switch( Irine::StaffIdentity::ClassifyAccountLevel( nAccountLevel ) )
+	{
+	case Irine::StaffIdentity::StaffRole::Developer:
+		return m_nDevAppellationArrayIndex;
+	case Irine::StaffIdentity::StaffRole::GM:
+		return m_nGMAppellationArrayIndex;
+	default:
+		return -1;
+	}
 }
 
 int CDNGameDataManager::GetAppellationLevelLimit(int nAppellationItemID)

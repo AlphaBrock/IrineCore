@@ -59,6 +59,7 @@ services:
     environment:
       ACCEPT_EULA: "${ACCEPT_EULA:-Y}"
       MSSQL_PID: "${MSSQL_PID:-Developer}"
+      MSSQL_AGENT_ENABLED: "${MSSQL_AGENT_ENABLED:-true}"
       MSSQL_MEMORY_LIMIT_MB: "${MSSQL_MEMORY_LIMIT_MB:-2048}"
       MSSQL_SA_PASSWORD: "${MSSQL_SA_PASSWORD:-DnCap60!Local2026}"
       DN_APP_USER: "${DN_APP_USER:-DragonNest}"
@@ -101,6 +102,24 @@ services:
     logging: *default-logging
     restart: unless-stopped
 
+  irine-gameres-init:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: "${IRINE_SERVER_IMAGE:-ghcr.io/irinecore/irinecore-server:latest}"
+    container_name: irine-gameres-init
+    entrypoint: ["/usr/local/bin/irine-download-gameres.sh"]
+    command: ["${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"]
+    environment:
+      IRINE_GAMERES_AUTO_DOWNLOAD: "${IRINE_GAMERES_AUTO_DOWNLOAD:-1}"
+      IRINE_GAMERES_GDRIVE_ID: "${IRINE_GAMERES_GDRIVE_ID:-10kBXFPaQiL9HS1wSancp1lQNLrUKycqA}"
+      IRINE_GAMERES_URL: "${IRINE_GAMERES_URL:-}"
+      IRINE_GAMERES_CONTAINER_PATH: "${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"
+    volumes:
+      - "${IRINE_GAMERES_PATH:-./env/GameRes}:${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"
+    logging: *default-logging
+    restart: "no"
+
   irine-logserver:
     build:
       context: .
@@ -133,6 +152,8 @@ services:
     depends_on:
       irine-database:
         condition: service_healthy
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
     volumes: *server-gameres-volumes
@@ -156,6 +177,8 @@ services:
     depends_on:
       irine-database:
         condition: service_healthy
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
     volumes: *server-gameres-volumes
@@ -177,6 +200,8 @@ services:
     command: ["DNMasterServer64"]
     environment: *server-common-env
     depends_on:
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
       irine-dbserver:
@@ -202,6 +227,8 @@ services:
     depends_on:
       irine-database:
         condition: service_healthy
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
       irine-masterserver:
@@ -227,6 +254,8 @@ services:
     command: ["DNVillageServer64"]
     environment: *server-common-env
     depends_on:
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
       irine-dbserver:
@@ -256,6 +285,8 @@ services:
     command: ["DNGameServer64"]
     environment: *server-common-env
     depends_on:
+      irine-gameres-init:
+        condition: service_completed_successfully
       irine-logserver:
         condition: service_healthy
       irine-dbserver:

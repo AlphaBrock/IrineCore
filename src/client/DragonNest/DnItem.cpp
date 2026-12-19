@@ -1871,7 +1871,7 @@ int CDnItem::GetClickedEquipPage()
 {
 	switch (GetItemType()) {
 	case ITEMTYPE_GLYPH:	return CDnCharStatusDlg::EquipPagePlate;
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	case ITEMTYPE_TALISMAN:	return CDnCharStatusDlg::EquipPageTalisman;
 #endif
 	case ITEMTYPE_VEHICLEEFFECT:

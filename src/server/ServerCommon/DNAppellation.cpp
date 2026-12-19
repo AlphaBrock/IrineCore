@@ -36,7 +36,29 @@ bool CDNAppellation::LoadUserData()
 	for( std::map<int, int>::iterator itor = mapDelAppellation.begin(); itor != mapDelAppellation.end(); itor++ )
 		SendDelAppellation(itor->first);	//Delete title	
 
+	EnsureStaffAppellation();
 	return true;
+}
+
+void CDNAppellation::EnsureStaffAppellation()
+{
+	if( !m_pUserSession || !g_pDataManager )
+		return;
+#if defined(_GAMESERVER)
+	if( m_pUserSession->bIsAIBot() )
+		return;
+#endif
+
+	int nStaffArrayIdx = g_pDataManager->GetStaffAppellationArrayIndex( m_pUserSession->GetAccountLevel() );
+	if( nStaffArrayIdx < 0 || nStaffArrayIdx >= APPELLATIONMAX )
+		return;
+
+	if( !IsExistAppellation( nStaffArrayIdx ) )
+		AddAppellation( nStaffArrayIdx );
+
+	// Equip both select & cover slots so both overhead title and client GM appellation flag activate cleanly.
+	if( GetSelectAppellation() != nStaffArrayIdx && GetCoverAppellation() != nStaffArrayIdx )
+		SelectAppellation( nStaffArrayIdx, nStaffArrayIdx );
 }
 
 void CDNAppellation::CheckCollectionBookReward()

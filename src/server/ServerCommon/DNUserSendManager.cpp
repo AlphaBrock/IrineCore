@@ -193,7 +193,7 @@ void CDNUserSendManager::SendEnter(CDNUserSession *pSession)
 #endif
 
 	Enter.nVehicleObjectID = pSession->m_nVehicleObjectID;
-	memcpy(Enter.wszCharacterName, pSession->GetCharacterName(), sizeof(Enter.wszCharacterName));
+	pSession->GetDisplayCharacterName(Enter.wszCharacterName, _countof(Enter.wszCharacterName));
 	Enter.cClassID = pSession->GetClassID();
 	Enter.cAccountLevel = pSession->GetAccountLevel();	// Account level
 	memcpy(&Enter.cJobArray, pSession->GetStatusData()->cJobArray, sizeof(Enter.cJobArray));
@@ -264,7 +264,7 @@ void CDNUserSendManager::SendEnterUser(CDNUserSession *pSession)
 
 	EnterUser.nSessionID = pSession->GetSessionID();
 	EnterUser.nVehicleObjectID = pSession->m_nVehicleObjectID;
-	memcpy(EnterUser.wszCharacterName, pSession->GetCharacterName(), sizeof(EnterUser.wszCharacterName));
+	pSession->GetDisplayCharacterName(EnterUser.wszCharacterName, _countof(EnterUser.wszCharacterName));
 	EnterUser.bHide = pSession->GetHide();
 	EnterUser.cAccountLevel = pSession->GetAccountLevel();
 	EnterUser.cClassID		= pSession->GetClassID();

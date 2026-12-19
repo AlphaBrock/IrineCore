@@ -39,10 +39,10 @@ try {
 
     $gameResDir = Join-Path $RootDir "env\GameRes"
     if ((Get-ChildItem -Path $gameResDir -Force -ErrorAction SilentlyContinue | Measure-Object).Count -eq 0) {
-        Write-Host "[IrineCore][WARN] env\GameRes is empty. Copy GameRes (Resource/, MapData/) here or set IRINE_GAMERES_PATH in .env (use forward slashes on Windows)." -ForegroundColor Yellow
+        Write-Host "[IrineCore] env\GameRes is empty - irine-gameres-init will automatically download & extract Cap 60 GameRes during startup." -ForegroundColor Cyan
     }
 
-    Write-Host "[IrineCore] Building and starting complete 9-container cluster..." -ForegroundColor Cyan
+    Write-Host "[IrineCore] Building and starting complete Docker cluster (DB + WebServer + GameRes init + 7 server daemons)..." -ForegroundColor Cyan
     docker compose up -d --build @ExtraArgs
     if ($LASTEXITCODE -ne 0) { throw "docker compose up failed." }
     docker compose ps

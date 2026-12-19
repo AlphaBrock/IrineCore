@@ -12,6 +12,7 @@
 #include "DnSkill.h"
 #include "DnWorld.h"
 #include "DnActor.h"
+#include "DnPlayerActor.h"
 #include "Log.h"
 
 #include <map>
@@ -100,7 +101,7 @@ namespace AIBot
 
 		int nLv = (int)pHuman->GetLevel();
 		if (nLv < 1) nLv = 1;
-		if (nLv > 60) nLv = 60;
+		if (nLv > IRINE_LEVEL_CAP) nLv = IRINE_LEVEL_CAP;
 		outProfile.nLevel = nLv;
 
 		CDNUserItem* pUserItem = pHuman->GetItem();
@@ -194,7 +195,7 @@ namespace AIBot
 			}
 			outProfile.nMaxGlyphRank = nMaxGlyphRank;
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			int nMaxTaliRank = ITEMRANK_D;
 			for (int t = 0; t < TALISMAN_MAX; ++t)
 			{
@@ -669,11 +670,61 @@ namespace AIBot
 				return 0;
 			}
 
+			int PickRandomCashEffect() const
+			{
+				if (m_CashEffectPool.empty())
+					return 0;
+				return m_CashEffectPool[rand() % (int)m_CashEffectPool.size()];
+			}
+
+#if IRINE_FEATURE_WELLSPRING
+			int PickBestWellspring(const BotJobSpec* pSpec, int nJobTier, int nTargetLevel, int nMaxRank) const
+			{
+				if (m_WellspringPool.empty())
+					return 0;
+
+				int nBestScore = -9999999;
+				std::vector<int> bestIDs;
+				for (size_t i = 0; i < m_WellspringPool.size(); ++i)
+				{
+					int nItemID = m_WellspringPool[i];
+					const TItemData* pItem = g_pDataManager->GetItemData(nItemID);
+					if (!pItem || pItem->nSkillID <= 0)
+						continue;
+					if (pItem->cLevelLimit > nTargetLevel || pItem->cRank > nMaxRank)
+						continue;
+					if (pSpec && !ParseJobListMatchForTier(pItem, pSpec, nJobTier))
+						continue;
+
+					int nScore = (int)pItem->cLevelLimit * 1000 + (int)pItem->cRank * 400 + (int)pItem->cSkillLevel * 25;
+					if (nScore > nBestScore)
+					{
+						nBestScore = nScore;
+						bestIDs.clear();
+						bestIDs.push_back(nItemID);
+					}
+					else if (nScore == nBestScore)
+					{
+						bestIDs.push_back(nItemID);
+					}
+				}
+				if (bestIDs.empty())
+				{
+					if (nTargetLevel < IRINE_LEVEL_CAP || nMaxRank < ITEMRANK_SS)
+						return PickBestWellspring(pSpec, nJobTier, IRINE_LEVEL_CAP, ITEMRANK_SS);
+					return m_WellspringPool[rand() % (int)m_WellspringPool.size()];
+				}
+				return bestIDs[rand() % (int)bestIDs.size()];
+			}
+#endif
+
 			const std::vector<int>& GetStatGlyphPool() const { return m_StatGlyphPool; }
 			const std::vector<int>& GetSkillGlyphPool() const { return m_SkillGlyphPool; }
 			const std::vector<int>& GetSpecialGlyphPool() const { return m_SpecialGlyphPool; }
 			const std::vector<int>& GetDragonGlyphPool() const { return m_DragonGlyphPool; }
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			const std::vector<int>& GetTalismanPool() const { return m_TalismanPool; }
+#endif
 
 		private:
 			CBotCatalog() : m_bInitialized(false) {}
@@ -698,6 +749,21 @@ namespace AIBot
 					if (!pItem)
 						continue;
 
+					if (pItem->nType == ITEMTYPE_VEHICLEEFFECT)
+					{
+						m_CashEffectPool.push_back(pItem->nItemID);
+						continue;
+					}
+
+#if IRINE_FEATURE_WELLSPRING
+					if (pItem->nType == ITEMTYPE_SOURCE)
+					{
+						if (pItem->cLevelLimit <= IRINE_LEVEL_CAP && pItem->nSkillID > 0)
+							m_WellspringPool.push_back(pItem->nItemID);
+						continue;
+					}
+#endif
+
 					if (pItem->IsCash)
 					{
 						IndexCashItem(pItem, pPartsSox, pWeaponSox, pFileSox);
@@ -710,17 +776,17 @@ namespace AIBot
 						continue;
 					}
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 					if (pItem->nType == ITEMTYPE_TALISMAN)
 					{
-						if (pItem->cLevelLimit <= 60 && pItem->cRank >= ITEMRANK_D && pItem->cRank <= ITEMRANK_SS)
+						if (pItem->cLevelLimit <= IRINE_LEVEL_CAP && pItem->cRank >= ITEMRANK_D && pItem->cRank <= ITEMRANK_SS)
 							m_TalismanPool.push_back(pItem->nItemID);
 						continue;
 					}
 #endif
 
-					// Index ALL progression tiers (Lv 1..60, Normal..Heroic) so bots match any player level & gear!
-					if (pItem->cLevelLimit >= 1 && pItem->cLevelLimit <= 60 && pItem->cRank >= ITEMRANK_D && pItem->cRank <= ITEMRANK_SS)
+					// Index ALL progression tiers (Lv 1..IRINE_LEVEL_CAP, Normal..Heroic) so bots match any player level & gear!
+					if (pItem->cLevelLimit >= 1 && pItem->cLevelLimit <= IRINE_LEVEL_CAP && pItem->cRank >= ITEMRANK_D && pItem->cRank <= ITEMRANK_SS)
 					{
 						IndexNormalEquipItem(pItem, pPartsSox, pWeaponSox);
 					}
@@ -1063,7 +1129,7 @@ namespace AIBot
 			void IndexGlyphItem(const TItemData* pItem)
 			{
 				int nGlyphType = g_pDataManager->GetGlyphType(pItem->nItemID);
-				if (pItem->cLevelLimit > 60 || pItem->cRank < ITEMRANK_D || pItem->cRank > ITEMRANK_SS)
+				if (pItem->cLevelLimit > IRINE_LEVEL_CAP || pItem->cRank < ITEMRANK_D || pItem->cRank > ITEMRANK_SS)
 					return;
 
 				if (nGlyphType == CDnGlyph::Enchant)
@@ -1072,7 +1138,7 @@ namespace AIBot
 					m_SkillGlyphPool.push_back(pItem->nItemID);
 				else if (nGlyphType == CDnGlyph::ActiveSkill)
 					m_SpecialGlyphPool.push_back(pItem->nItemID);
-#if defined(PRE_ADD_DRAGON_FELLOWSHIP_GLYPH)
+#if defined(PRE_ADD_DRAGON_FELLOWSHIP_GLYPH) && IRINE_FEATURE_DRAGON_FELLOWSHIP_GLYPH
 				else if (nGlyphType == CDnGlyph::DragonFellowship)
 					m_DragonGlyphPool.push_back(pItem->nItemID);
 #endif
@@ -1108,11 +1174,17 @@ namespace AIBot
 			std::vector<CashCandidate> m_CashPartsPool[11][CASHEQUIPMAX];
 			std::vector<int> m_CompleteCashSets[11];
 			std::vector<CashCandidate> m_CashWeaponByType[32];
+			std::vector<int> m_CashEffectPool;
+#if IRINE_FEATURE_WELLSPRING
+			std::vector<int> m_WellspringPool;
+#endif
 			std::vector<int> m_StatGlyphPool;
 			std::vector<int> m_SkillGlyphPool;
 			std::vector<int> m_SpecialGlyphPool;
 			std::vector<int> m_DragonGlyphPool;
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			std::vector<int> m_TalismanPool;
+#endif
 		};
 
 		char PickBestEnchantLevel(int nEnchantID, int nDesiredLevel)
@@ -1422,15 +1494,16 @@ namespace AIBot
 
 			int nTargetRank = BotUtil::ComputeSyncedGearRank(nBotLevel, human.nEquippedNormalCount, human.fAvgRank, cfg);
 			int nTargetEnchant = BotUtil::ComputeSyncedEnchantLevel(nBotLevel, nTargetRank, human.nEquippedNormalCount, human.fAvgEnchant, cfg);
-			int nGearLevel = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME) ? 60 : nBotLevel;
+			int nGearLevel = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME) ? IRINE_LEVEL_CAP : nBotLevel;
 			bool bRollPotentials = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
+				|| cfg.fullBotGear
 				|| (!cfg.matchPlayerPotentials && nBotLevel >= 24)
 				|| human.bHasPotentials;
 
 			outTargetRank = nTargetRank;
 			outTargetEnchant = nTargetEnchant;
 
-			// Equip armor slots; only equip accessories when player wears them or level is high enough (Lv >= 16)
+			// Equip armor slots (HELMET, BODY, LEG, HAND, FOOT)
 			static const int kArmorSlots[] = {
 				EQUIP_HELMET, EQUIP_BODY, EQUIP_LEG, EQUIP_HAND, EQUIP_FOOT
 			};
@@ -1447,7 +1520,9 @@ namespace AIBot
 				}
 			}
 
-			bool bEquipAccessories = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
+			// Equip all 4 regular accessories when FullBotGear=1 (default), or when matched to human / Lv 16+
+			bool bEquipAccessories = cfg.fullBotGear
+				|| (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
 				|| (human.nEquippedAccessoryCount > 0)
 				|| (nBotLevel >= 16);
 			if (bEquipAccessories)
@@ -1455,7 +1530,7 @@ namespace AIBot
 				static const int kAccSlots[] = {
 					EQUIP_NECKLACE, EQUIP_EARRING, EQUIP_RING1, EQUIP_RING2
 				};
-				int nMaxAcc = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_MATCH_PLAYER && human.nEquippedNormalCount >= 3)
+				int nMaxAcc = (!cfg.fullBotGear && cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_MATCH_PLAYER && human.nEquippedNormalCount >= 3)
 					? human.nEquippedAccessoryCount
 					: 4;
 				int nNormalRing1ID = 0;
@@ -1467,6 +1542,13 @@ namespace AIBot
 					int nItemID = catalog.PickBalancedGear(
 						pSpec, nJobTier, nSlot, -1, nGearLevel, nTargetRank,
 						cfg.minGearRank, cfg.maxGearRank, true, nExclude);
+					if (nItemID <= 0 && cfg.fullBotGear)
+					{
+						// Guarantee slot fills even at Lv 1 if no low-level accessory exists for this bracket
+						nItemID = catalog.PickBalancedGear(
+							pSpec, nJobTier, nSlot, -1, IRINE_LEVEL_CAP, nTargetRank,
+							ITEMRANK_D, ITEMRANK_SS, true, nExclude);
+					}
 					if (nItemID > 0)
 					{
 						if (nSlot == EQUIP_RING1) nNormalRing1ID = nItemID;
@@ -1505,8 +1587,9 @@ namespace AIBot
 			outMainWeaponType = cEquippedMainType;
 			outSubWeaponType = cEquippedSubType;
 
-			// Cash Costumes & Accessories: only wear when matched with human player (or in fixed-endgame mode)
-			bool bEquipCash = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
+			// Cash Costumes, Cash Accessories, Cash Weapons & Cash Effect (all 16/16 CASHEQUIP slots)
+			bool bEquipCash = cfg.fullBotCostume
+				|| (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
 				|| !cfg.matchPlayerCashCostumes
 				|| human.bHasCashCostumes;
 			if (bEquipCash)
@@ -1550,6 +1633,15 @@ namespace AIBot
 					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_WEAPON2, item);
 					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_WEAPON2, true);
 				}
+
+				// Slot 15 (CASHEQUIP_EFFECT): Cash Aura / Effect Costume
+				int nCashEffect = catalog.PickRandomCashEffect();
+				if (nCashEffect > 0)
+				{
+					BuildBotItem(nCashEffect, --serialSeq, pSpec, 0, false, item);
+					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_EFFECT, item);
+					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_EFFECT, true);
+				}
 			}
 
 			pBotSession->SetViewCashEquipBitmap(HIDEHELMET_BITINDEX, false);
@@ -1567,19 +1659,23 @@ namespace AIBot
 			INT64& serialSeq,
 			int& outSkillCount,
 			int& outGlyphCount,
-			int& outTalismanCount)
+			int& outTalismanCount,
+			int& outWellspringItemID)
 		{
 			outSkillCount = 0;
 			outGlyphCount = 0;
 			outTalismanCount = 0;
+			outWellspringItemID = 0;
 
 			TSkillGroup* pSkillGroup = pBotSession->GetSkillData();
 			memset(pSkillGroup, 0, sizeof(TSkillGroup));
 
-			int nSkillLevelCap = cfg.syncSkillsToLevel ? nBotLevel : 60;
-			float fSkillScale = (cfg.skillPowerPercent > 0)
-				? ((float)cfg.skillPowerPercent / 100.0f)
-				: human.fSkillRankRatio;
+			int nSkillLevelCap = cfg.syncSkillsToLevel ? nBotLevel : IRINE_LEVEL_CAP;
+			float fSkillScale = 1.0f;
+			if (cfg.skillPowerPercent > 0)
+				fSkillScale = (float)cfg.skillPowerPercent / 100.0f;
+			else if (!cfg.learnAllClassSkills)
+				fSkillScale = human.fSkillRankRatio;
 			if (fSkillScale < 0.35f) fSkillScale = 0.35f;
 			if (fSkillScale > 1.0f)  fSkillScale = 1.0f;
 
@@ -1591,6 +1687,47 @@ namespace AIBot
 
 			std::map<int, BYTE> mapCandidateLevel;
 			std::set<int> usedExclusiveIDs;
+
+			auto computeLearnableLevel = [&](TSkillData* pSkill) -> int {
+				if (!pSkill) return 0;
+				int nMaxLearnLv = 0;
+				for (size_t l = 0; l < pSkill->vLevelDataList.size(); ++l)
+				{
+					const TSkillLevelData& lvData = pSkill->vLevelDataList[l];
+					if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
+					{
+						if (lvData.cSkillLevel > nMaxLearnLv)
+							nMaxLearnLv = lvData.cSkillLevel;
+					}
+				}
+				if (nMaxLearnLv <= 0)
+					return 0;
+				int nScaledLv = nMaxLearnLv;
+				if (cfg.syncSkillsToLevel && nMaxLearnLv > 1 && fSkillScale < 0.999f)
+				{
+					nScaledLv = (int)floor((double)nMaxLearnLv * (double)fSkillScale + 0.5);
+					if (nScaledLv < 1) nScaledLv = 1;
+					if (nScaledLv > nMaxLearnLv) nScaledLv = nMaxLearnLv;
+				}
+				return nScaledLv;
+			};
+
+			// Include all default class creation starter skills (Tumble, Aerial Evasion, base class defaults)
+			if (const TDefaultCreateData* pDefCreate = g_pDataManager->GetDefaultCreateData(pSpec->cBaseClass))
+			{
+				for (int k = 0; k < DEFAULTSKILLMAX; ++k)
+				{
+					int nDefSkillID = pDefCreate->nDefaultSkillID[k];
+					if (nDefSkillID <= 0)
+						continue;
+					TSkillData* pDefSkill = g_pDataManager->GetSkillData(nDefSkillID);
+					if (!pDefSkill)
+						continue;
+					int nDefLv = computeLearnableLevel(pDefSkill);
+					if (nDefLv > 0)
+						mapCandidateLevel[nDefSkillID] = (BYTE)nDefLv;
+				}
+			}
 
 			for (size_t pass = 0; pass < unlockedJobs.size(); ++pass)
 			{
@@ -1612,32 +1749,17 @@ namespace AIBot
 					if (!bWeaponMatch)
 						continue;
 
-					if (pSkill->nExclusiveID > 0 && usedExclusiveIDs.count(pSkill->nExclusiveID))
+					// When LearnAllClassSkills is enabled, learn ALL class branches (including both Lv40 Ultimates)
+					if (!cfg.learnAllClassSkills && pSkill->nExclusiveID > 0 && usedExclusiveIDs.count(pSkill->nExclusiveID))
 						continue;
 
-					int nMaxLearnLv = 0;
-					for (size_t l = 0; l < pSkill->vLevelDataList.size(); ++l)
-					{
-						const TSkillLevelData& lvData = pSkill->vLevelDataList[l];
-						if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
-						{
-							if (lvData.cSkillLevel > nMaxLearnLv)
-								nMaxLearnLv = lvData.cSkillLevel;
-						}
-					}
-					if (nMaxLearnLv <= 0)
+					int nScaledLv = computeLearnableLevel(pSkill);
+					if (nScaledLv <= 0)
 						continue;
 
 					if (pSkill->nExclusiveID > 0)
 						usedExclusiveIDs.insert(pSkill->nExclusiveID);
 
-					int nScaledLv = nMaxLearnLv;
-					if (cfg.syncSkillsToLevel && nMaxLearnLv > 1)
-					{
-						nScaledLv = (int)floor((double)nMaxLearnLv * (double)fSkillScale + 0.5);
-						if (nScaledLv < 1) nScaledLv = 1;
-						if (nScaledLv > nMaxLearnLv) nScaledLv = nMaxLearnLv;
-					}
 					mapCandidateLevel[pSkill->nSkillID] = (BYTE)nScaledLv;
 				}
 			}
@@ -1659,8 +1781,8 @@ namespace AIBot
 				}
 			}
 
-			// Enforce skill tree parent prerequisites so low-level bots never have impossible skills
-			if (cfg.respectSkillPrerequisites)
+			// Enforce skill tree parent prerequisites when not in LearnAllClassSkills mode
+			if (!cfg.learnAllClassSkills && cfg.respectSkillPrerequisites)
 			{
 				bool bChanged = true;
 				for (int iter = 0; iter < 8 && bChanged; ++iter)
@@ -1723,7 +1845,7 @@ namespace AIBot
 				}
 			}
 
-			// Write learned skills chronologically (base -> 1st -> 2nd job)
+			// Write learned skills chronologically (base -> 1st -> 2nd job), then any remaining starter skills
 			std::set<int> learnedIDs;
 			int nWriteIdx = 0;
 			for (int pass = (int)unlockedJobs.size() - 1; pass >= 0 && nWriteIdx < SKILLMAX; --pass)
@@ -1745,14 +1867,25 @@ namespace AIBot
 					++nWriteIdx;
 				}
 			}
+			for (std::map<int, BYTE>::const_iterator it = mapCandidateLevel.begin(); it != mapCandidateLevel.end() && nWriteIdx < SKILLMAX; ++it)
+			{
+				if (learnedIDs.count(it->first))
+					continue;
+				learnedIDs.insert(it->first);
+				pSkillGroup->SkillList[nWriteIdx].nSkillID = it->first;
+				pSkillGroup->SkillList[nWriteIdx].cSkillLevel = it->second;
+				pSkillGroup->SkillList[nWriteIdx].nCoolTime = 0;
+				pSkillGroup->SkillList[nWriteIdx].bLock = false;
+				++nWriteIdx;
+			}
 			outSkillCount = nWriteIdx;
 
 			// =========================================================================
-			// Heraldries (Glyphs) & Talismans — active starting at Level 10,
-			// scored specifically for the bot's exact class, specialization, and role!
+			// Heraldries (Glyphs), Wellsprings (Cap 60), & Talismans (Cap 70+)
 			// =========================================================================
 			const bool bEndgameMode = (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME);
-			const bool bUnlockedHeraldryAndTalisman = bEndgameMode || (nBotLevel >= 10);
+			const bool bFullCrests = cfg.fullBotCrests;
+			const bool bUnlockedHeraldry = bFullCrests || bEndgameMode || (nBotLevel >= 10);
 			const int nBaselineGearRank = BotUtil::ComputeSyncedGearRank(nBotLevel, human.nEquippedNormalCount, human.fAvgRank, cfg);
 
 			int nTargetEnhGlyphs = 0;
@@ -1761,13 +1894,22 @@ namespace AIBot
 			int nTargetCashGlyphs = 0;
 			int nTargetDragonGlyphs = 0;
 
-			if (bUnlockedHeraldryAndTalisman)
+			if (bFullCrests)
+			{
+				// Equip ALL 20/20 crest slots: 8 Enhancement + 4 Skill + 1 Special + 3 Cash + 4 Dragon Expedition
+				nTargetEnhGlyphs = 8;
+				nTargetSkillGlyphs = 4;
+				bWantSpecialGlyph = true;
+				nTargetCashGlyphs = 3;
+				nTargetDragonGlyphs = 4;
+			}
+			else if (bUnlockedHeraldry)
 			{
 				nTargetEnhGlyphs = 8;
 				nTargetSkillGlyphs = 4;
 				bWantSpecialGlyph = (nBotLevel >= 16 || human.bHasSpecialGlyph);
 				nTargetCashGlyphs = bEndgameMode ? 3 : human.nCashGlyphCount;
-				nTargetDragonGlyphs = (bEndgameMode || nBotLevel >= 60) ? max(4, human.nDragonGlyphCount) : human.nDragonGlyphCount;
+				nTargetDragonGlyphs = (bEndgameMode || nBotLevel >= IRINE_LEVEL_CAP) ? max(4, human.nDragonGlyphCount) : human.nDragonGlyphCount;
 			}
 			else if (cfg.matchPlayerGlyphs)
 			{
@@ -1778,11 +1920,11 @@ namespace AIBot
 				nTargetDragonGlyphs = human.nDragonGlyphCount;
 			}
 
-			int nGlyphRankCap = bEndgameMode
+			int nGlyphRankCap = (bEndgameMode || bFullCrests)
 				? cfg.maxGearRank
 				: min(max(max(nBaselineGearRank, (int)ITEMRANK_C), human.nMaxGlyphRank + max(0, cfg.gearQualityOffset)), cfg.maxGearRank);
-			int nGlyphLevelCap = bEndgameMode ? 60 : max(nBotLevel, 10);
-			bool bRollExtraOptions = bEndgameMode || human.bHasPotentials || (nBotLevel >= 10);
+			int nGlyphLevelCap = bEndgameMode ? IRINE_LEVEL_CAP : max(nBotLevel, 10);
+			bool bRollExtraOptions = bEndgameMode || bFullCrests || human.bHasPotentials || (nBotLevel >= 10);
 
 			const CBotCatalog& catalog = CBotCatalog::GetInstance();
 			DNTableFileFormat* pItemSox = GetDNTable(CDnTableDB::TITEM);
@@ -1792,31 +1934,37 @@ namespace AIBot
 			if (nTargetEnhGlyphs > 0 || nTargetCashGlyphs > 0)
 			{
 				const std::vector<int>& statGlyphs = catalog.GetStatGlyphPool();
-				for (size_t i = 0; i < statGlyphs.size(); ++i)
-				{
-					int nGlyphID = statGlyphs[i];
-					const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
-					if (!pItemData || !pItemSox || !pItemSox->IsExistItem(nGlyphID))
-						continue;
-					if (pItemData->cLevelLimit > nGlyphLevelCap || pItemData->cRank > nGlyphRankCap)
-						continue;
+				auto collectStatGlyphs = [&](int nMaxLv, int nMaxRk) {
+					rankedStatGlyphs.clear();
+					for (size_t i = 0; i < statGlyphs.size(); ++i)
+					{
+						int nGlyphID = statGlyphs[i];
+						const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
+						if (!pItemData || !pItemSox || !pItemSox->IsExistItem(nGlyphID))
+							continue;
+						if (pItemData->cLevelLimit > nMaxLv || pItemData->cRank > nMaxRk)
+							continue;
 
-					int nState1 = pItemSox->GetFieldFromLablePtr(nGlyphID, "_State1")->GetInteger();
-					int nClassWeight = ScoreStatForClassSpec(nState1, pSpec);
-					if (nClassWeight < 0)
-						continue; // Never equip wrong attack type (e.g. MAtk on Warrior or PAtk on Sorceress)
+						int nState1 = pItemSox->GetFieldFromLablePtr(nGlyphID, "_State1")->GetInteger();
+						int nClassWeight = ScoreStatForClassSpec(nState1, pSpec);
+						if (nClassWeight < 0)
+							continue; // Never equip wrong attack type (e.g. MAtk on Warrior or PAtk on Sorceress)
 
-					double fStateMin = atof(pItemSox->GetFieldFromLablePtr(nGlyphID, "_State1_Min")->GetString());
-					// Score by class stat priority first, then highest usable level & rank, then stat magnitude
-					int nScore = nClassWeight * 10000
-						+ (int)pItemData->cLevelLimit * 250
-						+ (int)pItemData->cRank * 1200
-						+ (int)(fStateMin * 2.0);
-					rankedStatGlyphs.push_back(std::make_pair(nScore, nGlyphID));
-				}
-				std::sort(rankedStatGlyphs.begin(), rankedStatGlyphs.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
-					return a.first > b.first;
-				});
+						double fStateMin = atof(pItemSox->GetFieldFromLablePtr(nGlyphID, "_State1_Min")->GetString());
+						// Score by class stat priority first, then highest usable level & rank, then stat magnitude
+						int nScore = nClassWeight * 10000
+							+ (int)pItemData->cLevelLimit * 250
+							+ (int)pItemData->cRank * 1200
+							+ (int)(fStateMin * 2.0);
+						rankedStatGlyphs.push_back(std::make_pair(nScore, nGlyphID));
+					}
+					std::sort(rankedStatGlyphs.begin(), rankedStatGlyphs.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+						return a.first > b.first;
+					});
+				};
+				collectStatGlyphs(nGlyphLevelCap, nGlyphRankCap);
+				if (bFullCrests && (int)rankedStatGlyphs.size() < 12)
+					collectStatGlyphs(IRINE_LEVEL_CAP, ITEMRANK_SS);
 
 				int nEnhSlot = GLYPH_ENCHANT1;
 				for (size_t i = 0; i < rankedStatGlyphs.size() && (nEnhSlot - GLYPH_ENCHANT1) < nTargetEnhGlyphs && nEnhSlot <= GLYPH_ENCHANT8; ++i)
@@ -1841,34 +1989,52 @@ namespace AIBot
 			if (nTargetSkillGlyphs > 0 || nTargetCashGlyphs > 0)
 			{
 				const std::vector<int>& skillGlyphs = catalog.GetSkillGlyphPool();
-				for (size_t i = 0; i < skillGlyphs.size(); ++i)
-				{
-					int nGlyphID = skillGlyphs[i];
-					TGlyphSkillData* pGlyphData = g_pDataManager->GetGlyphSkillData(nGlyphID);
-					const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
-					if (!pGlyphData || !pItemData || !learnedIDs.count(pGlyphData->nSkillID))
-						continue;
-					if (pItemData->cLevelLimit > nGlyphLevelCap || pItemData->cRank > nGlyphRankCap)
-						continue;
-					TSkillData* pSkData = g_pDataManager->GetSkillData(pGlyphData->nSkillID);
-					if (!pSkData)
-						continue;
+				auto collectSkillGlyphs = [&](int nMaxLv, int nMaxRk, bool bRequireLearned) {
+					rankedSkillGlyphs.clear();
+					for (size_t i = 0; i < skillGlyphs.size(); ++i)
+					{
+						int nGlyphID = skillGlyphs[i];
+						TGlyphSkillData* pGlyphData = g_pDataManager->GetGlyphSkillData(nGlyphID);
+						const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
+						if (!pGlyphData || !pItemData)
+							continue;
+						if (bRequireLearned && !learnedIDs.count(pGlyphData->nSkillID))
+							continue;
+						if (pItemData->cLevelLimit > nMaxLv || pItemData->cRank > nMaxRk)
+							continue;
+						TSkillData* pSkData = g_pDataManager->GetSkillData(pGlyphData->nSkillID);
+						if (!pSkData)
+							continue;
+						if (!bRequireLearned)
+						{
+							bool bClassSkill = (pSkData->nNeedJobID == pSpec->cBaseClass || pSkData->nNeedJobID == pSpec->cFirstJob || pSkData->nNeedJobID == pSpec->cSecondJob);
+							if (!bClassSkill)
+								continue;
+						}
 
-					// Prioritize signature 2nd Job & 1st Job active skills and core class abilities
-					int nJobTierBonus = 100;
-					if (pSkData->nNeedJobID == pSpec->cSecondJob) nJobTierBonus = 900;
-					else if (pSkData->nNeedJobID == pSpec->cFirstJob) nJobTierBonus = 500;
+						// Prioritize signature 2nd Job & 1st Job active skills and core class abilities
+						int nJobTierBonus = 100;
+						if (pSkData->nNeedJobID == pSpec->cSecondJob) nJobTierBonus = 900;
+						else if (pSkData->nNeedJobID == pSpec->cFirstJob) nJobTierBonus = 500;
+						if (learnedIDs.count(pGlyphData->nSkillID))
+							nJobTierBonus += 300;
 
-					int nSkillLvReq = !pSkData->vLevelDataList.empty() ? (int)pSkData->vLevelDataList[0].cLevelLimit : 1;
-					int nScore = nJobTierBonus * 1000
-						+ (int)pItemData->cRank * 4000
-						+ nSkillLvReq * 60
-						+ (int)pItemData->cLevelLimit * 100;
-					rankedSkillGlyphs.push_back(std::make_pair(nScore, nGlyphID));
-				}
-				std::sort(rankedSkillGlyphs.begin(), rankedSkillGlyphs.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
-					return a.first > b.first;
-				});
+						int nSkillLvReq = !pSkData->vLevelDataList.empty() ? (int)pSkData->vLevelDataList[0].cLevelLimit : 1;
+						int nScore = nJobTierBonus * 1000
+							+ (int)pItemData->cRank * 4000
+							+ nSkillLvReq * 60
+							+ (int)pItemData->cLevelLimit * 100;
+						rankedSkillGlyphs.push_back(std::make_pair(nScore, nGlyphID));
+					}
+					std::sort(rankedSkillGlyphs.begin(), rankedSkillGlyphs.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+						return a.first > b.first;
+					});
+				};
+				collectSkillGlyphs(nGlyphLevelCap, nGlyphRankCap, true);
+				if (bFullCrests && (int)rankedSkillGlyphs.size() < 4)
+					collectSkillGlyphs(IRINE_LEVEL_CAP, ITEMRANK_SS, true);
+				if (bFullCrests && (int)rankedSkillGlyphs.size() < 4)
+					collectSkillGlyphs(IRINE_LEVEL_CAP, ITEMRANK_SS, false);
 
 				int nSkillSlot = GLYPH_SKILL1;
 				for (; nSkillCursor < rankedSkillGlyphs.size() && (nSkillSlot - GLYPH_SKILL1) < nTargetSkillGlyphs && nSkillSlot <= GLYPH_SKILL4; ++nSkillCursor)
@@ -1892,23 +2058,29 @@ namespace AIBot
 			if (bWantSpecialGlyph)
 			{
 				const std::vector<int>& specialGlyphs = catalog.GetSpecialGlyphPool();
-				int nBestSpecialID = 0;
-				int nBestSpecialScore = -1;
-				for (size_t i = 0; i < specialGlyphs.size(); ++i)
-				{
-					int nGlyphID = specialGlyphs[i];
-					const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
-					if (!pItemData || pItemData->cLevelLimit > nGlyphLevelCap || pItemData->cRank > nGlyphRankCap)
-						continue;
-					if (!ParseJobListMatchForTier(pItemData, pSpec, nJobTier))
-						continue;
-					int nScore = pItemData->cLevelLimit * 100 + pItemData->cRank * 50 + (rand() % 25);
-					if (nScore > nBestSpecialScore)
+				auto pickSpecialGlyph = [&](int nMaxLv, int nMaxRk) -> int {
+					int nBestID = 0;
+					int nBestScore = -1;
+					for (size_t i = 0; i < specialGlyphs.size(); ++i)
 					{
-						nBestSpecialScore = nScore;
-						nBestSpecialID = nGlyphID;
+						int nGlyphID = specialGlyphs[i];
+						const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
+						if (!pItemData || pItemData->cLevelLimit > nMaxLv || pItemData->cRank > nMaxRk)
+							continue;
+						if (!ParseJobListMatchForTier(pItemData, pSpec, nJobTier))
+							continue;
+						int nScore = pItemData->cLevelLimit * 100 + pItemData->cRank * 50 + (rand() % 25);
+						if (nScore > nBestScore)
+						{
+							nBestScore = nScore;
+							nBestID = nGlyphID;
+						}
 					}
-				}
+					return nBestID;
+				};
+				int nBestSpecialID = pickSpecialGlyph(nGlyphLevelCap, nGlyphRankCap);
+				if (nBestSpecialID <= 0 && bFullCrests)
+					nBestSpecialID = pickSpecialGlyph(IRINE_LEVEL_CAP, ITEMRANK_SS);
 				if (nBestSpecialID > 0)
 				{
 					const TItemData* pSpecItem = g_pDataManager->GetItemData(nBestSpecialID);
@@ -1964,19 +2136,44 @@ namespace AIBot
 				}
 			}
 
-#if defined(PRE_ADD_DRAGON_FELLOWSHIP_GLYPH)
+#if defined(PRE_ADD_DRAGON_FELLOWSHIP_GLYPH) && IRINE_FEATURE_DRAGON_FELLOWSHIP_GLYPH
 			if (nTargetDragonGlyphs > 0)
 			{
 				const std::vector<int>& dragonGlyphs = catalog.GetDragonGlyphPool();
+				std::vector<std::pair<int, int>> rankedDragonGlyphs;
+				auto collectDragonGlyphs = [&](int nMaxLv, int nMaxRk) {
+					rankedDragonGlyphs.clear();
+					for (size_t i = 0; i < dragonGlyphs.size(); ++i)
+					{
+						int nGlyphID = dragonGlyphs[i];
+						const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
+						if (!pItemData || pItemData->cLevelLimit > nMaxLv || pItemData->cRank > nMaxRk)
+							continue;
+						if (!ParseJobListMatchForTier(pItemData, pSpec, nJobTier))
+							continue;
+						int nClassWeight = 200;
+						if (pItemSox && pItemSox->IsExistItem(nGlyphID))
+						{
+							int nState1 = pItemSox->GetFieldFromLablePtr(nGlyphID, "_State1")->GetInteger();
+							nClassWeight = ScoreStatForClassSpec(nState1, pSpec);
+						}
+						int nScore = nClassWeight * 1000 + (int)pItemData->cLevelLimit * 100 + (int)pItemData->cRank * 300;
+						rankedDragonGlyphs.push_back(std::make_pair(nScore, nGlyphID));
+					}
+					std::sort(rankedDragonGlyphs.begin(), rankedDragonGlyphs.end(), [](const std::pair<int, int>& a, const std::pair<int, int>& b) {
+						return a.first > b.first;
+					});
+				};
+				collectDragonGlyphs(nGlyphLevelCap, nGlyphRankCap);
+				if (bFullCrests && (int)rankedDragonGlyphs.size() < 4)
+					collectDragonGlyphs(IRINE_LEVEL_CAP, ITEMRANK_SS);
+
 				int nDragonSlot = GLYPH_DRAGON1;
-				for (size_t i = 0; i < dragonGlyphs.size() && (nDragonSlot - GLYPH_DRAGON1) < nTargetDragonGlyphs && nDragonSlot <= GLYPH_DRAGON4; ++i)
+				for (size_t i = 0; i < rankedDragonGlyphs.size() && (nDragonSlot - GLYPH_DRAGON1) < nTargetDragonGlyphs && nDragonSlot <= GLYPH_DRAGON4; ++i)
 				{
-					int nGlyphID = dragonGlyphs[i];
+					int nGlyphID = rankedDragonGlyphs[i].second;
 					const TItemData* pItemData = g_pDataManager->GetItemData(nGlyphID);
-					if (!pItemData || pItemData->cLevelLimit > nGlyphLevelCap || pItemData->cRank > nGlyphRankCap)
-						continue;
-					if (!ParseJobListMatchForTier(pItemData, pSpec, nJobTier))
-						continue;
+					if (!pItemData) continue;
 					if (pItemData->nTypeParam[1] > 0 && usedGlyphTypeParams.count(pItemData->nTypeParam[1]))
 						continue;
 					if (pItemData->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pItemData->nTypeParam[1]);
@@ -1988,8 +2185,30 @@ namespace AIBot
 			}
 #endif
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
-			// Cap 60 authentic default: only equip talismans when MatchPlayerTalismans is enabled and the human wears them
+#if IRINE_FEATURE_WELLSPRING
+			// Cap 60 Wellsprings (ITEMTYPE_SOURCE = 90 from itemtable_source.dnt)
+			if (cfg.equipBotWellsprings)
+			{
+				int nWellspringID = catalog.PickBestWellspring(pSpec, nJobTier, nGlyphLevelCap, nGlyphRankCap);
+				if (nWellspringID > 0)
+				{
+					const TItemData* pSrcItem = g_pDataManager->GetItemData(nWellspringID);
+					if (pSrcItem && pSrcItem->nSkillID > 0)
+					{
+						__time64_t tFuture = _time64(NULL) + 86400LL * 30LL;
+#if defined(PRE_ADD_NAMEDITEM_SYSTEM)
+						pBotSession->GetItem()->AddEffectSkillItem(--serialSeq, nWellspringID, pSrcItem->nSkillID, pSrcItem->cSkillLevel, tFuture, true);
+#else
+						pBotSession->GetItem()->SetSource(--serialSeq, nWellspringID, (time_t)tFuture);
+#endif
+						outWellspringItemID = nWellspringID;
+					}
+				}
+			}
+#endif
+
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
+			// Cap 70+ Talisman system (compiled out under CAP_60)
 			int nTargetTalismans = (cfg.matchPlayerTalismans && human.nTalismanCount > 0)
 				? human.nTalismanCount
 				: 0;
@@ -2179,6 +2398,7 @@ namespace AIBot
 		int nSkillCount = 0;
 		int nGlyphCount = 0;
 		int nTalismanCount = 0;
+		int nWellspringID = 0;
 
 		PopulateBotAppearance(pBotSession, pSpec, nBotSlotIndex, serialSeq);
 		PopulateBotEquipment(
@@ -2186,16 +2406,24 @@ namespace AIBot
 			cEquippedMainType, cEquippedSubType, nTargetRank, nTargetEnchant);
 		PopulateBotSkillsGlyphsAndTalismans(
 			pBotSession, pSpec, nBotLevel, nJobTier, cEquippedMainType, cEquippedSubType,
-			humanProfile, cfg, serialSeq, nSkillCount, nGlyphCount, nTalismanCount);
+			humanProfile, cfg, serialSeq, nSkillCount, nGlyphCount, nTalismanCount, nWellspringID);
 
+		int nCashCount = 0;
+		for (int cs = 0; cs < CASHEQUIPMAX; ++cs)
+		{
+			const TItem* pC = pBotSession->GetItem()->GetCashEquip(cs);
+			if (pC && pC->nItemID > 0)
+				++nCashCount;
+		}
 		const TItem* pCashW1 = pBotSession->GetItem()->GetCashEquip(CASHEQUIP_WEAPON1);
 		const TItem* pCashW2 = pBotSession->GetItem()->GetCashEquip(CASHEQUIP_WEAPON2);
+		const TItem* pCashFx = pBotSession->GetItem()->GetCashEquip(CASHEQUIP_EFFECT);
 		g_Log.Log(LogType::_NORMAL,
-			L"[AIBot] Built Bot=%s Lv=%d(Human=%d) Job=%d(Tier=%d) GearRank=%d +%d Cash=%d(W1=%d,W2=%d) Skills=%d Glyphs=%d Talismans=%d\n",
+			L"[AIBot] Built Bot=%s Lv=%d(Human=%d) Job=%d(Tier=%d) GearRank=%d +%d Cash=%d/%d(W1=%d,W2=%d,Fx=%d) Skills=%d Glyphs=%d/%d Wellspring=%d Talismans=%d\n",
 			wszBotName, nBotLevel, humanProfile.nLevel, (int)pStatus->cJob, nJobTier,
-			nTargetRank, nTargetEnchant, humanProfile.bHasCashCostumes ? 1 : 0,
-			pCashW1 ? pCashW1->nItemID : 0, pCashW2 ? pCashW2->nItemID : 0,
-			nSkillCount, nGlyphCount, nTalismanCount);
+			nTargetRank, nTargetEnchant, nCashCount, (int)CASHEQUIPMAX,
+			pCashW1 ? pCashW1->nItemID : 0, pCashW2 ? pCashW2->nItemID : 0, pCashFx ? pCashFx->nItemID : 0,
+			nSkillCount, nGlyphCount, (int)GLYPHMAX, nWellspringID, nTalismanCount);
 
 		pBotSession->SetLoadingComplete(true);
 		pBotSession->SetSessionState(SESSION_STATE_READY_TO_SYNC);
@@ -2395,6 +2623,14 @@ void CDNGameRoom::DespawnAndRemoveAIBots( bool bNotifyClients )
 	}
 
 	m_iPartMemberCnt = (int)m_VecMember.size();
+
+	// Bot-party global buffs apply ONLY while in a party with AI bots; remove them immediately when bots despawn.
+	for( DWORD m = 0; m < (DWORD)m_VecMember.size(); ++m )
+	{
+		CDNUserSession* pMember = m_VecMember[m].pSession;
+		if( pMember && !pMember->bIsAIBot() && pMember->GetPlayerActor() )
+			pMember->GetPlayerActor()->RemoveBotPartyGlobalBuffs();
+	}
 }
 
 bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TDUNGEONDIFFICULTY StageDifficulty )

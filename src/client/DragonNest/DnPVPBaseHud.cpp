@@ -50,16 +50,17 @@ CDnPVPBaseHUD::~CDnPVPBaseHUD(void)
 
 void CDnPVPBaseHUD::SetTime( float nSec, __time64_t sTime ,int sMSec )
 {
-	m_fRemainSec = float(nSec);
-	m_fTotalSec = m_fRemainSec-(float)sMSec / 1000; // sMSec remaining milliseconds
+	m_fRemainSec = ( nSec > 0.0f ) ? nSec : 0.0f;
+	m_fTotalSec = m_fRemainSec;
 	m_tAxisTime = sTime;
-	m_tMSec = (float)sMSec / 1000;
+	m_tMSec = static_cast<float>( sMSec ) / 1000.0f;
 	UpdateTimer();
 }
 
 void CDnPVPBaseHUD::UpdateTimer()
 {
-	int CurSec = static_cast<int>(ceil(m_fRemainSec))%60;
+	int nTotalSec = ( m_fRemainSec > 0.0f ) ? static_cast<int>( ceil( m_fRemainSec ) ) : 0;
+	int CurSec = nTotalSec % 60;
 
 	if( m_nSec  !=  CurSec ) 
 	{
@@ -71,12 +72,12 @@ void CDnPVPBaseHUD::UpdateTimer()
 		m_pTimer_Sec->SetText(wszSec);
 	}
 
-	int CurMin = static_cast<int>(ceil(m_fRemainSec))/60;
+	int CurMin = nTotalSec / 60;
 
 	if( m_nMin  !=  CurMin ) //Minute update
 	{
-		if( m_nMin < 0 )
-			m_nMin = 0;
+		if( CurMin < 0 )
+			CurMin = 0;
 
 		m_nMin = CurMin;
 
@@ -181,13 +182,21 @@ void CDnPVPBaseHUD::Process( float fElapsedTime )
 
 	if( m_StartTimer && m_fRemainSec > 0.0f )
 	{
-		m_fRemainSec = (m_fTotalSec - (float)((CTimeSet().GetTimeT64_GM() - (float)m_tAxisTime)));
+		CTimeSet curTime;
+		double dElapsed = static_cast<double>( curTime.GetTimeT64_GM() - m_tAxisTime )
+						+ ( static_cast<double>( curTime.GetMilliseconds() ) / 1000.0 - static_cast<double>( m_tMSec ) );
+		if( dElapsed < 0.0 )
+			dElapsed = 0.0;
+
+		double dRemain = static_cast<double>( m_fTotalSec ) - dElapsed;
+		m_fRemainSec = ( dRemain > 0.0 ) ? static_cast<float>( dRemain ) : 0.0f;
 		UpdateTimer();
 	}
 	else if(!m_StartTimer)
 	{
-		m_tAxisTime = CTimeSet().GetTimeT64_GM();
-		m_tMSec = (float)CTimeSet().GetMilliseconds()/1000;
+		CTimeSet curTime;
+		m_tAxisTime = curTime.GetTimeT64_GM();
+		m_tMSec = static_cast<float>( curTime.GetMilliseconds() ) / 1000.0f;
 	}
 
 	if( m_fKillMarkTime > 0.0f)

@@ -940,7 +940,16 @@ int CDNUserSession::FieldProcess(CDNBaseObject *pSender, USHORT wMsg, TBaseData 
 
 	case FM_CHAT:
 	{
-		SendChat(pParamData->eChatType, pParamData->nChatSize, pSender->wszName(), pParamData->wszChatMsg, pParamData );
+		if (CDNUserSession* pSenderUser = dynamic_cast<CDNUserSession*>(pSender))
+		{
+			WCHAR wszSenderDisplay[NAMELENMAX] = { 0 };
+			pSenderUser->GetDisplayCharacterName(wszSenderDisplay, _countof(wszSenderDisplay));
+			SendChat(pParamData->eChatType, pParamData->nChatSize, wszSenderDisplay, pParamData->wszChatMsg, pParamData );
+		}
+		else
+		{
+			SendChat(pParamData->eChatType, pParamData->nChatSize, pSender->wszName(), pParamData->wszChatMsg, pParamData );
+		}
 		break;
 	}
 
@@ -6798,7 +6807,9 @@ int CDNUserSession::OnRecvChatMessage(int nSubCmd, char *pData, int nLen)
 				if ( CheckPapering(eChatPapering) )
 					return ERROR_NONE;
 
-				pUserObj->SendChat(nChatType, pChat->nLen, m_BaseData.wszName, wszChatMsg);
+				WCHAR wszSenderDisplay[NAMELENMAX] = { 0 };
+				GetDisplayCharacterName(wszSenderDisplay, _countof(wszSenderDisplay));
+				pUserObj->SendChat(nChatType, pChat->nLen, wszSenderDisplay, wszChatMsg);
 			}
 			else {	// If not found
 #ifdef PRE_ADD_DOORS

@@ -2622,6 +2622,10 @@ void CDNUserItem::BroadcastChangeTalisman(int nSlotIndex, const TItem &TalismanI
 int CDNUserItem::RequestTalismanOpenSlot(int nSlotIndex)
 {
 	int nOpenFlag = GetTalismanOpenFlag();
+#if !IRINE_FEATURE_TALISMAN_GAMEPLAY
+	m_pSession->SendTalismanOpenSlot(ERROR_TALISMAN_SLOT_NOT_SERVICE, nOpenFlag);
+	return ERROR_TALISMAN_SLOT_NOT_SERVICE;
+#endif
 	int nRet = ERROR_NONE;
 
 	TTalismanSlotData *pSlotData = g_pDataManager->GetTalismanSlotData(nSlotIndex);
@@ -6520,9 +6524,17 @@ bool CDNUserItem::OnRecvMoveItem(const CSMoveItem *pPacket)
 	case MoveType_GlyphToInven: nRet = _FromGlyphToInven(pPacket); break;
 	case MoveType_InvenToGlyph: nRet = _FromInvenToGlyph(pPacket); break;
 #if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if IRINE_FEATURE_TALISMAN_GAMEPLAY
 	case MoveType_Talisman: nRet = _MoveTalisman(pPacket); break;
 	case MoveType_TalismanToInven: nRet = _FromTalismanToInven(pPacket); break;
 	case MoveType_InvenToTalisman: nRet = _FromInvenToTalisman(pPacket); break;
+#else
+	case MoveType_Talisman:
+	case MoveType_TalismanToInven:
+	case MoveType_InvenToTalisman:
+		nRet = ERROR_TALISMAN_FAIL;
+		break;
+#endif
 #endif	// #if defined(PRE_ADD_TALISMAN_SYSTEM)
 	default: 
 		nRet = ERROR_ITEM_DONTMOVE; break;
@@ -9598,11 +9610,12 @@ void CDNUserItem::OnRecvUseItem(CSUseItem *pPacket)
 	{
 #if defined( _VILLAGESERVER )
 		int iRet = api_ui_OpenCompound2Item( m_pSession->GetObjectID(), pItemData->nTypeParam[1], pItemData->nItemID );
-#elif defined( _GAMESERVER )
-		int iRet = api_ui_OpenCompound2Item( m_pSession->GetGameRoom(), m_pSession->GetSessionID(), pItemData->nTypeParam[1], pItemData->nItemID );
-#endif // #if defined( _VILLAGESERVER )
 		if( iRet <= 0 )
 			break;
+#elif defined( _GAMESERVER )
+		// Item crafting is restricted to Villages only (disallowed in stages/dungeons/fields)
+		m_pSession->SendItemCompoundOpen( ERROR_ITEM_ITEM_COMPOUND_FAIL );
+#endif // #if defined( _VILLAGESERVER )
 		break;
 	}
 

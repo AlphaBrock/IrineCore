@@ -1175,7 +1175,11 @@ bool CDnGameTask::OnInitializePlayerActor( CDNUserSession* pSession, const int i
 	hActor->SetUniqueID( pSession->GetSessionID() );
 	hActor->SetLevel( pSession->GetLevel() );
 	pActor->SetExperience( pSession->GetExp() );
-	hActor->SetName( pSession->GetCharacterName() );
+	{
+		WCHAR wszDisplayName[NAMELENMAX] = { 0 };
+		pSession->GetDisplayCharacterName( wszDisplayName, _countof(wszDisplayName) );
+		hActor->SetName( wszDisplayName );
+	}
 	pSession->SetActorHandle( hActor );
 	SetStartPosition( pSession, iVectorIndex );
 
@@ -4639,7 +4643,9 @@ int CDnGameTask::OnRecvChatChatMsg( CDNUserSession * pSession, CSChat *pPacket, 
 					else if (pPacket->eType == CHATTYPE_PARTY) pPacket->eType = CHATTYPE_PARTY_GM;				
 				}				
 
-				pStruct->pSession->SendChat(pPacket->eType, pPacket->nLen, pSession->GetCharacterName(), wszChatMsg);
+				WCHAR wszSenderDisplay[NAMELENMAX] = { 0 };
+				pSession->GetDisplayCharacterName(wszSenderDisplay, _countof(wszSenderDisplay));
+				pStruct->pSession->SendChat(pPacket->eType, pPacket->nLen, wszSenderDisplay, wszChatMsg);
 			}
 #ifdef IRINE_MOD_PLAYER_BOTS
 			if( !pSession->bIsAIBot() && GetRoom() && GetRoom()->HasAIBots() &&
@@ -4684,7 +4690,11 @@ int CDnGameTask::OnRecvChatChatMsg( CDNUserSession * pSession, CSChat *pPacket, 
 			{
 				CDNGameRoom::PartyStruct* pStruct = GetPartyData(i);
 				if( pStruct->pSession && pStruct->pSession->GetTeam() == iTeam )
-					pStruct->pSession->SendChat( pPacket->eType, pPacket->nLen, pSession->GetCharacterName(), wszChatMsg );
+				{
+					WCHAR wszSenderDisplay[NAMELENMAX] = { 0 };
+					pSession->GetDisplayCharacterName(wszSenderDisplay, _countof(wszSenderDisplay));
+					pStruct->pSession->SendChat( pPacket->eType, pPacket->nLen, wszSenderDisplay, wszChatMsg );
+				}
 			}
 			break;
 		}
@@ -4811,7 +4821,9 @@ int CDnGameTask::OnRecvChatPrivateMsg( CDNUserSession * pSession, CSChatPrivate 
 		if( pSession->CheckPapering(CDNUserBase::eChatPapering) )
 			return ERROR_NONE;
 
-		pStruct->pSession->SendChat(nChatType, pPacket->nLen, pSession->GetCharacterName(), wszChatMsg);
+		WCHAR wszSenderDisplay[NAMELENMAX] = { 0 };
+		pSession->GetDisplayCharacterName(wszSenderDisplay, _countof(wszSenderDisplay));
+		pStruct->pSession->SendChat(nChatType, pPacket->nLen, wszSenderDisplay, wszChatMsg);
 	}	
 	else {	// Otherwise
 

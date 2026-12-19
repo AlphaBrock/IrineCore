@@ -888,7 +888,7 @@ void CDnInvenSlotDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, CEtU
 								break;
 
 							case ITEMTYPE_GLYPH:
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 							case ITEMTYPE_TALISMAN:
 #endif
 							case ITEMTYPE_WEAPON:
@@ -1056,6 +1056,9 @@ void CDnInvenSlotDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, CEtU
 							case ITEMTYPE_REMOTE_ITEMCOMPOUND:
 							case ITEMTYPE_REMOTE_WAREHOUSE:
 								{
+									if( pItem->GetItemType() == ITEMTYPE_REMOTE_ITEMCOMPOUND && GetInterface().GetInterfaceType() != CDnInterface::Village )
+										break;
+
 									if(CDnPartyTask::IsActive() && GetPartyTask().IsLocalActorEnterGateReady())
 										break;
 
@@ -1785,7 +1788,7 @@ void CDnInvenSlotDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, CEtU
 								}
 								break;
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 							case ITEMTYPE_PERIOD_TALISMAN_EX:
 								{
 									if( GetItemTask().IsCashTalismanOpen() )

@@ -1,6 +1,8 @@
 
 #pragma once
 
+#include "DNLevelCap.h"
+
 ///############################################################################################################################
 // Patch Complete Define
 //#########################################################################################################################################
@@ -467,4 +469,6 @@
 #define PRE_ADD_STAGE_WEIGHT
 #define PRE_ADD_CHAT_MISSION
 #define PRE_ADD_PCBANG_RENTAL_ITEM
+// Note: PRE_ADD_TALISMAN_SYSTEM is kept defined for wire-protocol ABI parity with DragonNest.exe;
+// Cap-60 vs Cap-70+ gameplay behavior is safeguarded via #if defined(CAP_60) / IRINE_FEATURE_TALISMAN_GAMEPLAY in DNLevelCap.h.
 #define PRE_ADD_TALISMAN_SYSTEM

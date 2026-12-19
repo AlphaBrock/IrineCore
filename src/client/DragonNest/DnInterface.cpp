@@ -9685,6 +9685,7 @@ void CDnInterface::OpenItemUpgradeExchangeDialog()
 void CDnInterface::OpenItemCompoundDialog( int nCompoundShopID )
 {
 	if( !m_pMainMenuDlg ) return;
+	if( GetInterfaceType() != CDnInterface::Village ) return;
 
 	// Check trade restriction
 	if( GetRestraintTask().CheckRestraint( _RESTRAINTTYPE_TRADE, true ) )
@@ -9699,6 +9700,7 @@ void CDnInterface::OpenItemCompoundDialog( int nCompoundShopID )
 void CDnInterface::OpenItemCompound2Dialog( int nCompoundGroupID, int nRemoteItemID )
 {
 	if( !m_pMainMenuDlg ) return;
+	if( GetInterfaceType() != CDnInterface::Village ) return;
 
 	// Check trade restriction
 	if( GetRestraintTask().CheckRestraint( _RESTRAINTTYPE_TRADE, true ) )
@@ -12983,7 +12985,7 @@ void CDnInterface::ShowPVPVillageAccessDlg(bool bShow)
 		CEtUIDialog* pDnCompoundNotifierDialog = GetInterface().GetMainMenuDialog( CDnMainMenuDlg::ITEM_COMPOUND_NOTIFY_DIALOG );
 		if( pDnCompoundNotifierDialog )
 		{
-			bool bShowCompound = !bShow;
+			bool bShowCompound = !bShow && ( GetInterface().GetInterfaceType() == CDnInterface::Village );
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 			int nLimitLevel = (int)CGlobalWeightTable::GetInstance().GetValue( CGlobalWeightTable::CompoundLimitMaxLevel );
 			if( bShowCompound && ( !CDnActor::s_hLocalActor || CDnActor::s_hLocalActor->GetLevel() < nLimitLevel ) )
@@ -13278,7 +13280,7 @@ void CDnInterface::OpenRightAlramDlg( bool bShow )
 	CEtUIDialog* pDnCompoundNotifierDialog = GetInterface().GetMainMenuDialog( CDnMainMenuDlg::ITEM_COMPOUND_NOTIFY_DIALOG );
 	if( pDnCompoundNotifierDialog )
 	{
-		bool bShowCompound = !bShow;
+		bool bShowCompound = !bShow && ( GetInterface().GetInterfaceType() == CDnInterface::Village );
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 		int nLimitLevel = (int)CGlobalWeightTable::GetInstance().GetValue( CGlobalWeightTable::CompoundLimitMaxLevel );
 		if( bShowCompound && ( !CDnActor::s_hLocalActor || CDnActor::s_hLocalActor->GetLevel() < nLimitLevel ) )

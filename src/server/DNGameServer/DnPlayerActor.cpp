@@ -55,6 +55,7 @@
 #include "DnTransformBlow.h"
 #ifdef IRINE_MOD_PLAYER_BOTS
 #include "DnAIBotController.h"
+#include "PlayerBotsModule.h"
 #endif
 #ifdef IRINE_MOD_MAP_WARP
 #include "DnMapWarpGame.h"
@@ -155,6 +156,9 @@ CDnPlayerActor::CDnPlayerActor( CMultiRoom *pRoom, int nClassID )
 	m_bVehicleMode = false;
 
 	m_vecEventEffectList.clear();
+#ifdef IRINE_MOD_PLAYER_BOTS
+	m_vecBotPartyBuffEffectList.clear();
+#endif
 
 	for( int i=0; i<Pet::Skill::Max; i++ )
 		m_bDeletedPetSkill[i] = false;
@@ -4136,6 +4140,11 @@ void CDnPlayerActor::OnInitializeNextStageFinished( void )
 	ApplyEventStateBlow();
 #endif
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	RemoveBotPartyGlobalBuffs();
+	ApplyBotPartyGlobalBuffs();
+#endif
+
 #if defined( PRE_FIX_70618 )
 	if( IsAppliedThisStateBlow(STATE_BLOW::BLOW_078) )
 		CmdRemoveStateEffect(STATE_BLOW::BLOW_078);
@@ -6646,6 +6655,126 @@ void CDnPlayerActor::RemoveEventStateBlow()
 	}
 	m_vecEventEffectList.clear();
 }
+
+#ifdef IRINE_MOD_PLAYER_BOTS
+void CDnPlayerActor::ApplyBotPartyGlobalBuffs()
+{
+	RemoveBotPartyGlobalBuffs();
+
+	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	if( !cfg.enabled || !cfg.enableBotPartyGlobalBuffs )
+		return;
+
+	CDNGameRoom* pRoom = GetGameRoom();
+	if( !pRoom || pRoom->bIsPvPRoom() || pRoom->bIsFarmRoom() || !pRoom->HasAIBots() )
+		return;
+
+	// Bot-party global buffs apply ONLY while in a party containing AI bots
+	float fCurHpRatio = ( GetMaxHP() > 0 ) ? ( (float)GetHP() / (float)GetMaxHP() ) : 1.0f;
+	float fCurSpRatio = ( GetMaxSP() > 0 ) ? ( (float)GetSP() / (float)GetMaxSP() ) : 1.0f;
+	bool bRefreshHpSp = false;
+
+	auto addBuff = [&]( STATE_BLOW::emBLOW_INDEX eBlow, const char* szVal ) {
+		int nID = CmdAddStateEffect( NULL, eBlow, -1, szVal, false, true, true );
+		if( nID >= 0 )
+			m_vecBotPartyBuffEffectList.push_back( nID );
+	};
+
+	char szVal[32] = { 0 };
+
+	if( cfg.botPartyAtkBonusPercent > 0 )
+	{
+		sprintf_s( szVal, "%.4f", (float)cfg.botPartyAtkBonusPercent / 100.0f );
+		addBuff( STATE_BLOW::BLOW_002, szVal ); // +P.Atk %
+		addBuff( STATE_BLOW::BLOW_029, szVal ); // +M.Atk %
+	}
+
+	if( cfg.botPartyDefBonusPercent > 0 )
+	{
+		sprintf_s( szVal, "%.4f", (float)cfg.botPartyDefBonusPercent / 100.0f );
+		addBuff( STATE_BLOW::BLOW_004, szVal ); // +P.Def %
+		addBuff( STATE_BLOW::BLOW_094, szVal ); // +M.Def %
+	}
+
+	if( cfg.botPartyHpMpBonusPercent > 0 )
+	{
+		sprintf_s( szVal, "%.4f", (float)cfg.botPartyHpMpBonusPercent / 100.0f );
+		addBuff( STATE_BLOW::BLOW_058, szVal ); // +Max HP %
+		addBuff( STATE_BLOW::BLOW_059, szVal ); // +Max MP %
+		bRefreshHpSp = true;
+	}
+
+	if( cfg.botPartySpeedBonusPercent > 0 )
+	{
+		// Use BLOW_075 (flat move speed bonus) so Acrobat Spirit Boost / Accel (which blocks on BLOW_076/BLOW_025) stays 100% compatible!
+		int nMoveBonus = (int)( 300.0f * (float)cfg.botPartySpeedBonusPercent / 100.0f );
+		if( nMoveBonus > 0 )
+		{
+			sprintf_s( szVal, "%d", nMoveBonus );
+			addBuff( STATE_BLOW::BLOW_075, szVal );
+		}
+	}
+
+	if( cfg.botPartyFinalDmgBonusPercent > 0 )
+	{
+		sprintf_s( szVal, "%.4f", (float)cfg.botPartyFinalDmgBonusPercent / 100.0f );
+		addBuff( STATE_BLOW::BLOW_082, szVal ); // +Final Damage %
+	}
+
+	if( !m_vecBotPartyBuffEffectList.empty() )
+	{
+		if( GetStateBlow() )
+			GetStateBlow()->Process( 0, 0 );
+		RefreshState();
+		if( bRefreshHpSp )
+		{
+			INT64 nNewHP = (INT64)( (double)GetMaxHP() * (double)fCurHpRatio );
+			INT64 nNewSP = (INT64)( (double)GetMaxSP() * (double)fCurSpRatio );
+			if( nNewHP > GetMaxHP() ) nNewHP = GetMaxHP();
+			if( nNewSP > GetMaxSP() ) nNewSP = GetMaxSP();
+			if( nNewHP < 1 && !IsDie() ) nNewHP = 1;
+			CmdRefreshHPSP( nNewHP, nNewSP );
+		}
+		if( m_pSession && !m_pSession->bIsAIBot() )
+		{
+			g_Log.Log( LogType::_NORMAL, m_pSession,
+				L"[AIBot] Applied %u bot-party global buffs to %s (Atk+%d%% Def+%d%% HP/MP+%d%% Spd+%d%% FD+%d%%)\n",
+				(unsigned)m_vecBotPartyBuffEffectList.size(), GetName(),
+				cfg.botPartyAtkBonusPercent, cfg.botPartyDefBonusPercent,
+				cfg.botPartyHpMpBonusPercent, cfg.botPartySpeedBonusPercent,
+				cfg.botPartyFinalDmgBonusPercent );
+		}
+	}
+}
+
+void CDnPlayerActor::RemoveBotPartyGlobalBuffs()
+{
+	if( m_vecBotPartyBuffEffectList.empty() )
+		return;
+
+	unsigned nRemoved = (unsigned)m_vecBotPartyBuffEffectList.size();
+	for( DWORD index = 0; index < m_vecBotPartyBuffEffectList.size(); ++index )
+	{
+		CmdRemoveStateEffectFromID( m_vecBotPartyBuffEffectList[index] );
+	}
+	m_vecBotPartyBuffEffectList.clear();
+
+	if( GetStateBlow() )
+		GetStateBlow()->Process( 0, 0 );
+	RefreshState();
+
+	INT64 nClampHP = ( GetHP() > GetMaxHP() ) ? GetMaxHP() : GetHP();
+	INT64 nClampSP = ( GetSP() > GetMaxSP() ) ? GetMaxSP() : GetSP();
+	if( nClampHP != GetHP() || nClampSP != GetSP() )
+		CmdRefreshHPSP( nClampHP, nClampSP );
+
+	if( m_pSession && !m_pSession->bIsAIBot() )
+	{
+		g_Log.Log( LogType::_NORMAL, m_pSession,
+			L"[AIBot] Removed %u bot-party global buffs from %s\n", nRemoved, GetName() );
+	}
+}
+#endif
 
 bool CDnPlayerActor::CheckSkillAction( const char *szActionName )
 {

@@ -179,15 +179,21 @@ WHERE AccountName = N'myplayer';
 ```
 *(Remember: passwords are `varchar(12)` — 12 characters maximum.)*
 
-### Promote or Demote GM Privileges
+### Promote or Demote GM / Developer Privileges
 ```sql
-USE DNMembership;
 SET QUOTED_IDENTIFIER ON;
 
--- Promote to QA / Full GM (99); set to 0 for normal player
-UPDATE dbo.Accounts
+-- Promote to QA / Full GM (99) or Developer (100); set to 0 for normal player
+UPDATE DNMembership.dbo.Accounts
 SET AccountLevelCode = 99
 WHERE AccountName = N'myplayer';
+
+-- Sync privilege level onto existing characters of that account in DNWorld
+UPDATE c
+SET c.AccountLevelCode = a.AccountLevelCode
+FROM DNWorld.dbo.Characters AS c
+INNER JOIN DNMembership.dbo.Accounts AS a ON a.AccountID = c.AccountID
+WHERE a.AccountName = N'myplayer';
 ```
 
 ### Reset / Clear a Character Selection 2nd Password
@@ -228,3 +234,61 @@ ORDER BY AccountID DESC;
 | `101110` | Password mismatch | Re-hash via `dbo.FN_HashPassphrase2('password', AccountID)` (max 12 chars) and ensure `PublisherCode = 0` |
 | `101168` | GM login blocked by IP allowlist | Add your client IP to `dbo.GMAccountAccessIPs` or clear that table |
 | `101223` | Account is locked (`LockFlag = 1`) | Set `LockFlag = 0` in `dbo.Accounts` |
+
+---
+
+## 6. Automated Timed Cash Rewards (SQL Server Agent)
+
+IrineCore includes a SQL stored procedure & **SQL Server Agent** job migration (`data/sql/updates/2026_12_19_01_timed_cash_reward.sql`) that automatically sends Cash to accounts on a configurable schedule (default: **1,000 Cash every 1 hour**), handled natively by SQL Server Agent with zero game/cash server overhead.
+
+- **Docker (Linux & Windows)**: `MSSQL_AGENT_ENABLED=true` is enabled by default in `docker-compose.yml` and `deploy/mssql/docker-compose.yml`, and `init-db.sh` automatically applies the migration and registers the **`IrineCore - Timed Cash Reward`** SQL Server Agent job.
+- **Standalone Windows SQL Server**: Ensure the **SQL Server Agent** service is running (Developer / Standard / Enterprise editions) and apply `data/sql/updates/2026_12_19_01_timed_cash_reward.sql` (or recreate the job anytime with `deploy/mssql/scripts/setup-cash-reward-agent.sql`).
+
+### Modify Payout Interval (Hours / Seconds) & Cash Amount Live in SQL
+
+The SQL Server Agent job ticks every 10 seconds and reads live settings from `DNMembership.dbo.TimedCashRewardConfig`, so you can adjust hours, seconds, cash amount, or online-only targeting anytime without editing the Agent job:
+
+```sql
+USE DNMembership;
+SET QUOTED_IDENTIFIER ON;
+
+-- Example 1: 1,000 Cash every 1 hour (default), all accounts
+EXEC dbo.P_SetTimedCashRewardConfig
+      @intHours      = 1
+    , @intSeconds    = 0
+    , @intCashAmount = 1000
+    , @bitEnabled    = 1
+    , @bitOnlineOnly = 0;
+
+-- Example 2: 500 Cash every 15 minutes (900 seconds), online accounts only
+EXEC dbo.P_SetTimedCashRewardConfig
+      @intHours      = 0
+    , @intSeconds    = 900
+    , @intCashAmount = 500
+    , @bitEnabled    = 1
+    , @bitOnlineOnly = 1;
+
+-- Example 3: 250 Cash every 30 seconds
+EXEC dbo.P_SetTimedCashRewardConfig
+      @intHours      = 0
+    , @intSeconds    = 30
+    , @intCashAmount = 250;
+
+-- Pause / disable automatic payouts without deleting the Agent job
+EXEC dbo.P_SetTimedCashRewardConfig @bitEnabled = 0;
+
+-- Trigger an immediate manual payout right now (ignores cooldown timer)
+EXEC dbo.P_DistributeTimedCashReward @bitForce = 1;
+
+-- Inspect payout history
+SELECT TOP (20) * FROM dbo.TimedCashRewardLog ORDER BY LogID DESC;
+```
+
+> **Note:** SQL Server Express Edition does not include SQL Server Agent. If hosting on SQL Server Express, invoke `sqlcmd -I -d DNMembership -Q "EXEC dbo.P_DistributeTimedCashReward;"` via Windows Task Scheduler or Linux `cron`.
+
+---
+
+## 7. Related Guides
+
+- **[Complete GM, QA & Player-Bots Commands Reference](../guides/GM_COMMANDS.md)** — Full list of all 27 GM commands, 157 QA commands, and Player-Bots party chat commands.
+- **[Deployment & Docker Guide](DEPLOYMENT_GUIDE.md)** — Full server deployment reference.

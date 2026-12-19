@@ -5,6 +5,7 @@
 // =============================================================================
 #pragma once
 
+#include "DNLevelCap.h"
 #include "ModuleRegistry.h"
 #include <cstdint>
 #include <string>
@@ -66,7 +67,7 @@ struct PlayerBotsConfig
     bool syncLevelToPlayer       = true;
     int  levelOffset             = 0;
     int  minBotLevel             = 1;
-    int  maxBotLevel             = 60;
+    int  maxBotLevel             = IRINE_LEVEL_CAP;
     bool unlockJobByLevel        = true;
     bool resyncOnStageTransition = true;
 
@@ -79,16 +80,34 @@ struct PlayerBotsConfig
     int  enchantOffset           = 0;
     int  maxEnchantLevel         = 12;
     bool matchPlayerPotentials   = true;
-    bool matchPlayerCashCostumes = true;
+    bool fullBotGear             = true;  // Equip all 13 regular slots including all 4 accessories
+    bool fullBotCostume          = true;  // Equip all 16 cash costume slots (0..15 incl. weapons & cash effect)
+    bool fullBotCrests           = true;  // Equip all 20 crest/glyph slots (Enhancement, Skill, Special, Cash, Dragon)
+    bool equipBotWellsprings     = (IRINE_FEATURE_WELLSPRING != 0); // Equip Cap 60 Wellsprings (ITEMTYPE_SOURCE)
+    bool matchPlayerCashCostumes = false; // When 0 (or FullBotCostume=1), bots always wear full costumes
     bool matchPlayerGlyphs       = true;
-    bool matchPlayerTalismans    = false; // Cap 60 authentic default (Talismans were introduced in Cap 70)
+    bool matchPlayerTalismans    = (IRINE_FEATURE_TALISMAN_GAMEPLAY != 0); // Disabled on CAP_60 (Cap 70+ feature)
+
+    // [Survivability]
+    bool botImmortal             = true;  // Bots cannot die (blocks lethal / wipe damage)
+    bool botUnlimitedHP          = true;  // Bots take 0 net HP loss and stay at full HP
+    bool botUnlimitedMP          = true;  // Bots consume 0 MP and stay at full MP
+
+    // [PartyBuffs]
+    bool enableBotPartyGlobalBuffs    = true; // Global buffs active ONLY while in a party with AI bots
+    int  botPartyAtkBonusPercent      = 25;   // +P.Atk / +M.Atk %
+    int  botPartyDefBonusPercent      = 25;   // +P.Def / +M.Def %
+    int  botPartyHpMpBonusPercent     = 25;   // +Max HP / +Max MP %
+    int  botPartySpeedBonusPercent    = 15;   // +Move Speed % (and scaled Action Speed %)
+    int  botPartyFinalDmgBonusPercent = 15;   // +Final Damage %
 
     // [Skills]
-    bool syncSkillsToLevel        = true;
+    bool learnAllClassSkills       = true; // Learn & use ALL skills of the bot's chosen final class tree (Base + 1st + 2nd job, incl. EX, auras, toggles, stances, both Ultimates)
+    bool syncSkillsToLevel         = true;
     bool respectSkillPrerequisites = true;
-    int  skillPowerPercent        = 0;  // 0 = match player's average skill rank ratio
-    int  healerManaReservePercent = 25;
-    int  dpsManaConservePercent   = 15;
+    int  skillPowerPercent         = 0;  // 0 = full learnable rank when LearnAllClassSkills=1, else match player ratio
+    int  healerManaReservePercent  = 25;
+    int  dpsManaConservePercent    = 15;
 
     // [Strategies]
     std::string defaultCombatStrategies    = "+aoe,+burst,+threat,+avoid_aoe,+assist,+save_mana,+break_props,+dodge_cancel";
@@ -107,6 +126,7 @@ struct PlayerBotsConfig
     int  overkillSkipHpPercent    = 18;
     int  allySpreadRadius         = 115;
     bool assistHumanLeader        = true;
+    bool smartDodgeAllFoes        = true; // Reactively dodge telegraphs & attacks from ALL enemies (not only bosses)
     bool allowBotChatCommands     = true;
     bool enableTacticalCallouts   = true;
 };

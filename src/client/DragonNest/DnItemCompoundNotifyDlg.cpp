@@ -88,6 +88,9 @@ void CDnItemCompoundNotifyDlg::ProcessCommand( UINT nCommand, bool bTriggeredByU
 
 void CDnItemCompoundNotifyDlg::Show( bool bShow ) 
 { 
+	// Item crafting icon & shortcut are restricted to Villages only (never shown in stages/dungeons/fields)
+	if( bShow && GetInterface().GetInterfaceType() != CDnInterface::Village )
+		bShow = false;
 	CDnCustomDlg::Show( bShow );
 }
 
@@ -219,6 +222,8 @@ bool CDnItemCompoundNotifyDlg::IsMatchedNotifyItem( int nCompoundIndex )
 
 void CDnItemCompoundNotifyDlg::OpenCompoundShopFromCompoundIndex( int nCompoundIndex )
 {
+	if( GetInterface().GetInterfaceType() != CDnInterface::Village )
+		return;
 #ifdef PRE_MOD_ITEM_COMPOUND_DIALOG_RENEWAL
 	CDnItemCompoundRenewalTabDlg *pDlg = (CDnItemCompoundRenewalTabDlg *)GetInterface().GetMainMenuDialog(CDnMainMenuDlg::ITEM_COMPOUND2_DIALOG);
 #else

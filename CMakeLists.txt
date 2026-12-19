@@ -13,6 +13,11 @@ option(IRINE_BUILD_SERVERS "Build IrineCore Dragon Nest server executables (x64,
 option(IRINE_BUILD_TOOLS   "Build IrineCore packaging, patching, and client creator tools (x64, Windows & Linux)" OFF)
 option(IRINE_BUILD_CLIENT  "Build IrineCore DragonNest client & DnLauncher (x64 / Win32, Windows only)" OFF)
 option(IRINE_CLIENT_LTO    "Enable Whole-Program Optimization (/GL + /LTCG) for Release Client & Launcher" OFF)
+set(IRINE_LEVEL_CAP "60" CACHE STRING "Target Dragon Nest level cap (e.g. 40, 50, 60, 70, 80, 90); defines CAP_<N>")
+if(NOT IRINE_LEVEL_CAP MATCHES "^(40|50|60|70|80|90)$")
+    message(FATAL_ERROR "[IrineCore] Unsupported IRINE_LEVEL_CAP='${IRINE_LEVEL_CAP}'. Expected one of: 40, 50, 60, 70, 80, 90.")
+endif()
+message(STATUS "[IrineCore] Target level cap: CAP_${IRINE_LEVEL_CAP} (IRINE_LEVEL_CAP=${IRINE_LEVEL_CAP})")
 
 if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     if(IRINE_BUILD_CLIENT AND NOT IRINE_BUILD_SERVERS)

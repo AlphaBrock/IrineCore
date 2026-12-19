@@ -182,6 +182,9 @@ protected:
 	DnActorHandle m_hVehicleActor;
 
 	std::vector<int> m_vecEventEffectList;
+#ifdef IRINE_MOD_PLAYER_BOTS
+	std::vector<int> m_vecBotPartyBuffEffectList;
+#endif
 	bool m_bDeletedPetSkill[Pet::Skill::Max];
 
 	int m_nAllowedSkill;    
@@ -578,6 +581,11 @@ public:
 
 	void ApplyEventStateBlow();
 	void RemoveEventStateBlow();
+#ifdef IRINE_MOD_PLAYER_BOTS
+	void ApplyBotPartyGlobalBuffs();
+	void RemoveBotPartyGlobalBuffs();
+	bool HasBotPartyGlobalBuffs() const { return !m_vecBotPartyBuffEffectList.empty(); }
+#endif
 
 	void CheckPetSatietyPercent();
 	bool IsTransformMode(){return m_bTransformMode;}

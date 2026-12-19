@@ -867,6 +867,13 @@ void CDNGameRoom::OnDelPartyMember( UINT iDelMemberSessionID, char cKickKind )
 	// When GM intrudes, it is REQINFO_TYPE_SINGLE, but OnDelPartyMember() is called.
 	// Commented out below because it is filtered in SwapLeader. by Kimbap
 	//if (m_cReqGameIDType == REQINFO_TYPE_SINGLE) return; // Must not send if single.
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( CDNUserSession* pLeaving = GetUserSession( iDelMemberSessionID ) )
+	{
+		if( pLeaving->GetPlayerActor() )
+			pLeaving->GetPlayerActor()->RemoveBotPartyGlobalBuffs();
+	}
+#endif
 
 	UINT nNewLeaderSessionID = 0;
 	if (m_cReqGameIDType == REQINFO_TYPE_PARTY)		//A new leader is needed only if it is a party
@@ -2177,6 +2184,10 @@ bool CDNGameRoom::VerifyMember(CDNUserSession * pSession)
 
 void CDNGameRoom::RemoveMember(CDNUserSession * pSession, wchar_t * pwszIdent)
 {//Delete member; if everyone leaves, change to destroy state
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( pSession && pSession->GetPlayerActor() )
+		pSession->GetPlayerActor()->RemoveBotPartyGlobalBuffs();
+#endif
 	m_DeleteList.push_back(pSession->GetSessionID());
 	OnLeaveUser(pSession->GetSessionID());
 

@@ -1466,37 +1466,21 @@ int api_ui_OpenDisjointItem(CDNGameRoom *pRoom, UINT nUserObjectID)
 
 int api_ui_OpenCompoundItem(CDNGameRoom *pRoom, UINT nUserObjectID, int nCompoundShopID)
 {
-	DN_ASSERT(NULL != pRoom,	"Invalid!");
-
-	CDNUserSession* pUser = pRoom->GetUserSession(nUserObjectID);
-	if ( !pUser ) 
-		return -1;
-
-	return DNScriptAPI::api_ui_OpenCompoundItem(pUser, nCompoundShopID);
+	// Item crafting UI is allowed ONLY in Villages, never in GameServer stages/dungeons.
+	UNREFERENCED_PARAMETER(pRoom);
+	UNREFERENCED_PARAMETER(nUserObjectID);
+	UNREFERENCED_PARAMETER(nCompoundShopID);
+	return -1;
 }
 
 int api_ui_OpenCompound2Item( CDNGameRoom *pRoom, UINT nUserObjectID, int nCompoundGroupID, int iItemID/*=0*/ )
 {
-
-	DN_ASSERT(NULL != pRoom,	"Invalid!");
-
-	CDNUserSession* pUser = pRoom->GetUserSession(nUserObjectID);
-	if ( !pUser ) 
-		return -1;
-
-#ifndef _FINAL_BUILD
-	std::wstring wszLog;
-	wszLog = FormatW( L"Open item compound UI");
-	pUser->SendChat(CHATTYPE_NORMAL, (int)wszLog.size()*sizeof(WCHAR), L"", (WCHAR*)wszLog.c_str());
-#endif
-
-	pUser->SendOpenCompound2Item(nCompoundGroupID, iItemID );
-
-	pUser->SetCalledNpcResponse(true, false);	// Since a UI open request sent to the client usually does not continue into dialogue, mark it as talked so it does not unintentionally fail the NPC response check
-
-	pUser->SetRemoteItemCompoundItemID( iItemID );
-
-	return 1;
+	// Item crafting UI is allowed ONLY in Villages, never in GameServer stages/dungeons.
+	UNREFERENCED_PARAMETER(pRoom);
+	UNREFERENCED_PARAMETER(nUserObjectID);
+	UNREFERENCED_PARAMETER(nCompoundGroupID);
+	UNREFERENCED_PARAMETER(iItemID);
+	return -1;
 }
 
 int api_ui_OpenCashShop(CDNGameRoom *pRoom, UINT nUserObjectID)

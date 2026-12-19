@@ -16,6 +16,8 @@
 #include "TimeSet.h"
 #include "MultiSmartPtr.h"
 #include "SundriesFunc.h"
+#include "DNLevelCap.h"
+#include "DNStaffIdentity.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -377,6 +379,104 @@ int RunUnitTests()
               "ReadTalkFile path conversion + _wsplitpath_s + _snwprintf_s extracts Talk XML basename");
     }
 #endif
+
+    // 7. Compile-time Level Cap feature guards (DNLevelCap.h)
+    {
+        check(IRINE_LEVEL_CAP == 60, "IRINE_LEVEL_CAP defaults to 60");
+#if defined(CAP_60)
+        check(IRINE_CAP_EQ(60) && IRINE_CAP_AT_LEAST(60) && !IRINE_CAP_AT_LEAST(70),
+              "CAP_60 macro and IRINE_CAP_* predicates evaluate accurately");
+        check(IRINE_FEATURE_WELLSPRING == 1 &&
+              IRINE_FEATURE_DRAGON_FELLOWSHIP_GLYPH == 1 &&
+              IRINE_FEATURE_PREFIX_POTENTIAL == 1 &&
+              IRINE_FEATURE_TALISMAN_GAMEPLAY == 0 &&
+              IRINE_FEATURE_DRAGON_JADE_GAMEPLAY == 0,
+              "CAP_60 isolates Cap 60 Wellsprings/Crests ON and Cap 70 Talismans/Dragon Jades OFF");
+#else
+        check(IRINE_LEVEL_CAP >= 40 && IRINE_LEVEL_CAP <= 90,
+              "IRINE_LEVEL_CAP is within supported Dragon Nest cap bounds");
+#endif
+    }
+
+    // 8. GM / Developer title & [GM]/[Dev] display-name fallback helpers (DNStaffIdentity.h)
+    {
+        using namespace Irine::StaffIdentity;
+        check(ClassifyAccountLevel(0) == StaffRole::None &&
+              ClassifyAccountLevel(10) == StaffRole::GM &&
+              ClassifyAccountLevel(30) == StaffRole::GM &&
+              ClassifyAccountLevel(99) == StaffRole::GM &&
+              ClassifyAccountLevel(100) == StaffRole::Developer &&
+              ClassifyAccountLevel(110) == StaffRole::None,
+              "StaffIdentity::ClassifyAccountLevel maps Player/GM/Developer/DWC cleanly");
+
+        WCHAR dispBuf[17] = { 0 };
+        // GM with existing [GM] title keeps clean character name (overhead title handles badge)
+        FormatStaffDisplayName(L"Aria", 99, true, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"Aria",
+              "StaffIdentity keeps raw character name when matching appellation title exists");
+
+        // GM without title gets "[GM] " prefix
+        FormatStaffDisplayName(L"Aria", 99, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[GM] Aria",
+              "StaffIdentity prepends [GM] when GM title is absent");
+
+        // Developer without [Dev] title gets "[Dev] " prefix, safely clamped to 16 WCHARs (NAMELENMAX - 1)
+        FormatStaffDisplayName(L"VeryLongDeveloperName", 100, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[Dev] VeryLongDe" && std::wcslen(dispBuf) == 16,
+              "StaffIdentity prepends [Dev] and clamps safely to NAMELENMAX - 1 (16 WCHARs)");
+
+        // Already-prefixed name is not double-prefixed
+        FormatStaffDisplayName(L"[Dev] Boss", 100, false, dispBuf, _countof(dispBuf));
+        check(std::wstring(dispBuf) == L"[Dev] Boss",
+              "StaffIdentity avoids double-prefixing already-tagged names");
+
+        // StripStaffNamePrefix recovers raw DB name for whispers/invites/lookups
+        check(std::wstring(StripStaffNamePrefix(L"[Dev] Moonlord")) == L"Moonlord" &&
+              std::wstring(StripStaffNamePrefix(L"[GM] Admin")) == L"Admin" &&
+              std::wstring(StripStaffNamePrefix(L"NormalPlayer")) == L"NormalPlayer",
+              "StaffIdentity::StripStaffNamePrefix cleanly recovers underlying DB character name");
+
+        check(IsGMTitleName(L"[GM]") && !IsGMTitleName(L"[RGM]") &&
+              IsDevTitleName(L"[Dev]") && IsDevTitleName(L"Developer") && !IsDevTitleName(L"[GM]"),
+              "StaffIdentity title matchers accurately distinguish [GM] vs [Dev] appellations");
+    }
+
+    // 9. Stage / Time-Attack countdown timer 64-bit elapsed precision at 2026 Unix timestamps
+    {
+        auto computeRemainCentis = [](int nTotalSec, int64_t tStartSec, int nStartMs, int64_t tNowSec, int nNowMs,
+                                      int& outMin, int& outSec, int& outCenti) {
+            double dElapsed = static_cast<double>(tNowSec - tStartSec)
+                            + (static_cast<double>(nNowMs) / 1000.0 - static_cast<double>(nStartMs) / 1000.0);
+            if (dElapsed < 0.0) dElapsed = 0.0;
+            double dRemain = static_cast<double>(nTotalSec) - dElapsed;
+            float fRemain = (dRemain > 0.0) ? static_cast<float>(dRemain) : 0.0f;
+            int nTotalCentis = (fRemain > 0.0f) ? static_cast<int>(static_cast<double>(fRemain) * 100.0 + 0.5) : 0;
+            outMin = nTotalCentis / 6000;
+            outSec = (nTotalCentis / 100) % 60;
+            outCenti = nTotalCentis % 100;
+        };
+
+        const int64_t tEpoch2026 = 1797639103LL;
+        int m = 0, s = 0, c = 0;
+
+        // 0.00s elapsed from 30:00 -> 30:00:00 (centiseconds never 100)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026, 400, m, s, c);
+        check(m == 30 && s == 0 && c == 0, "Stage timer starts cleanly at 30:00:00");
+
+        // 1.37s elapsed -> 29:58:63 (would freeze at 30:00 under legacy 32-bit float epoch cast!)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 1, 770, m, s, c);
+        check(m == 29 && s == 58 && c == 63,
+              "Stage timer counts down smoothly at 1s/1cs granularity at 2026 Unix timestamps");
+
+        // 167.40s elapsed -> 27:12:60 (exact scenario from Hardcore Nest timer report)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 167, 800, m, s, c);
+        check(m == 27 && s == 12 && c == 60,
+              "Stage timer tracks multi-minute elapsed intervals without 128s float quantization jumps");
+
+        // Past expiration -> clamped cleanly to 00:00:00
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 2000, 0, m, s, c);
+        check(m == 0 && s == 0 && c == 0, "Stage timer clamps cleanly to 00:00:00 after expiration");
+    }
 
     return failures;
 }

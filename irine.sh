@@ -48,6 +48,7 @@ Commands:
                                    Manage native Linux 7-server cluster daemons and log rotation
   docker <up|down|infra|build|pull|ps|logs [Service]|restart>
                                    Manage Docker Compose full cluster or infrastructure-only stack
+  gameres <download [Dir]>         Download & extract Cap 60 GameRes into env/GameRes (or custom Dir)
   db <status|update|dry-run|backup|init> [args...]
                                    Run idempotent core + module SQL migrations and backups
   module <list|enable|disable|add|update|create|validate> [args...]
@@ -183,6 +184,22 @@ cmd_docker() {
     esac
 }
 
+cmd_gameres() {
+    local sub="${1:-download}"
+    shift || true
+    case "${sub}" in
+        download)
+            local target="${1:-${ROOT_DIR}/env/GameRes}"
+            exec bash "${ROOT_DIR}/apps/docker/download-gameres.sh" "${target}"
+            ;;
+        *)
+            echo "[IrineCore][ERROR] Unknown gameres subcommand: ${sub}" >&2
+            echo "Valid: download [TARGET_DIR]" >&2
+            exit 1
+            ;;
+    esac
+}
+
 cmd_db() {
     require_python
     local sub="${1:-status}"
@@ -301,6 +318,7 @@ case "${ACTION}" in
     compiler)   cmd_compiler "$@" ;;
     server)     cmd_server "$@" ;;
     docker)     cmd_docker "$@" ;;
+    gameres)    cmd_gameres "$@" ;;
     db)         cmd_db "$@" ;;
     module)     cmd_module "$@" ;;
     doctor)     cmd_doctor "$@" ;;

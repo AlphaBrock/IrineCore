@@ -569,7 +569,7 @@ void CDnTradeItem::CombinedShopOpen( int nShopID )
 			continue; 
 
 		int nTabUIStringID = pSox->GetFieldFromLablePtr( nTableID, "_TabNameID" )->GetInteger();
-#if !defined(PRE_ADD_TALISMAN_SYSTEM)
+#if !defined(PRE_ADD_TALISMAN_SYSTEM) || !IRINE_FEATURE_TALISMAN_GAMEPLAY
 		if( nTabUIStringID == 1000054149 )
 			continue;
 #endif

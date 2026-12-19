@@ -25,9 +25,9 @@ done
 mkdir -p env/dist/config env/dist/module env/dist/systems env/dist/logs env/GameRes
 
 if [[ -z "$(ls -A env/GameRes 2>/dev/null)" ]] && ! grep -qE '^IRINE_GAMERES_PATH=[^#]*[^./env/GameRes[:space:]]' .env 2>/dev/null; then
-    echo "[IrineCore][WARN] env/GameRes is empty. Copy GameRes (Resource/, MapData/) here or set IRINE_GAMERES_PATH in .env." >&2
+    echo "[IrineCore] env/GameRes is empty — irine-gameres-init will automatically download & extract Cap 60 GameRes during startup."
 fi
 
-echo "[IrineCore] Building and starting complete 9-container cluster..."
+echo "[IrineCore] Building and starting complete Docker cluster (DB + WebServer + GameRes init + 7 server daemons)..."
 docker compose up -d --build "$@"
 docker compose ps
