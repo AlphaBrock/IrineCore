@@ -68,7 +68,16 @@ What `./irine.sh install` does automatically:
 
 ## 3. Setting Up `GameRes` (Required for 6 of 7 Servers)
 
-`GameRes` contains the Dragon Nest Cap 60 server game data (~9.1 GB, ~115,000+ files: `.dnt` data tables, `.xml` UI/quest strings, `.lua` scripts, `.act` actions, `.msh`/`.skn`/collision/map grids). Because of its size and copyright, `GameRes` is **not** stored in the Git repository — you supply it from your Cap 60 server files.
+`GameRes` contains the Dragon Nest Cap 60 server game data (~9.1 GB extracted, ~703 MB compressed `.7z`: `.dnt` data tables, `.xml` UI/quest strings, `.lua` scripts, `.act` actions, `.msh`/`.skn`/collision/map grids). Because of its size, `GameRes` is **not** committed to Git — you can either supply your own Cap 60 `GameRes` folder or download it automatically using the built-in helper:
+
+```bash
+# Automatic Cap 60 GameRes download & extraction into ./env/GameRes (requires curl + p7zip-full)
+sudo apt-get install -y curl p7zip-full
+./irine.sh gameres download
+# Or download directly into env/dist/GameRes for native Linux hosting:
+./irine.sh gameres download ./env/dist/GameRes
+```
+*(In Docker Compose deployments, `irine-gameres-init` runs this script automatically on first startup whenever `IRINE_GAMERES_PATH` is empty.)*
 
 ### 3.1 Which servers need `GameRes`?
 

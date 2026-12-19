@@ -1671,9 +1671,11 @@ namespace AIBot
 			memset(pSkillGroup, 0, sizeof(TSkillGroup));
 
 			int nSkillLevelCap = cfg.syncSkillsToLevel ? nBotLevel : IRINE_LEVEL_CAP;
-			float fSkillScale = (cfg.skillPowerPercent > 0)
-				? ((float)cfg.skillPowerPercent / 100.0f)
-				: human.fSkillRankRatio;
+			float fSkillScale = 1.0f;
+			if (cfg.skillPowerPercent > 0)
+				fSkillScale = (float)cfg.skillPowerPercent / 100.0f;
+			else if (!cfg.learnAllClassSkills)
+				fSkillScale = human.fSkillRankRatio;
 			if (fSkillScale < 0.35f) fSkillScale = 0.35f;
 			if (fSkillScale > 1.0f)  fSkillScale = 1.0f;
 
@@ -1685,6 +1687,47 @@ namespace AIBot
 
 			std::map<int, BYTE> mapCandidateLevel;
 			std::set<int> usedExclusiveIDs;
+
+			auto computeLearnableLevel = [&](TSkillData* pSkill) -> int {
+				if (!pSkill) return 0;
+				int nMaxLearnLv = 0;
+				for (size_t l = 0; l < pSkill->vLevelDataList.size(); ++l)
+				{
+					const TSkillLevelData& lvData = pSkill->vLevelDataList[l];
+					if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
+					{
+						if (lvData.cSkillLevel > nMaxLearnLv)
+							nMaxLearnLv = lvData.cSkillLevel;
+					}
+				}
+				if (nMaxLearnLv <= 0)
+					return 0;
+				int nScaledLv = nMaxLearnLv;
+				if (cfg.syncSkillsToLevel && nMaxLearnLv > 1 && fSkillScale < 0.999f)
+				{
+					nScaledLv = (int)floor((double)nMaxLearnLv * (double)fSkillScale + 0.5);
+					if (nScaledLv < 1) nScaledLv = 1;
+					if (nScaledLv > nMaxLearnLv) nScaledLv = nMaxLearnLv;
+				}
+				return nScaledLv;
+			};
+
+			// Include all default class creation starter skills (Tumble, Aerial Evasion, base class defaults)
+			if (const TDefaultCreateData* pDefCreate = g_pDataManager->GetDefaultCreateData(pSpec->cBaseClass))
+			{
+				for (int k = 0; k < DEFAULTSKILLMAX; ++k)
+				{
+					int nDefSkillID = pDefCreate->nDefaultSkillID[k];
+					if (nDefSkillID <= 0)
+						continue;
+					TSkillData* pDefSkill = g_pDataManager->GetSkillData(nDefSkillID);
+					if (!pDefSkill)
+						continue;
+					int nDefLv = computeLearnableLevel(pDefSkill);
+					if (nDefLv > 0)
+						mapCandidateLevel[nDefSkillID] = (BYTE)nDefLv;
+				}
+			}
 
 			for (size_t pass = 0; pass < unlockedJobs.size(); ++pass)
 			{
@@ -1706,32 +1749,17 @@ namespace AIBot
 					if (!bWeaponMatch)
 						continue;
 
-					if (pSkill->nExclusiveID > 0 && usedExclusiveIDs.count(pSkill->nExclusiveID))
+					// When LearnAllClassSkills is enabled, learn ALL class branches (including both Lv40 Ultimates)
+					if (!cfg.learnAllClassSkills && pSkill->nExclusiveID > 0 && usedExclusiveIDs.count(pSkill->nExclusiveID))
 						continue;
 
-					int nMaxLearnLv = 0;
-					for (size_t l = 0; l < pSkill->vLevelDataList.size(); ++l)
-					{
-						const TSkillLevelData& lvData = pSkill->vLevelDataList[l];
-						if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
-						{
-							if (lvData.cSkillLevel > nMaxLearnLv)
-								nMaxLearnLv = lvData.cSkillLevel;
-						}
-					}
-					if (nMaxLearnLv <= 0)
+					int nScaledLv = computeLearnableLevel(pSkill);
+					if (nScaledLv <= 0)
 						continue;
 
 					if (pSkill->nExclusiveID > 0)
 						usedExclusiveIDs.insert(pSkill->nExclusiveID);
 
-					int nScaledLv = nMaxLearnLv;
-					if (cfg.syncSkillsToLevel && nMaxLearnLv > 1)
-					{
-						nScaledLv = (int)floor((double)nMaxLearnLv * (double)fSkillScale + 0.5);
-						if (nScaledLv < 1) nScaledLv = 1;
-						if (nScaledLv > nMaxLearnLv) nScaledLv = nMaxLearnLv;
-					}
 					mapCandidateLevel[pSkill->nSkillID] = (BYTE)nScaledLv;
 				}
 			}
@@ -1753,8 +1781,8 @@ namespace AIBot
 				}
 			}
 
-			// Enforce skill tree parent prerequisites so low-level bots never have impossible skills
-			if (cfg.respectSkillPrerequisites)
+			// Enforce skill tree parent prerequisites when not in LearnAllClassSkills mode
+			if (!cfg.learnAllClassSkills && cfg.respectSkillPrerequisites)
 			{
 				bool bChanged = true;
 				for (int iter = 0; iter < 8 && bChanged; ++iter)
@@ -1817,7 +1845,7 @@ namespace AIBot
 				}
 			}
 
-			// Write learned skills chronologically (base -> 1st -> 2nd job)
+			// Write learned skills chronologically (base -> 1st -> 2nd job), then any remaining starter skills
 			std::set<int> learnedIDs;
 			int nWriteIdx = 0;
 			for (int pass = (int)unlockedJobs.size() - 1; pass >= 0 && nWriteIdx < SKILLMAX; --pass)
@@ -1838,6 +1866,17 @@ namespace AIBot
 					pSkillGroup->SkillList[nWriteIdx].bLock = false;
 					++nWriteIdx;
 				}
+			}
+			for (std::map<int, BYTE>::const_iterator it = mapCandidateLevel.begin(); it != mapCandidateLevel.end() && nWriteIdx < SKILLMAX; ++it)
+			{
+				if (learnedIDs.count(it->first))
+					continue;
+				learnedIDs.insert(it->first);
+				pSkillGroup->SkillList[nWriteIdx].nSkillID = it->first;
+				pSkillGroup->SkillList[nWriteIdx].cSkillLevel = it->second;
+				pSkillGroup->SkillList[nWriteIdx].nCoolTime = 0;
+				pSkillGroup->SkillList[nWriteIdx].bLock = false;
+				++nWriteIdx;
 			}
 			outSkillCount = nWriteIdx;
 

@@ -102,11 +102,12 @@ struct PlayerBotsConfig
     int  botPartyFinalDmgBonusPercent = 15;   // +Final Damage %
 
     // [Skills]
-    bool syncSkillsToLevel        = true;
+    bool learnAllClassSkills       = true; // Learn & use ALL skills of the bot's chosen final class tree (Base + 1st + 2nd job, incl. EX, auras, toggles, stances, both Ultimates)
+    bool syncSkillsToLevel         = true;
     bool respectSkillPrerequisites = true;
-    int  skillPowerPercent        = 0;  // 0 = match player's average skill rank ratio
-    int  healerManaReservePercent = 25;
-    int  dpsManaConservePercent   = 15;
+    int  skillPowerPercent         = 0;  // 0 = full learnable rank when LearnAllClassSkills=1, else match player ratio
+    int  healerManaReservePercent  = 25;
+    int  dpsManaConservePercent    = 15;
 
     // [Strategies]
     std::string defaultCombatStrategies    = "+aoe,+burst,+threat,+avoid_aoe,+assist,+save_mana,+break_props,+dodge_cancel";

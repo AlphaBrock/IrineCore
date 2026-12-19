@@ -139,6 +139,7 @@ private:
 		bool bIsDashForward;
 		bool bIsBackstep;
 		bool bIsSummon;
+		bool bIsStanceChange;
 		bool bIsUltimate;
 		bool bIsBurstBuff;
 		bool bIsDebuffOrArmorBreak;
@@ -159,6 +160,7 @@ private:
 			, bIsDashForward( false )
 			, bIsBackstep( false )
 			, bIsSummon( false )
+			, bIsStanceChange( false )
 			, bIsUltimate( false )
 			, bIsBurstBuff( false )
 			, bIsDebuffOrArmorBreak( false )
@@ -287,8 +289,10 @@ private:
 	bool m_bIsSprintDashing;
 	int m_nSprintSpeedBlowID;
 
-	// Exact skill profile cache & live hit/whiff learning tracker
+	// Exact skill profile cache, rotation variety tracker & live hit/whiff learning tracker
 	std::map<int, SkillProfile> m_mapSkillProfiles;
+	std::map<int, int> m_mapSkillLastCastSeq;
+	int m_nCombatCastSeq;
 	int m_nPendingCastSkillID;
 	float m_fPendingCastDist;
 	float m_fPendingCastTimer;

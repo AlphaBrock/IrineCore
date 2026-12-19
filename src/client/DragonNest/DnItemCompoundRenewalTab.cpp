@@ -75,13 +75,19 @@ void CDnItemCompoundRenewalTabDlg::InitialUpdate()
 	if( pChandleryDlg ) pChandleryDlg->Initialize( false ); 
 	AddTabDialog( m_pTabButton[ CDnCompoundBase::COMPOUND_CHANDLERY_DIALOG], pChandleryDlg );
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	CDnTalismanCompoundDlg* pTalismanDlg = new CDnTalismanCompoundDlg( UI_TYPE_CHILD, this, CDnCompoundBase::COMPOUND_TALISMAN_DIALOG );
 	if( pTalismanDlg ) pTalismanDlg->Initialize( false );
 	if( m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ] )
 	{
 		AddTabDialog( m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ], pTalismanDlg );
 		m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ]->Show( false );
+	}
+#elif defined(PRE_ADD_TALISMAN_SYSTEM)
+	if( m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ] )
+	{
+		m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ]->Show( false );
+		m_pTabButton[ CDnCompoundBase::COMPOUND_TALISMAN_DIALOG ]->Enable( false );
 	}
 #endif
 	

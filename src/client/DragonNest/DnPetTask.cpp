@@ -1401,11 +1401,12 @@ void CDnPetTask::CheckPetChat( float fDelta )
 	for( ; iter != m_mapPetChat.end(); iter++ )
 	{
 		stPetChat& petChat = (*iter).second;
-		float fTest = (float)((CTimeSet().GetTimeT64_GM() - (float)petChat.tStartTime));
+		__time64_t tNow = CTimeSet().GetTimeT64_GM();
+		double dElapsed = static_cast<double>( tNow - petChat.tStartTime );
 
-		if( (float)((CTimeSet().GetTimeT64_GM() - (float)petChat.tStartTime)) >= petChat.fChatCoolTime )
+		if( dElapsed >= static_cast<double>( petChat.fChatCoolTime ) )
 		{
-			petChat.tStartTime = CTimeSet().GetTimeT64_GM();
+			petChat.tStartTime = tNow;
 
 			int nProbTableID = 0;
 			int nRandomOffset = _rand()%100000;

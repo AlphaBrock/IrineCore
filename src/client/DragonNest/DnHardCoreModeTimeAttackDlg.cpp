@@ -80,7 +80,12 @@ void CDnHardCoreModeTimeAttackDlg::Show( bool bShow )
 
 void CDnHardCoreModeTimeAttackDlg::ResetTimer()
 {
+	m_nMin = 0;
+	m_nSec = 0;
+	m_tAxisTime = 0;
+	m_tMSec = 0.0f;
 	m_fRemainSec = 0.0f;
+	m_fOriginSec = 0.0f;
 	m_fHurryUpSec = 0.0f;
 	m_fTotalSec = 0.0f;
 	m_bStartTimer = false;
@@ -95,15 +100,19 @@ void CDnHardCoreModeTimeAttackDlg::ResetTimer()
 
 void CDnHardCoreModeTimeAttackDlg::SetRemainTime( int nOriginTime, int nRemainTime )
 {
-	m_fRemainSec = float(nRemainTime);
-	m_fOriginSec = float(nOriginTime);
+	if( nRemainTime < 0 ) nRemainTime = 0;
+	if( nOriginTime < 0 ) nOriginTime = 0;
+
+	m_fRemainSec = static_cast<float>( nRemainTime );
+	m_fOriginSec = static_cast<float>( nOriginTime );
 
 	if( 0.0f == m_fHurryUpSec )
 		m_fHurryUpSec = m_fOriginSec * 0.15f;
 
-	m_fTotalSec = m_fRemainSec-(float)CTimeSet().GetMilliseconds() / 1000; // sMSec remaining milliseconds
-	m_tAxisTime = CTimeSet().GetTimeT64_GM();
-	m_tMSec = (float)CTimeSet().GetMilliseconds() / 1000;
+	CTimeSet curTime;
+	m_fTotalSec = m_fRemainSec;
+	m_tAxisTime = curTime.GetTimeT64_GM();
+	m_tMSec = static_cast<float>( curTime.GetMilliseconds() ) / 1000.0f;
 	UpdateTimer( true );
 }
 
@@ -133,17 +142,27 @@ void CDnHardCoreModeTimeAttackDlg::Process( float fElapsedTime )
 	bool bShowHurryUp = false;
 	if( m_bStartTimer && m_fRemainSec > 0.0f )
 	{
-		m_fRemainSec = (m_fTotalSec - (float)((CTimeSet().GetTimeT64_GM() - (float)m_tAxisTime)));
+		// Subtract 64-bit epoch timestamps in integer/double precision; casting __time64_t to
+		// 32-bit float loses sub-128s precision at modern Unix timestamps and freezes the display.
+		CTimeSet curTime;
+		double dElapsed = static_cast<double>( curTime.GetTimeT64_GM() - m_tAxisTime )
+						+ ( static_cast<double>( curTime.GetMilliseconds() ) / 1000.0 - static_cast<double>( m_tMSec ) );
+		if( dElapsed < 0.0 )
+			dElapsed = 0.0;
 
-		if( m_fRemainSec < m_fHurryUpSec )
+		double dRemain = static_cast<double>( m_fTotalSec ) - dElapsed;
+		m_fRemainSec = ( dRemain > 0.0 ) ? static_cast<float>( dRemain ) : 0.0f;
+
+		if( m_fRemainSec > 0.0f && m_fRemainSec < m_fHurryUpSec )
 			bShowHurryUp = true;
 
 		UpdateTimer( !bShowHurryUp );
 	}
 	else if( !m_bStartTimer )
 	{
-		m_tAxisTime = CTimeSet().GetTimeT64_GM();
-		m_tMSec = (float)CTimeSet().GetMilliseconds()/1000;
+		CTimeSet curTime;
+		m_tAxisTime = curTime.GetTimeT64_GM();
+		m_tMSec = static_cast<float>( curTime.GetMilliseconds() ) / 1000.0f;
 	}
 
 	if( IsShow() )
@@ -282,27 +301,24 @@ void CDnHardCoreModeTimeAttackDlg::UpdateTimer( bool bShowTimer )
 	if( pStatic )
 		pStatic->Show( bShowTimer );
 
-	int CurSec = static_cast<int>(ceil(m_fRemainSec)) % 60;
-	int CurMin = static_cast<int>(ceil(m_fRemainSec)) / 60;
-	int nMSec = 100 - (CTimeSet().GetMilliseconds() / 10);
+	int nTotalCentis = ( m_fRemainSec > 0.0f ) ? static_cast<int>( static_cast<double>( m_fRemainSec ) * 100.0 + 0.5 ) : 0;
+	int CurMin = nTotalCentis / 6000;
+	int CurSec = ( nTotalCentis / 100 ) % 60;
+	int nCenti = nTotalCentis % 100;
 
-	WCHAR wszTime[10];
-	if( CurSec < 0 )
-		CurSec = 0;
-	m_nSec  =  CurSec;
+	WCHAR wszTime[16];
+	if( CurMin < 0 ) CurMin = 0;
+	if( CurSec < 0 ) CurSec = 0;
+	if( nCenti < 0 ) nCenti = 0;
+
+	m_nSec = CurSec;
 	wsprintf( wszTime, L"%.2d", m_nSec );
 	m_pStaticSecond->SetText( wszTime );
-
-	if( m_nMin < 0 )
-		m_nMin = 0;
 
 	m_nMin = CurMin;
 	wsprintf( wszTime, L"%.2d", m_nMin );
 	m_pStaticMinute->SetText( wszTime );
 
-	wsprintf( wszTime, L"%.2d", nMSec );
+	wsprintf( wszTime, L"%.2d", nCenti );
 	m_pStaticMilliSecond->SetText( wszTime );
-
-	if( 0 >= m_fRemainSec )
-		m_pStaticMilliSecond->SetText( L"00" );
 }

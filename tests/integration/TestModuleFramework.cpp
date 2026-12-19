@@ -75,8 +75,8 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   cfg.botPartyDefBonusPercent == 25 && cfg.botPartyHpMpBonusPercent == 25 &&
                   cfg.botPartySpeedBonusPercent == 15 && cfg.botPartyFinalDmgBonusPercent == 15,
                   "Player-Bots [PartyBuffs] config loaded (bot-party-only global buffs)");
-            check(cfg.syncSkillsToLevel && cfg.respectSkillPrerequisites && cfg.healerManaReservePercent == 25,
-                  "Player-Bots [Skills] config loaded");
+            check(cfg.learnAllClassSkills && cfg.syncSkillsToLevel && cfg.respectSkillPrerequisites && cfg.healerManaReservePercent == 25,
+                  "Player-Bots [Skills] config loaded (LearnAllClassSkills enabled)");
             check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader && cfg.smartDodgeAllFoes,
                   "Player-Bots [Strategies] & [CombatAI] config loaded (SmartDodgeAllFoes enabled)");
 

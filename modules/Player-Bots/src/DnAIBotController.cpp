@@ -124,6 +124,13 @@ namespace
 	bool ActorHasOwnSummonedMonster( CDnPlayerActor* pBot )
 	{
 		if( !pBot || !pBot->GetRoom() ) return false;
+		const std::list<DnMonsterActorHandle>& listSummon = pBot->GetSummonedMonsterList();
+		for( std::list<DnMonsterActorHandle>::const_iterator it = listSummon.begin(); it != listSummon.end(); ++it )
+		{
+			DnMonsterActorHandle hMon = *it;
+			if( hMon && !hMon->IsDie() )
+				return true;
+		}
 		DNVector(DnActorHandle) vecActors;
 		CDnActor::ScanActor( pBot->GetRoom(), *pBot->GetPosition(), 2000.f, vecActors );
 		for( size_t i = 0; i < vecActors.size(); ++i )
@@ -135,6 +142,45 @@ namespace
 				return true;
 		}
 		return false;
+	}
+
+	bool ActorHasSpecificSummonedMonster( CDnPlayerActor* pBot, int nMonsterClassID )
+	{
+		if( !pBot || nMonsterClassID <= 0 ) return false;
+		const std::list<DnMonsterActorHandle>& listSummon = pBot->GetSummonedMonsterList();
+		for( std::list<DnMonsterActorHandle>::const_iterator it = listSummon.begin(); it != listSummon.end(); ++it )
+		{
+			DnMonsterActorHandle hMon = *it;
+			if( hMon && !hMon->IsDie() && hMon->GetMonsterClassID() == nMonsterClassID )
+				return true;
+		}
+		return false;
+	}
+
+	bool StartsWithNoCase( const char* szText, const char* szPrefix )
+	{
+		if( !szText || !szPrefix ) return false;
+		while( *szPrefix )
+		{
+			char a = *szText++;
+			char b = *szPrefix++;
+			if( a >= 'A' && a <= 'Z' ) a = static_cast<char>( a - 'A' + 'a' );
+			if( b >= 'A' && b <= 'Z' ) b = static_cast<char>( b - 'A' + 'a' );
+			if( a != b ) return false;
+		}
+		return true;
+	}
+
+	bool IsNonCombatActionName( const char* szAct )
+	{
+		if( !szAct || !szAct[0] ) return true;
+		return ( StartsWithNoCase( szAct, "Stand" ) ||
+				 StartsWithNoCase( szAct, "Move" ) ||
+				 StartsWithNoCase( szAct, "Jump" ) ||
+				 StartsWithNoCase( szAct, "Avoid" ) ||
+				 StartsWithNoCase( szAct, "Tumble" ) ||
+				 strstr( szAct, "_End" ) != NULL ||
+				 strstr( szAct, "_Cancel" ) != NULL );
 	}
 
 	// =========================================================================
@@ -399,6 +445,7 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_bWasInCombatLastTick( false )
 	, m_bIsSprintDashing( false )
 	, m_nSprintSpeedBlowID( -1 )
+	, m_nCombatCastSeq( 0 )
 	, m_nPendingCastSkillID( 0 )
 	, m_fPendingCastDist( 0.f )
 	, m_fPendingCastTimer( 0.f )
@@ -465,6 +512,8 @@ void CDnAIBotController::OnStageStart()
 	m_fStrafeSwitchTimer = 2.6f + (float)( m_nBotSlotIndex % 5 ) * 0.55f;
 	m_fGateWaitTimer = 0.f;
 	m_nSyncedGateIndex = -1;
+	m_nCombatCastSeq = 0;
+	m_mapSkillLastCastSeq.clear();
 	m_hPathBlockingBreakable.Identity();
 	m_LastScan = ArenaScanResult();
 	m_eEncounterMode = DetectEncounterMode();
@@ -1723,7 +1772,8 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 	prof = SkillProfile();
 	prof.nSkillID = nSkillID;
 	prof.bAnalyzed = true;
-	prof.bIsUltimate = pSkill->bIsExtremitySkill();
+	prof.bIsStanceChange = ( pSkill->GetDurationType() == CDnSkill::StanceChange );
+	prof.bIsUltimate = pSkill->bIsExtremitySkill() || ( pSkill->GetGlobalSkillGroupID() > 0 && pSkill->GetDelayTime() >= 90.f );
 	prof.bIsBurstBuff = IsRaidBurstBuffSkill( pSkill );
 	prof.bIsDebuffOrArmorBreak =
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_029 ) ||
@@ -1944,6 +1994,22 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 		{
 			queue.push_back( pElem->szNextActionName );
 		}
+
+		// For StanceChange skills (Flash Stance, Hacking Stance, Siege Stance, Demolition),
+		// also inspect combat STE_Input follow-up actions so true reach & damage are profiled!
+		if( prof.bIsStanceChange )
+		{
+			std::map<int, std::vector<CEtActionSignal*>>::iterator itIn = pElem->MapSearch.find( STE_Input );
+			if( itIn != pElem->MapSearch.end() )
+			{
+				for( size_t i = 0; i < itIn->second.size() && queue.size() < 12; ++i )
+				{
+					InputStruct* pIn = itIn->second[i] ? static_cast<InputStruct*>( itIn->second[i]->GetData() ) : NULL;
+					if( pIn && pIn->szChangeAction && !IsNonCombatActionName( pIn->szChangeAction ) && !visited.count( pIn->szChangeAction ) )
+						queue.push_back( pIn->szChangeAction );
+				}
+			}
+		}
 	}
 
 	prof.fDashDistance = ClampF( fDashAccum, 0.f, 360.f );
@@ -2147,6 +2213,9 @@ bool CDnAIBotController::TrySkillChainFollowUp()
 	if( fDistToBox > fMaxChainDist )
 		return false;
 
+	DnSkillHandle hProcSkill = m_pActor->GetProcessSkill();
+	bool bInStanceSkill = ( hProcSkill && hProcSkill->GetDurationType() == CDnSkill::StanceChange );
+
 	for( size_t i = 0; i < itIn->second.size(); ++i )
 	{
 		CEtActionSignal* pSig = itIn->second[i];
@@ -2154,11 +2223,20 @@ bool CDnAIBotController::TrySkillChainFollowUp()
 		if( fCurFrame < (float)pSig->GetStartFrame() || fCurFrame > (float)pSig->GetEndFrame() ) continue;
 
 		InputStruct* pData = static_cast<InputStruct*>( pSig->GetData() );
-		if( !pData->bSkillChain || !pData->szChangeAction || !pData->szChangeAction[0] ) continue;
+		if( !pData->szChangeAction || !pData->szChangeAction[0] ) continue;
+
+		bool bUseSkillChain = ( pData->bSkillChain != 0 );
+		if( !bUseSkillChain )
+		{
+			if( !bInStanceSkill || IsNonCombatActionName( pData->szChangeAction ) )
+				continue;
+			if( strcmp( pData->szChangeAction, pElem->szName.c_str() ) == 0 )
+				continue;
+		}
 
 		int nNextIdx = m_pActor->GetElementIndex( pData->szChangeAction );
 		if( nNextIdx == -1 ) continue;
-		if( !m_pActor->IsValidSkillChain( nCurIdx, nNextIdx ) ) continue;
+		if( bUseSkillChain && !m_pActor->IsValidSkillChain( nCurIdx, nNextIdx ) ) continue;
 
 		// Only chain once we're past the first third of the input window so early hits finish cleanly
 		float fWindowSpan = (float)( pSig->GetEndFrame() - pSig->GetStartFrame() );
@@ -2167,8 +2245,10 @@ bool CDnAIBotController::TrySkillChainFollowUp()
 
 		m_vAimPos = ComputeTargetAimPoint( m_hTargetActor.GetPointer(), true );
 		FacePosition( m_vAimPos );
-		m_pActor->CmdAction( pData->szChangeAction, 0, (float)pData->nBlendFrame, false, false, true );
-		SendActionPacket( pData->szChangeAction, 0, (float)pData->nBlendFrame, true );
+		m_pActor->CmdAction( pData->szChangeAction, 0, (float)pData->nBlendFrame, false, false, bUseSkillChain );
+		SendActionPacket( pData->szChangeAction, 0, (float)pData->nBlendFrame, bUseSkillChain );
+		if( !bUseSkillChain )
+			m_fComboChainTimer = 0.22f;
 		return true;
 	}
 
@@ -3735,12 +3815,28 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 		if( pSkill->CanExecute() != CDnSkill::UsingResult::Success ) continue;
 
 		CDnSkill::DurationTypeEnum eDur = pSkill->GetDurationType();
-		if( eDur == CDnSkill::ActiveToggle || eDur == CDnSkill::TimeToggle || eDur == CDnSkill::Aura )
+		if( eDur == CDnSkill::StanceChange )
+			continue; // Offensive combat stances are executed in TryCastCombatSkill
+		if( eDur == CDnSkill::ActiveToggle || eDur == CDnSkill::TimeToggle ||
+			eDur == CDnSkill::Aura || eDur == CDnSkill::ActiveToggleForSummon )
 		{
 			if( pSkill->IsToggleOn() || pSkill->IsAuraOn() ) continue;
+			if( eDur == CDnSkill::ActiveToggleForSummon && !ActorHasOwnSummonedMonster( m_pActor ) )
+				continue;
 		}
-		if( eDur == CDnSkill::SummonOnOff && ActorHasOwnSummonedMonster( m_pActor ) )
-			continue;
+		if( eDur == CDnSkill::SummonOnOff )
+		{
+			int nSumID = pSkill->GetSummonMonsterID();
+			if( nSumID > 0 )
+			{
+				if( ActorHasSpecificSummonedMonster( m_pActor, nSumID ) )
+					continue;
+			}
+			else if( ActorHasOwnSummonedMonster( m_pActor ) )
+			{
+				continue;
+			}
+		}
 
 		bool bIsHeal = IsHealSkill( pSkill );
 		bool bIsCure = IsCureSkill( pSkill );
@@ -3852,6 +3948,8 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 		SendUseSkillPacket( pChosen );
 		float fBaseDelay = ClampF( (float)cfg.globalSkillDelayMs / 1000.f, 0.08f, 1.0f );
 		m_fSkillDelayTimer = fBaseDelay + 0.14f + m_fReactionJitter;
+		if( !bChosenIsHeal )
+			m_fBuffCheckTimer = 0.35f; // Promptly bring up remaining auras, toggles, summons & party buffs
 		if( bChosenIsBurstBuff && ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest ) )
 			MaybeSendTacticalCallout( L"Buffs up, burst now!", 26.f );
 		else if( bChosenIsHeal && ( m_LastScan.bHumanInDanger || bCriticalAlly ) )
@@ -3913,8 +4011,11 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 
-		// Never waste non-damaging pure utility/stance skills when trying to attack
-		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsDebuffOrArmorBreak && !IsThreatSkill( pSkill ) )
+		// Never waste pure non-combat utility skills when trying to attack, while allowing
+		// StanceChange skills (Flash/Hacking/Siege/Demolition) and enemy-targeted detonation actives!
+		bool bIsOffensiveTarget = ( pSkill->GetTargetType() == CDnSkill::Enemy || pSkill->GetTargetType() == CDnSkill::All );
+		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange &&
+			!prof.bIsDebuffOrArmorBreak && !IsThreatSkill( pSkill ) && !bIsOffensiveTarget )
 			continue;
 
 		// STRICT ENGINE DISTANCE & VERTICAL REACH CHECK (never casts when enemy is too far or out of reach!)
@@ -3934,15 +4035,14 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		if( prof.bIsDashForward && ( m_LastScan.BossThreat.bBotCurrentlyInDanger || bDefensivePosture ) )
 			continue;
 
-		// Strategy: Save 40-Ultimates for Boss fights & Burst Windows (respects CS_BURST + threat throttle!)
+		// Strategy: Unleash 40-Ultimates on Bosses (anytime not invuln), Elites, or large dungeon packs!
 		float fCD = pSkill->GetDelayTime();
 		if( prof.bIsUltimate )
 		{
 			if( !HasCombatStrategy( CS_BURST ) ) continue;
 			if( bBossInvuln || bNeedThreatThrottle ) continue;
-			if( !bTargetIsBoss ) continue;
-			if( bIsNest && !m_LastScan.bBurstWindowActive && m_LastScan.fBossHpRatio > 0.60f )
-				continue;
+			bool bValidUltTarget = bTargetIsBoss || ( !bIsNest && ( !bTargetIsTrash || m_LastScan.nEnemiesNearTarget >= 3 ) );
+			if( !bValidUltTarget ) continue;
 		}
 
 		// Non-tank threat discipline: don't press high-threat skills while boss is already glued to us
@@ -3971,6 +4071,26 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		// Weave strong medium-CD skills before quick fillers
 		if( fCD > 3.f && fCD < 45.f )
 			fScore += fCD * 0.40f;
+
+		// Showcase chosen final-class specialization skills (2nd job signature actives/EX/stances)
+		if( pSkill->GetNeedJobClassID() == nJobID )
+			fScore += 10.f;
+
+		// Skill rotation variety: reward skills not yet cast or not cast recently so bots cycle
+		// through ALL learned active skills of their chosen final class instead of repeating 2 fillers!
+		std::map<int, int>::const_iterator itLastCast = m_mapSkillLastCastSeq.find( pSkill->GetClassID() );
+		if( itLastCast == m_mapSkillLastCastSeq.end() )
+		{
+			fScore += 22.f;
+		}
+		else
+		{
+			int nSeqDelta = m_nCombatCastSeq - itLastCast->second;
+			if( nSeqDelta <= 1 )
+				fScore -= 6.f;
+			else
+				fScore += ClampF( (float)nSeqDelta * 2.2f, 0.f, 16.f );
+		}
 
 		// AoE bonus when CS_AOE is active and fighting packed waves
 		if( HasCombatStrategy( CS_AOE ) && prof.bIsAoE && m_LastScan.nEnemiesNearTarget >= 2 )
@@ -4070,6 +4190,8 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	if( eRes == CDnSkill::UsingResult::Success )
 	{
 		SendUseSkillPacket( pBestSkill );
+		++m_nCombatCastSeq;
+		m_mapSkillLastCastSeq[pBestSkill->GetClassID()] = m_nCombatCastSeq;
 		float fBaseDelay = ClampF( (float)cfg.globalSkillDelayMs / 1000.f, 0.08f, 1.0f );
 		m_fSkillDelayTimer = fBaseDelay + m_fReactionJitter;
 
@@ -4704,7 +4826,8 @@ bool CDnAIBotController::IsPartyOrSelfBuffSkill( CDnSkill* pSkill )
 {
 	if( !pSkill ) return false;
 	CDnSkill::DurationTypeEnum eDur = pSkill->GetDurationType();
-	if( eDur == CDnSkill::Buff || eDur == CDnSkill::SummonOnOff || eDur == CDnSkill::Aura )
+	if( eDur == CDnSkill::Buff || eDur == CDnSkill::SummonOnOff || eDur == CDnSkill::Aura ||
+		eDur == CDnSkill::ActiveToggle || eDur == CDnSkill::TimeToggle || eDur == CDnSkill::ActiveToggleForSummon )
 	{
 		CDnSkill::TargetTypeEnum eTgt = pSkill->GetTargetType();
 		if( eTgt == CDnSkill::Self || eTgt == CDnSkill::Friend || eTgt == CDnSkill::Party || eTgt == CDnSkill::All )
@@ -4733,10 +4856,16 @@ bool CDnAIBotController::IsOffensiveActiveSkill( CDnSkill* pSkill )
 	if( pSkill->GetSkillType() != CDnSkill::Active ) return false;
 	if( IsHealSkill( pSkill ) || IsCureSkill( pSkill ) ) return false;
 	CDnSkill::DurationTypeEnum eDur = pSkill->GetDurationType();
-	if( eDur == CDnSkill::SummonOnOff ) return false;
-	if( eDur == CDnSkill::Buff && pSkill->GetTargetType() == CDnSkill::Self ) return false;
-	if( pSkill->GetProcessor( IDnSkillProcessor::PLAY_ANI ) == NULL &&
-		pSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) == NULL )
+	if( eDur == CDnSkill::SummonOnOff || eDur == CDnSkill::Aura ||
+		eDur == CDnSkill::ActiveToggle || eDur == CDnSkill::TimeToggle || eDur == CDnSkill::ActiveToggleForSummon )
+		return false;
+	if( eDur == CDnSkill::Buff && pSkill->GetTargetType() != CDnSkill::Enemy )
+		return false;
+	if( eDur == CDnSkill::StanceChange )
+		return true;
+	bool bHasAni = ( pSkill->GetProcessor( IDnSkillProcessor::PLAY_ANI ) != NULL ||
+					 pSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) != NULL );
+	if( !bHasAni && pSkill->GetTargetType() != CDnSkill::Enemy && pSkill->GetTargetType() != CDnSkill::All )
 		return false;
 	return true;
 }

@@ -395,6 +395,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.botPartyFinalDmgBonusPercent = ClampInt(ReadIniInt(L"PartyBuffs", L"BotPartyFinalDmgBonusPercent", 15, path), 0, 200);
 
     // [Skills]
+    m_config.learnAllClassSkills       = (ReadIniInt(L"Skills", L"LearnAllClassSkills", 1, path) != 0);
     m_config.syncSkillsToLevel         = (ReadIniInt(L"Skills", L"SyncSkillsToLevel", 1, path) != 0);
     m_config.respectSkillPrerequisites = (ReadIniInt(L"Skills", L"RespectSkillPrerequisites", 1, path) != 0);
     m_config.skillPowerPercent         = ClampInt(ReadIniInt(L"Skills", L"SkillPowerPercent", 0, path), 0, 100);

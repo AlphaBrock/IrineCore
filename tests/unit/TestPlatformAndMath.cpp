@@ -441,5 +441,42 @@ int RunUnitTests()
               "StaffIdentity title matchers accurately distinguish [GM] vs [Dev] appellations");
     }
 
+    // 9. Stage / Time-Attack countdown timer 64-bit elapsed precision at 2026 Unix timestamps
+    {
+        auto computeRemainCentis = [](int nTotalSec, int64_t tStartSec, int nStartMs, int64_t tNowSec, int nNowMs,
+                                      int& outMin, int& outSec, int& outCenti) {
+            double dElapsed = static_cast<double>(tNowSec - tStartSec)
+                            + (static_cast<double>(nNowMs) / 1000.0 - static_cast<double>(nStartMs) / 1000.0);
+            if (dElapsed < 0.0) dElapsed = 0.0;
+            double dRemain = static_cast<double>(nTotalSec) - dElapsed;
+            float fRemain = (dRemain > 0.0) ? static_cast<float>(dRemain) : 0.0f;
+            int nTotalCentis = (fRemain > 0.0f) ? static_cast<int>(static_cast<double>(fRemain) * 100.0 + 0.5) : 0;
+            outMin = nTotalCentis / 6000;
+            outSec = (nTotalCentis / 100) % 60;
+            outCenti = nTotalCentis % 100;
+        };
+
+        const int64_t tEpoch2026 = 1797639103LL;
+        int m = 0, s = 0, c = 0;
+
+        // 0.00s elapsed from 30:00 -> 30:00:00 (centiseconds never 100)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026, 400, m, s, c);
+        check(m == 30 && s == 0 && c == 0, "Stage timer starts cleanly at 30:00:00");
+
+        // 1.37s elapsed -> 29:58:63 (would freeze at 30:00 under legacy 32-bit float epoch cast!)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 1, 770, m, s, c);
+        check(m == 29 && s == 58 && c == 63,
+              "Stage timer counts down smoothly at 1s/1cs granularity at 2026 Unix timestamps");
+
+        // 167.40s elapsed -> 27:12:60 (exact scenario from Hardcore Nest timer report)
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 167, 800, m, s, c);
+        check(m == 27 && s == 12 && c == 60,
+              "Stage timer tracks multi-minute elapsed intervals without 128s float quantization jumps");
+
+        // Past expiration -> clamped cleanly to 00:00:00
+        computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 2000, 0, m, s, c);
+        check(m == 0 && s == 0 && c == 0, "Stage timer clamps cleanly to 00:00:00 after expiration");
+    }
+
     return failures;
 }

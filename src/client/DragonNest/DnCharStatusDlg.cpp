@@ -129,7 +129,7 @@ void CDnCharStatusDlg::InitialUpdate()
 	m_pNormalButton = GetControl<CEtUIRadioButton>( "ID_RADIOBUTTON0" );
 	m_pCashButton = GetControl<CEtUIRadioButton>( "ID_RADIOBUTTON1" );
 	m_pPlateButton = GetControl<CEtUIRadioButton>( "ID_RADIOBUTTON4" );
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	m_pTalismanButton = GetControl<CEtUIRadioButton>( "ID_RADIOBUTTON5" );
 	if( m_pTalismanButton )
 		m_pTalismanButton->Show( true );
@@ -137,7 +137,10 @@ void CDnCharStatusDlg::InitialUpdate()
 	{
 		CEtUIRadioButton *pTalismanBtn = GetControl<CEtUIRadioButton>( "ID_RADIOBUTTON5" );
 		if( pTalismanBtn )
+		{
 			pTalismanBtn->Show( false );
+			pTalismanBtn->Enable( false );
+		}
 	}
 #endif
 
@@ -171,7 +174,7 @@ void CDnCharStatusDlg::InitialUpdate()
 
 	m_pPlateDlg = new CDnCharPlateDlg( UI_TYPE_CHILD, this );
 	m_pPlateDlg->Initialize( false );
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	m_pTalismanDlg = new CDnCharTalismanDlg( UI_TYPE_CHILD, this );
 	m_pTalismanDlg->Initialize( false );
 #endif
@@ -358,9 +361,12 @@ void CDnCharStatusDlg::SwapPlateDlg( bool bPlate, bool bForce )
 #if defined(PRE_ADD_TALISMAN_SYSTEM)
 void CDnCharStatusDlg::SwapTalismanDlg( bool bTalisman, bool bForce )
 {
+#if !IRINE_FEATURE_TALISMAN_GAMEPLAY
+	bTalisman = false;
+#endif
 	HideInfoPage();
 
-	if( bTalisman )
+	if( bTalisman && m_pTalismanDlg )
 	{
 		ShowEquipButtons( false );
 		ShowChildDialog( m_pTalismanDlg, true );
@@ -373,7 +379,8 @@ void CDnCharStatusDlg::SwapTalismanDlg( bool bTalisman, bool bForce )
 	else
 	{
 		ShowEquipButtons( true );
-		ShowChildDialog( m_pTalismanDlg, false );
+		if( m_pTalismanDlg )
+			ShowChildDialog( m_pTalismanDlg, false );
 		CONTROL( Static, ID_STATIC0 )->SetText( GetEtUIXML().GetUIString( CEtUIXML::idCategory1, 35 ) );
 	}
 
@@ -522,7 +529,7 @@ void CDnCharStatusDlg::ChangeEquipPage( EquipPageType Type, bool bFocus )
 		case EquipPagePet:
 			SwapPetDlg( true, bFocus );
 			break;
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 		case EquipPageTalisman:
 			SwapTalismanDlg( true, bFocus );
 			break;
@@ -710,7 +717,7 @@ void CDnCharStatusDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, CEt
 		if( IsCmdControl( "ID_RADIOBUTTON2" ) ) {
 			ChangeEquipPage( EquipPagePet );
 		}
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 		if( IsCmdControl( "ID_RADIOBUTTON5" ) ) {
 			ChangeEquipPage( EquipPageTalisman );
 		}
@@ -1294,7 +1301,7 @@ void CDnCharStatusDlg::Render( float fElapsedTime )
 				}
 				break;
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			case ITEMTYPE_TALISMAN:
 				{
 					if( pDragButton->GetSlotType() != ST_INVENTORY &&
@@ -1638,7 +1645,7 @@ bool CDnCharStatusDlg::SetEquipItemFromInven( int nInvenIndex, MIInventoryItem *
 			}
 			break;
 
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 		case ITEMTYPE_TALISMAN:
 			{
 				if( m_pTalismanDlg )
@@ -2959,7 +2966,7 @@ void CDnCharStatusDlg::SetRadioButton( CDnCharStatusDlg::eRadioOptType eType)
 				m_pVehicleButton->Enable( true );
 			if( m_pPetButton )
 				m_pPetButton->Enable( true );
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			if( m_pTalismanButton )
 				m_pTalismanButton->Enable( true );
 #endif
@@ -3001,7 +3008,7 @@ void CDnCharStatusDlg::EnableRadioButton(bool bEnable)
 		m_pVehicleButton->Enable(bEnable);
 	if (m_pPetButton)
 		m_pPetButton->Enable(bEnable);
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	if (m_pTalismanButton)
 		m_pTalismanButton->Enable(bEnable);
 #endif

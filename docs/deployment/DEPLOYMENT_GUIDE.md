@@ -10,7 +10,8 @@ IrineCore provides a single top-level CLI on both Linux (`./irine.sh`) and Windo
 ./irine.sh install                        # Install apt deps, compile, run CTest, stage env/dist
 ./irine.sh compiler build                 # Incremental build
 ./irine.sh compiler test                  # Run CTest suite
-./irine.sh docker up                      # Launch full 9-container stack (MSSQL + Nginx + 7 servers)
+./irine.sh docker up                      # Launch full stack (MSSQL + Nginx + GameRes init + 7 servers)
+./irine.sh gameres download               # Download & extract Cap 60 GameRes into env/GameRes
 ./irine.sh db status                      # Show applied vs pending core & module SQL migrations
 ./irine.sh db update                      # Apply pending core + enabled-module SQL migrations
 ./irine.sh db backup                      # Create compressed .bak backups of all 5 databases
@@ -26,6 +27,7 @@ IrineCore provides a single top-level CLI on both Linux (`./irine.sh`) and Windo
 .\irine.ps1 compiler all                  # Configure, build x64 servers, run CTest, install env\dist
 .\irine.ps1 compiler client               # Build Windows x64 DragonNest.exe & DnLauncher.exe
 .\irine.ps1 docker infra                  # Start SQL Server 2022 + Nginx Patch WebServer
+.\irine.ps1 gameres download              # Download & extract Cap 60 GameRes into env\GameRes
 .\irine.ps1 db status
 .\irine.ps1 db update
 .\irine.ps1 module list
@@ -112,9 +114,27 @@ Or run the entire 9-container stack (MSSQL + Nginx + all 7 Linux servers) via Do
 > - **Public/LAN IP & Ports**: Set `IRINE_PUBLIC_IP` (for LAN/VPS clients), `IRINE_GAME_TCP_PORT` (default `15000`), `IRINE_GAME_UDP_START_PORT` (default `15100`), and `MSSQL_MEMORY_LIMIT_MB` (default `2048`) in `.env`. Both `DNVillageServer64` and `DNGameServer64` read `IRINE_PUBLIC_IP` natively so clients receive the reachable host IP instead of an internal Docker bridge address.
 > - **Logs**: All container server logs (`./log`, `./Log`, `./logs`) are consolidated into the host-mounted `./env/dist/logs` directory.
 
-### Overriding `GameRes` Location in Docker
+### Automatic Cap 60 `GameRes` Download & Path Overrides in Docker
 
-All 6 resource-reading server containers (`irine-dbserver`, `irine-cashserver`, `irine-masterserver`, `irine-loginserver`, `irine-villageserver`, `irine-gameserver`) mount `GameRes` read-only at `/irinecore/GameRes` by default, and `apps/docker/entrypoint.sh` automatically rewrites `[Resource] Path=` in a container-local runtime copy of `DN*.ini` without modifying your host `env/dist/config/*.ini` files.
+On a fresh clone, **`irine-gameres-init`** automatically downloads and extracts the Cap 60 `GameRes.7z` archive into `IRINE_GAMERES_PATH` (default `./env/GameRes`) before the 6 resource-reading server containers (`irine-dbserver`, `irine-cashserver`, `irine-masterserver`, `irine-loginserver`, `irine-villageserver`, `irine-gameserver`) start. If `Resource/` is already present, `irine-gameres-init` skips downloading and exits immediately.
+
+You can also run the downloader standalone on Linux or Windows hosts:
+```bash
+# Linux / macOS / WSL (requires curl and p7zip-full / 7z)
+./irine.sh gameres download
+# or custom destination: ./apps/docker/download-gameres.sh /path/to/GameRes
+```
+```powershell
+# Windows PowerShell (requires 7-Zip on PATH, or let Docker irine-gameres-init extract it)
+.\irine.ps1 gameres download
+```
+
+Control automatic download via `.env`:
+- `IRINE_GAMERES_AUTO_DOWNLOAD=1` (default) — set to `0` to disable automatic downloads.
+- `IRINE_GAMERES_GDRIVE_ID=10kBXFPaQiL9HS1wSancp1lQNLrUKycqA` — Cap 60 Google Drive archive ID.
+- `IRINE_GAMERES_URL=` — optional direct HTTP(S) mirror URL override.
+
+All 6 resource-reading server containers mount `GameRes` read-only at `/irinecore/GameRes` by default, and `apps/docker/entrypoint.sh` automatically rewrites `[Resource] Path=` in a container-local runtime copy of `DN*.ini` without modifying your host `env/dist/config/*.ini` files.
 
 You can override the host `GameRes` location in any of three ways:
 

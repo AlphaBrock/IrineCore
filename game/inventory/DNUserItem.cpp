@@ -2622,6 +2622,10 @@ void CDNUserItem::BroadcastChangeTalisman(int nSlotIndex, const TItem &TalismanI
 int CDNUserItem::RequestTalismanOpenSlot(int nSlotIndex)
 {
 	int nOpenFlag = GetTalismanOpenFlag();
+#if !IRINE_FEATURE_TALISMAN_GAMEPLAY
+	m_pSession->SendTalismanOpenSlot(ERROR_TALISMAN_SLOT_NOT_SERVICE, nOpenFlag);
+	return ERROR_TALISMAN_SLOT_NOT_SERVICE;
+#endif
 	int nRet = ERROR_NONE;
 
 	TTalismanSlotData *pSlotData = g_pDataManager->GetTalismanSlotData(nSlotIndex);
@@ -6520,9 +6524,17 @@ bool CDNUserItem::OnRecvMoveItem(const CSMoveItem *pPacket)
 	case MoveType_GlyphToInven: nRet = _FromGlyphToInven(pPacket); break;
 	case MoveType_InvenToGlyph: nRet = _FromInvenToGlyph(pPacket); break;
 #if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if IRINE_FEATURE_TALISMAN_GAMEPLAY
 	case MoveType_Talisman: nRet = _MoveTalisman(pPacket); break;
 	case MoveType_TalismanToInven: nRet = _FromTalismanToInven(pPacket); break;
 	case MoveType_InvenToTalisman: nRet = _FromInvenToTalisman(pPacket); break;
+#else
+	case MoveType_Talisman:
+	case MoveType_TalismanToInven:
+	case MoveType_InvenToTalisman:
+		nRet = ERROR_TALISMAN_FAIL;
+		break;
+#endif
 #endif	// #if defined(PRE_ADD_TALISMAN_SYSTEM)
 	default: 
 		nRet = ERROR_ITEM_DONTMOVE; break;

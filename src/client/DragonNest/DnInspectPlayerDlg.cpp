@@ -94,7 +94,7 @@ void CDnInspectPlayerDlg::InitialUpdate()
 
 	m_pInspectPlateDlg = new CDnInspectPlateDlg( UI_TYPE_CHILD, this );
 	m_pInspectPlateDlg->Initialize( false );
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 	m_pInspectTalismanDlg = new CDnInspectTalismanDlg( UI_TYPE_CHILD, this );
 	m_pInspectTalismanDlg->Initialize( false );
 	CEtUIRadioButton *pTalismanBtn = GetControl<CEtUIRadioButton>( "ID_RBT_TALISMAN" );
@@ -104,7 +104,10 @@ void CDnInspectPlayerDlg::InitialUpdate()
 	{
 		CEtUIRadioButton *pTalismanBtn = GetControl<CEtUIRadioButton>( "ID_RBT_TALISMAN" );
 		if( pTalismanBtn )
+		{
 			pTalismanBtn->Show( false );
+			pTalismanBtn->Enable( false );
+		}
 	}
 #endif
 
@@ -229,6 +232,9 @@ void CDnInspectPlayerDlg::SwapPlateDlg( bool bPlate )
 #if defined(PRE_ADD_TALISMAN_SYSTEM)
 void CDnInspectPlayerDlg::SwapTalismanDlg( bool bTalisman )
 {
+#if !IRINE_FEATURE_TALISMAN_GAMEPLAY
+	bTalisman = false;
+#endif
 	if( bTalisman )
 	{
 		ShowEquipModeUIControl( false );
@@ -722,7 +728,7 @@ void CDnInspectPlayerDlg::ProcessCommand( UINT nCommand, bool bTriggeredByUser, 
 		else if( IsCmdControl( "ID_RBT_PLATE" ) ) {
 			SwapPlateDlg( true );
 		}
-#if defined(PRE_ADD_TALISMAN_SYSTEM)
+#if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 		else if( IsCmdControl( "ID_RBT_TALISMAN" ) ) {
 			SwapTalismanDlg( true );
 		}

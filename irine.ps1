@@ -48,6 +48,7 @@ Commands:
                                    Manage native Windows 7-server cluster and log rotation
   docker <up|down|infra|build|pull|ps|logs|restart>
                                    Manage Docker Compose full cluster or infrastructure-only stack
+  gameres <download [Dir]>         Download & extract Cap 60 GameRes into env\GameRes (or custom Dir)
   db <status|update|dry-run|backup|init> [args...]
                                    Run idempotent core + module SQL migrations and backups
   module <list|enable|disable|add|update|create|validate> [args...]
@@ -241,6 +242,15 @@ switch ($Command.ToLowerInvariant()) {
         } finally {
             Pop-Location
         }
+    }
+    "gameres" {
+        $sub = if ($SubCommand) { $SubCommand.ToLowerInvariant() } else { "download" }
+        if ($sub -eq "download") {
+            & (Join-Path $RootDir "apps\docker\download-gameres.ps1") @ExtraArgs
+        } else {
+            throw "Unknown gameres subcommand: $SubCommand (valid: download)"
+        }
+        if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
     }
     "db" {
         $py  = Get-PythonBin

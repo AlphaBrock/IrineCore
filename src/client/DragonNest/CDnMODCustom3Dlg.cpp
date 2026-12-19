@@ -93,13 +93,21 @@ void CDnMODCustom3Dlg::Process( float fElapsedTime )
 
 	if ( m_bPlay && m_fExtraTimeSec > 0.0f )
 	{
-		m_fExtraTimeSec = (m_fCurTimeSec - (float)((CTimeSet().GetTimeT64_GM() - (float)m_tStandardTimeSec)));
+		CTimeSet curTime;
+		double dElapsed = static_cast<double>( curTime.GetTimeT64_GM() - m_tStandardTimeSec )
+						+ ( static_cast<double>( curTime.GetMilliseconds() ) / 1000.0 - static_cast<double>( m_fMilliSecond ) );
+		if( dElapsed < 0.0 )
+			dElapsed = 0.0;
+
+		double dRemain = static_cast<double>( m_fCurTimeSec ) - dElapsed;
+		m_fExtraTimeSec = ( dRemain > 0.0 ) ? static_cast<float>( dRemain ) : 0.0f;
 		RefreshTimer();
 	}
 	else if( ! m_bPlay )
 	{
-		m_tStandardTimeSec = CTimeSet().GetTimeT64_GM();
-		m_fMilliSecond = (float)CTimeSet().GetMilliseconds()/1000;
+		CTimeSet curTime;
+		m_tStandardTimeSec = curTime.GetTimeT64_GM();
+		m_fMilliSecond = static_cast<float>( curTime.GetMilliseconds() ) / 1000.0f;
 	}
 
 }
@@ -112,12 +120,16 @@ void CDnMODCustom3Dlg::Render( float fElapsedTime )
 
 void CDnMODCustom3Dlg::SetTimer( int nExtraTime, int nOriginTime )
 {	
-	m_fExtraTimeSec = (float)nExtraTime;
-	m_fOriginTimeSec = (float)nOriginTime;
+	if( nExtraTime < 0 ) nExtraTime = 0;
+	if( nOriginTime < 0 ) nOriginTime = 0;
 
-	m_fCurTimeSec = m_fExtraTimeSec - (float)CTimeSet().GetMilliseconds() / 1000; 
-	m_tStandardTimeSec = CTimeSet().GetTimeT64_GM();
-	m_fMilliSecond = (float)CTimeSet().GetMilliseconds() / 1000;
+	m_fExtraTimeSec = static_cast<float>( nExtraTime );
+	m_fOriginTimeSec = static_cast<float>( nOriginTime );
+
+	CTimeSet curTime;
+	m_fCurTimeSec = m_fExtraTimeSec;
+	m_tStandardTimeSec = curTime.GetTimeT64_GM();
+	m_fMilliSecond = static_cast<float>( curTime.GetMilliseconds() ) / 1000.0f;
 	RefreshTimer();
 }
 
@@ -126,21 +138,19 @@ void CDnMODCustom3Dlg::RefreshTimer()
 	m_pStaticSecondTimer->ClearText();
 	m_pStaticMilliSecondTimer->ClearText();
 
-	int nSecond = static_cast<int>(ceil(m_fExtraTimeSec)) % 60;	
-	int nMilliSecond = 100 - (CTimeSet().GetMilliseconds() / 10);
+	int nTotalCentis = ( m_fExtraTimeSec > 0.0f ) ? static_cast<int>( static_cast<double>( m_fExtraTimeSec ) * 100.0 + 0.5 ) : 0;
+	int nSecond = ( nTotalCentis / 100 ) % 60;
+	int nMilliSecond = nTotalCentis % 100;
 
-
-	nSecond = nSecond < 0 ? 0 : nSecond;
-	wchar_t wszTimeValue[10] = {0};
+	if( nSecond < 0 ) nSecond = 0;
+	if( nMilliSecond < 0 ) nMilliSecond = 0;
+	wchar_t wszTimeValue[16] = {0};
 
 	swprintf_s( wszTimeValue, _countof(wszTimeValue), L"%.2d",  nSecond );
 	m_pStaticSecondTimer->SetText( wszTimeValue );
 
 	swprintf_s( wszTimeValue, _countof(wszTimeValue), L"%.2d",  nMilliSecond );
 	m_pStaticMilliSecondTimer->SetText( wszTimeValue );	
-
-	if ( 0 >= m_fExtraTimeSec ) m_pStaticMilliSecondTimer->SetText( L"00" );
-
 }
 
 void CDnMODCustom3Dlg::ResetTimer()
