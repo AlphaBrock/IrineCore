@@ -3,6 +3,7 @@
 #ifdef FMOD_SUPPORT_SOFTWARE
 
 #include "fmod_channel_software.h"
+#include "fmod_3d.h"
 #include "fmod_dsp_codec.h"
 #include "fmod_dsp_resampler_nointerp.h"
 #include "fmod_dsp_resampler_linear.h"
@@ -458,6 +459,10 @@ FMOD_RESULT DSPResampler::update(unsigned int length, int *outchannels, void **o
 
         freq  = mFrequency;
         speed = mSpeed;
+        if (speed.mValue < 0 || speed.mHi > 256)
+        {
+            speed.mValue = 0;
+        }
 
         if (mNoDMA->mDSPClockEnd.mValue > 0 &&
             mNoDMA->mDSPClockEnd.mValue < (mSystem->mDSPClock.mValue + mReadPosition) + inlength)
@@ -791,7 +796,11 @@ FMOD_RESULT DSPResampler::read(float **outbuffer, int *outchannels, unsigned int
             FMOD_OS_Time_GetNs(&starttime);
         }
 
-        speed.mValue = mSpeed.mValue;      
+        speed.mValue = mSpeed.mValue;
+        if (speed.mValue < 0 || speed.mHi > 256)
+        {
+            speed.mValue = 0;
+        }
 
         if (mNoDMA)
         {
@@ -1168,6 +1177,11 @@ FMOD_RESULT DSPResampler::addInput(DSPI *target)
 */
 FMOD_RESULT DSPResampler::setFrequency(float frequency)
 {
+    if (!FMOD_IsFiniteFloat(frequency))
+    {
+        frequency = 0.0f;
+    }
+
     if (frequency < 0)
     {
         mDirection = DSPRESAMPLER_SPEEDDIR_BACKWARDS;
@@ -1179,8 +1193,17 @@ FMOD_RESULT DSPResampler::setFrequency(float frequency)
     }
 
     mFrequency = frequency;
- 
-    mSpeed.mValue = (FMOD_SINT64)(mFrequency / mTargetFrequency * 4294967296.0f);
+
+    if (mTargetFrequency <= 0)
+    {
+        mSpeed.mValue = 0;
+        return FMOD_OK;
+    }
+
+    double ratio = (double)mFrequency / (double)mTargetFrequency;
+    if (ratio < 0.0) ratio = 0.0;
+    if (ratio > 256.0) ratio = 256.0;
+    mSpeed.mValue = (FMOD_SINT64)(ratio * 4294967296.0);
 
     return FMOD_OK;
 }

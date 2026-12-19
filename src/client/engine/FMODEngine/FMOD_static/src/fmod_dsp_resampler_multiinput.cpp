@@ -55,7 +55,11 @@ FMOD_RESULT DSPResamplerMultiInput::read(float **outbuffer, int *outchannels, un
             FMOD_OS_Time_GetNs(&starttime);
         }
 
-        speed.mValue = mSpeed.mValue;      
+        speed.mValue = mSpeed.mValue;
+        if (speed.mValue < 0 || speed.mHi > 256)
+        {
+            speed.mValue = 0;
+        }
 
         if (!mBuffer)
         {

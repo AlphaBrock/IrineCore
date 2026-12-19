@@ -625,6 +625,16 @@ EtVector3 CEtSoundEngine::GetListenerPos()
 void CEtSoundEngine::_SetListener( EtVector3 &vPos, EtVector3 &vLook, EtVector3 &vUp )
 {
 	if( !m_pSystem ) return;
+	auto isFiniteVec = []( const EtVector3 &v ) -> bool {
+		unsigned int ux = 0, uy = 0, uz = 0;
+		memcpy( &ux, &v.x, sizeof( ux ) );
+		memcpy( &uy, &v.y, sizeof( uy ) );
+		memcpy( &uz, &v.z, sizeof( uz ) );
+		return ( ( ux & 0x7F800000U ) != 0x7F800000U )
+			&& ( ( uy & 0x7F800000U ) != 0x7F800000U )
+			&& ( ( uz & 0x7F800000U ) != 0x7F800000U );
+	};
+	if( !isFiniteVec( vPos ) || !isFiniteVec( vLook ) || !isFiniteVec( vUp ) ) return;
 	FMOD_VECTOR vPosF = { vPos.x, vPos.y, vPos.z };
 	FMOD_VECTOR vLookF = { vLook.x, vLook.y, vLook.z };
 	FMOD_VECTOR vUpF = { vUp.x, vUp.y, vUp.z };

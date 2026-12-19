@@ -1988,6 +1988,10 @@ FMOD_RESULT ChannelSoftware::setFrequency(float frequency)
         frequency *= ((1.0f - mParent->m3DPanLevel) + (mParent->mPitch3D * mParent->m3DPanLevel));
         frequency *= mParent->mChannelGroup->mRealPitch;
 
+        if (!FMOD_IsFiniteFloat(frequency))
+        {
+            frequency = (mSound && FMOD_IsFiniteFloat(mSound->mDefaultFrequency)) ? mSound->mDefaultFrequency : 44100.0f;
+        }
         if (frequency > mMaxFrequency)
         {
             FLOG((FMOD_DEBUG_LEVEL_LOG, __FILE__, __LINE__, "ChannelSoftware::setFrequency", "Warning!!! Extreme frequency being set (%.02f hz).  Possibly because of bad velocity in set3DAttributes call.\n", frequency));
@@ -2014,6 +2018,10 @@ FMOD_RESULT ChannelSoftware::setFrequency(float frequency)
         frequency *= ((1.0f - mParent->m3DPanLevel) + (mParent->mPitch3D * mParent->m3DPanLevel));
         frequency *= mParent->mChannelGroup->mRealPitch;
 
+        if (!FMOD_IsFiniteFloat(frequency))
+        {
+            frequency = (mSound && FMOD_IsFiniteFloat(mSound->mDefaultFrequency)) ? mSound->mDefaultFrequency : 44100.0f;
+        }
         if (frequency > mMaxFrequency)
         {
             FLOG((FMOD_DEBUG_LEVEL_LOG, __FILE__, __LINE__, "ChannelSoftware::setFrequency", "Warning!!! Extreme frequency being set (%.02f hz).  Possibly because of bad velocity in set3DAttributes call.\n", frequency));

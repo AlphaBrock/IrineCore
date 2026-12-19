@@ -111,6 +111,15 @@ float CEtSoundChannel::GetVolume()
 
 void CEtSoundChannel::SetPosition( EtVector3 &vPos )
 {
+	if( !m_pChannel ) return;
+	auto isFiniteCoord = []( float v ) -> bool {
+		unsigned int u = 0;
+		memcpy( &u, &v, sizeof( u ) );
+		return ( ( u & 0x7F800000U ) != 0x7F800000U ) && ( fabsf( v ) <= 1e7f );
+	};
+	if( !isFiniteCoord( vPos.x ) || !isFiniteCoord( vPos.y ) || !isFiniteCoord( vPos.z ) ) {
+		return;
+	}
 	FMOD_VECTOR Pos = { vPos.x, vPos.y, vPos.z };
 	CEtSoundEngine::s_FMODFuncLock.Lock();
 	FMOD_RESULT fr = m_pChannel->set3DAttributes( &Pos, NULL );

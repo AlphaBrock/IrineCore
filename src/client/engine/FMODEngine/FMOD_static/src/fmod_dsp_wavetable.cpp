@@ -3,6 +3,7 @@
 #ifdef FMOD_SUPPORT_SOFTWARE
 
 #include "fmod_channel_software.h"
+#include "fmod_3d.h"
 #include "fmod_dsp_wavetable.h"
 #include "fmod_dsp_resampler.h"
 #include "fmod_dsp_resampler_nointerp.h"
@@ -178,7 +179,7 @@ FMOD_RESULT DSPWaveTable::read(float **outbuffer, int *outchannels, unsigned int
         soundlength = samplesoftware->mLength;
 
         readbuffer = samplesoftware->mBuffer;
-        if (!readbuffer)
+        if (!readbuffer || soundlength == 0)
         {
             FMOD_memset(mBuffer, 0, outlength * sizeof(float) * mSound->mChannels);
             mDSPFinishTick = tick;
@@ -187,6 +188,10 @@ FMOD_RESULT DSPWaveTable::read(float **outbuffer, int *outchannels, unsigned int
             return FMOD_OK;
         }
         origspeed  = mSpeed;
+        if (origspeed.mValue < 0 || origspeed.mHi > 256)
+        {
+            origspeed.mValue = 0;
+        }
 
         if (mDSPClockEnd.mValue > 0 &&
             mDSPClockEnd.mValue < mSystem->mDSPClock.mValue + outlength)
@@ -247,7 +252,31 @@ FMOD_RESULT DSPWaveTable::read(float **outbuffer, int *outchannels, unsigned int
                 Work out what is going to end first.  The source data or the output?
             */
             pos      = mPosition;
-            pos.mHi -= soundoffset;     /* Take it out of 'sentence space' into 'sample space'. */
+            if (pos.mHi < soundoffset)
+            {
+                pos.mValue = 0;
+            }
+            else
+            {
+                pos.mHi -= soundoffset;     /* Take it out of 'sentence space' into 'sample space'. */
+            }
+            if (pos.mHi >= soundlength)
+            {
+                if (mDirection == DSPWAVETABLE_SPEEDDIR_BACKWARDS)
+                {
+                    pos.mHi = soundlength - 1;
+                    pos.mLo = 0;
+                }
+                else
+                {
+                    mPosition.mHi = soundoffset + soundlength;
+                    mPosition.mLo = 0;
+                    FMOD_memset(mBuffer + (readoffset * mSound->mChannels), 0, outlength * mSound->mChannels * sizeof(float));
+                    mDSPFinishTick = tick;
+                    mFlags |= FMOD_DSP_FLAG_FINISHED;
+                    break;
+                }
+            }
             speed    = origspeed;
             if (mDirection == DSPWAVETABLE_SPEEDDIR_BACKWARDS)
             {
@@ -255,7 +284,7 @@ FMOD_RESULT DSPWaveTable::read(float **outbuffer, int *outchannels, unsigned int
             }
 
             rlength = outlength;     /* Start it off defaulting to the amount requested */
-            if (origspeed.mValue > 0x100)
+            if (origspeed.mValue > 0)
             {
                 FMOD_UINT64P mixesleft, fracleft;
                 bool eos = false;
@@ -313,7 +342,7 @@ FMOD_RESULT DSPWaveTable::read(float **outbuffer, int *outchannels, unsigned int
 					mixesleft.mValue++;
                 }
 
-				if (mixesleft.mLo <= rlength)
+				if (mixesleft.mValue <= rlength)
     			{
                     endflag = FMOD_RESAMPLER_END_SOUND;
 					rlength = mixesleft.mLo;
@@ -622,6 +651,13 @@ FMOD_RESULT DSPWaveTable::getParameterInternal(int index, float *value, char *va
 */
 FMOD_RESULT DSPWaveTable::setFrequency(float frequency)
 {
+    if (!FMOD_IsFiniteFloat(frequency))
+    {
+        frequency = (mSound && FMOD_IsFiniteFloat(mSound->mDefaultFrequency) && mSound->mDefaultFrequency > 0.0f)
+            ? mSound->mDefaultFrequency
+            : 0.0f;
+    }
+
     if (frequency < 0)
     {
         mDirection = DSPWAVETABLE_SPEEDDIR_BACKWARDS;
@@ -639,17 +675,28 @@ FMOD_RESULT DSPWaveTable::setFrequency(float frequency)
 
     mFrequency = frequency;
 
+    if (mTargetFrequency <= 0)
+    {
+        mSpeed.mValue = 0;
+        return FMOD_OK;
+    }
+
 #ifdef PLATFORM_PSP
     /*
         Avoid casting to 64 bit, it is software emulated
         and very slow on PSP
     */
     float value = mFrequency / mTargetFrequency;
+    if (value < 0.0f) value = 0.0f;
+    if (value > 256.0f) value = 256.0f;
 
     mSpeed.mHi = (signed int)value;
     mSpeed.mLo = (unsigned int)((value - (signed int)value) * 4294967296.0f);
 #else
-    mSpeed.mValue = (FMOD_SINT64)(mFrequency / mTargetFrequency * 4294967296.0f);
+    double ratio = (double)mFrequency / (double)mTargetFrequency;
+    if (ratio < 0.0) ratio = 0.0;
+    if (ratio > 256.0) ratio = 256.0;
+    mSpeed.mValue = (FMOD_SINT64)(ratio * 4294967296.0);
 #endif
 
     return FMOD_OK;

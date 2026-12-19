@@ -997,14 +997,35 @@ FMOD_RESULT ChannelI::calcVolumeAndPitchFor3D(int delta)
                     pitch3d /= (SPEED_OF_SOUND * distancescale);
                 }
 
-                if (pitch3d < .000001f)
+                if (!FMOD_IsFiniteFloat(pitch3d))
+                {
+                    pitch3d = 1.0f;
+                }
+                else if (pitch3d < .000001f)
                 {
                     pitch3d = .000001f;
+                }
+                else if (pitch3d > 100.0f)
+                {
+                    pitch3d = 100.0f;
                 }
             }
         }
     }
 #endif
+
+    if (!FMOD_IsFiniteFloat(vol3d))
+    {
+        vol3d = 0.0f;
+    }
+    if (!FMOD_IsFiniteFloat(conevol))
+    {
+        conevol = 1.0f;
+    }
+    if (!FMOD_IsFiniteFloat(pitch3d))
+    {
+        pitch3d = 1.0f;
+    }
 
     mVolume3D     = vol3d;
     mConeVolume3D = conevol;
@@ -2798,6 +2819,11 @@ FMOD_RESULT ChannelI::setFrequency(float frequency)
         return FMOD_ERR_INVALID_HANDLE;
     }
 
+    if (!FMOD_IsFiniteFloat(frequency))
+    {
+        return FMOD_ERR_INVALID_FLOAT;
+    }
+
     if (frequency < mRealChannel[0]->mMinFrequency)
     {
         frequency = mRealChannel[0]->mMinFrequency;
@@ -3879,6 +3905,10 @@ FMOD_RESULT ChannelI::set3DAttributes(const FMOD_VECTOR *pos, const FMOD_VECTOR 
 
     if (pos)
     {
+        if (!FMOD_IsFiniteFloat(pos->x) || !FMOD_IsFiniteFloat(pos->y) || !FMOD_IsFiniteFloat(pos->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;
@@ -3912,6 +3942,10 @@ FMOD_RESULT ChannelI::set3DAttributes(const FMOD_VECTOR *pos, const FMOD_VECTOR 
 
     if (vel)
     {
+        if (!FMOD_IsFiniteFloat(vel->x) || !FMOD_IsFiniteFloat(vel->y) || !FMOD_IsFiniteFloat(vel->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;

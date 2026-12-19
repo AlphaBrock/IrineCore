@@ -278,6 +278,16 @@ static FMOD_INLINE FMOD_RESULT FMOD_CHECKFLOAT(float value)
     return FMOD_OK;
 }
 
+static FMOD_INLINE bool FMOD_IsFiniteFloat(float value)
+{
+    union {
+        float fval;
+        unsigned int ival;
+    } u;
+    u.fval = value;
+    return (u.ival & 0x7F800000U) != 0x7F800000U;
+}
+
 #endif
 
 

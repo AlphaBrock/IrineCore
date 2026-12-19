@@ -775,7 +775,7 @@ void CDnActionSignalImp::OnSignal( SignalTypeEnum Type, void *pPtr, LOCAL_TIME L
 					EtVector3 vListen = CEtSoundEngine::GetInstance().GetListenerPos();
 
 					float fLength = EtVec3Length( &(EtVector3)( GetObjectCross()->m_vPosition - vListen ) );
-					if( fLength > pStruct->fRange * 1.5f ) break;
+					if( !( fLength <= pStruct->fRange * 1.5f ) ) break;
 					if( pStruct->nVecSoundIndex->empty() ) break;
 
 #ifdef PRE_FIX_3DSOUND_DISTANCE

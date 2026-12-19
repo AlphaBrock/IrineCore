@@ -7779,6 +7779,10 @@ FMOD_RESULT SystemI::set3DListenerAttributes(int listener, const FMOD_VECTOR *po
 
     if (forward)
     {
+        if (!FMOD_IsFiniteFloat(forward->x) || !FMOD_IsFiniteFloat(forward->y) || !FMOD_IsFiniteFloat(forward->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;
@@ -7821,6 +7825,10 @@ FMOD_RESULT SystemI::set3DListenerAttributes(int listener, const FMOD_VECTOR *po
 
     if (up)
     {
+        if (!FMOD_IsFiniteFloat(up->x) || !FMOD_IsFiniteFloat(up->y) || !FMOD_IsFiniteFloat(up->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;
@@ -7863,6 +7871,10 @@ FMOD_RESULT SystemI::set3DListenerAttributes(int listener, const FMOD_VECTOR *po
 
     if (pos)
     {
+        if (!FMOD_IsFiniteFloat(pos->x) || !FMOD_IsFiniteFloat(pos->y) || !FMOD_IsFiniteFloat(pos->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;
@@ -7898,6 +7910,10 @@ FMOD_RESULT SystemI::set3DListenerAttributes(int listener, const FMOD_VECTOR *po
 
     if (vel)
     {
+        if (!FMOD_IsFiniteFloat(vel->x) || !FMOD_IsFiniteFloat(vel->y) || !FMOD_IsFiniteFloat(vel->z))
+        {
+            return FMOD_ERR_INVALID_FLOAT;
+        }
         #ifdef FMOD_DEBUG
         {
             FMOD_RESULT result;
