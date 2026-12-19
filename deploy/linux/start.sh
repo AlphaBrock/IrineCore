@@ -70,6 +70,18 @@ cd "${DIST_DIR}"
 export ODBCINI="${DIST_DIR}/config/odbc.ini"
 export LD_LIBRARY_PATH="${DIST_DIR}:${LD_LIBRARY_PATH:-}"
 
+# Load optional IRINE_PUBLIC_IP / IRINE_PRIVATE_IP from repo .env when not already set
+if [[ -f "${ROOT_DIR}/.env" ]]; then
+    if [[ -z "${IRINE_PUBLIC_IP:-}" ]]; then
+        _env_pub="$(grep -E '^IRINE_PUBLIC_IP=' "${ROOT_DIR}/.env" | tail -n1 | cut -d= -f2- | tr -d '\r"'\''' || true)"
+        [[ -n "${_env_pub}" ]] && export IRINE_PUBLIC_IP="${_env_pub}"
+    fi
+    if [[ -z "${IRINE_PRIVATE_IP:-}" ]]; then
+        _env_priv="$(grep -E '^IRINE_PRIVATE_IP=' "${ROOT_DIR}/.env" | tail -n1 | cut -d= -f2- | tr -d '\r"'\''' || true)"
+        [[ -n "${_env_priv}" ]] && export IRINE_PRIVATE_IP="${_env_priv}"
+    fi
+fi
+
 for srv in "${SERVERS[@]}"; do
     bin="${DIST_DIR}/${srv}"
     if [[ ! -x "${bin}" ]]; then

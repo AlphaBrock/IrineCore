@@ -15,6 +15,7 @@
 #include "VarArg.h"
 #include <fstream>
 #if !defined(_WIN32)
+#include <arpa/inet.h>
 #include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <ifaddrs.h>
@@ -1888,15 +1889,19 @@ void CIocpManager::_GetHostIPAddress()
 		}
 		::freeifaddrs(ifaddr);
 	}
-	if (!dwPrivateIP) dwPrivateIP = dwFallbackPrivateIP;
 	if (!dwPublicIP)  dwPublicIP  = dwFallbackPublicIP;
+	if (!dwPrivateIP) dwPrivateIP = dwPublicIP ? dwPublicIP : dwFallbackPrivateIP;
 	if (!dwPublicIP)  dwPublicIP  = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
 	if (!dwPrivateIP) dwPrivateIP = dwPublicIP;
 	in_addr pubAddr{}, privAddr{};
 	pubAddr.s_addr  = htonl(dwPublicIP);
 	privAddr.s_addr = htonl(dwPrivateIP);
-	m_strPublicIP  = inet_ntoa(pubAddr);
-	m_strPrivateIP = inet_ntoa(privAddr);
+	char szPub[INET_ADDRSTRLEN] = { 0 };
+	char szPriv[INET_ADDRSTRLEN] = { 0 };
+	::inet_ntop(AF_INET, &pubAddr,  szPub,  sizeof(szPub));
+	::inet_ntop(AF_INET, &privAddr, szPriv, sizeof(szPriv));
+	m_strPublicIP  = szPub;
+	m_strPrivateIP = szPriv;
 #else
 	DWORD dwPrivateIP		= 0;
 	DWORD dwPrivateIPMask	= 0;

@@ -10,6 +10,7 @@
 
 #include <fstream>
 #if !defined(_WIN32)
+#include <arpa/inet.h>
 #include <ifaddrs.h>
 #include <net/if.h>
 #endif
@@ -316,17 +317,15 @@ void CRUDPSocketFrame::GetHostAddr()
 		}
 		::freeifaddrs(ifaddr);
 	}
-	if (!dwPrivateIP) dwPrivateIP = dwFallbackPrivateIP;
 	if (!dwPublicIP)  dwPublicIP  = dwFallbackPublicIP;
+	if (!dwPrivateIP) dwPrivateIP = dwPublicIP ? dwPublicIP : dwFallbackPrivateIP;
 	if (!dwPublicIP)  dwPublicIP  = dwPrivateIP ? dwPrivateIP : ntohl(inet_addr("127.0.0.1"));
 	if (!dwPrivateIP) dwPrivateIP = dwPublicIP;
 	in_addr pubAddr{}, privAddr{};
 	pubAddr.s_addr  = htonl(dwPublicIP);
 	privAddr.s_addr = htonl(dwPrivateIP);
-	const char* pubStr  = inet_ntoa(pubAddr);
-	const char* privStr = inet_ntoa(privAddr);
-	if (pubStr)  _strcpy(m_szPublicIP,  _countof(m_szPublicIP),  pubStr,  (int)strlen(pubStr));
-	if (privStr) _strcpy(m_szPrivateIP, _countof(m_szPrivateIP), privStr, (int)strlen(privStr));
+	::inet_ntop(AF_INET, &pubAddr,  m_szPublicIP,  _countof(m_szPublicIP));
+	::inet_ntop(AF_INET, &privAddr, m_szPrivateIP, _countof(m_szPrivateIP));
 #else
 	DWORD dwPrivateIP		= 0;
 	DWORD dwPrivateIPMask	= 0;
