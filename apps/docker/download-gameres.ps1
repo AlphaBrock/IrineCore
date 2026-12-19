@@ -9,8 +9,7 @@
 # =============================================================================
 param(
     [string]$TargetDir = "",
-    [string]$GDriveId = "10kBXFPaQiL9HS1wSancp1lQNLrUKycqA",
-    [string]$Url = "",
+    [string]$Url = "https://github.com/IrineCore/IrineCore/releases/download/Cap60/Cap60GameRes.7z",
     [switch]$Force
 )
 
@@ -56,11 +55,11 @@ New-Item -ItemType Directory -Path $TargetDir -Force | Out-Null
 $DownloadUrl = if (-not [string]::IsNullOrWhiteSpace($Url)) {
     $Url
 } else {
-    "https://drive.usercontent.google.com/download?id=$GDriveId&export=download&confirm=t"
+    "https://github.com/IrineCore/IrineCore/releases/download/Cap60/Cap60GameRes.7z"
 }
 
 $TmpWork = Join-Path $TargetDir (".gameres-tmp-" + [System.Guid]::NewGuid().ToString("N").Substring(0, 8))
-$ArchivePath = Join-Path $TmpWork "GameRes.7z"
+$ArchivePath = Join-Path $TmpWork "Cap60GameRes.7z"
 $StageDir = Join-Path $TmpWork "extract"
 
 New-Item -ItemType Directory -Path $StageDir -Force | Out-Null
@@ -81,7 +80,7 @@ try {
 
     $size = (Get-Item $ArchivePath).Length
     if ($size -lt 1048576) {
-        throw "Downloaded file is unexpectedly small ($size bytes). Google Drive may have rate-limited the request."
+        throw "Downloaded file is unexpectedly small ($size bytes). The download URL may have returned an error page."
     }
 
     Write-Host "[IrineCore][GameRes] Extracting archive ($size bytes)..." -ForegroundColor Cyan

@@ -11,16 +11,15 @@
 #
 # Environment variables:
 #   IRINE_GAMERES_AUTO_DOWNLOAD  1 = download if missing (default), 0 = skip
-#   IRINE_GAMERES_GDRIVE_ID      Google Drive file ID (default: Cap 60 GameRes.7z)
-#   IRINE_GAMERES_URL            Optional direct HTTP(S) mirror URL override
+#   IRINE_GAMERES_URL            Cap 60 GameRes .7z archive URL (default: GitHub Release)
 #   IRINE_GAMERES_FORCE          1 = re-download even if GameRes exists
 # =============================================================================
 set -euo pipefail
 
 TARGET_DIR="${1:-${IRINE_GAMERES_CONTAINER_PATH:-./env/GameRes}}"
 AUTO_DOWNLOAD="${IRINE_GAMERES_AUTO_DOWNLOAD:-1}"
-GDRIVE_ID="${IRINE_GAMERES_GDRIVE_ID:-10kBXFPaQiL9HS1wSancp1lQNLrUKycqA}"
-CUSTOM_URL="${IRINE_GAMERES_URL:-}"
+DEFAULT_URL="https://github.com/IrineCore/IrineCore/releases/download/Cap60/Cap60GameRes.7z"
+DOWNLOAD_URL="${IRINE_GAMERES_URL:-${DEFAULT_URL}}"
 FORCE="${IRINE_GAMERES_FORCE:-0}"
 
 # Check if TARGET_DIR already contains a valid GameRes layout (Resource/ + MapData/ or Resource/Ext)
@@ -96,14 +95,8 @@ done
 
 mkdir -p "${TARGET_DIR}"
 
-if [[ -n "${CUSTOM_URL}" ]]; then
-    DOWNLOAD_URL="${CUSTOM_URL}"
-else
-    DOWNLOAD_URL="https://drive.usercontent.google.com/download?id=${GDRIVE_ID}&export=download&confirm=t"
-fi
-
 TMP_WORK="$(mktemp -d "${TARGET_DIR%/}/.gameres-tmp.XXXXXX" 2>/dev/null || mktemp -d /tmp/irine-gameres.XXXXXX)"
-ARCHIVE_PATH="${TMP_WORK}/GameRes.7z"
+ARCHIVE_PATH="${TMP_WORK}/Cap60GameRes.7z"
 STAGE_DIR="${TMP_WORK}/extract"
 
 cleanup() {
@@ -127,7 +120,7 @@ curl -fL \
 ARCHIVE_SIZE="$(wc -c < "${ARCHIVE_PATH}" 2>/dev/null || echo 0)"
 if (( ARCHIVE_SIZE < 1048576 )); then
     echo "[IrineCore][GameRes][ERROR] Downloaded file is unexpectedly small (${ARCHIVE_SIZE} bytes)." >&2
-    echo "[IrineCore][GameRes][ERROR] Google Drive may have rate-limited the download or returned an HTML page." >&2
+    echo "[IrineCore][GameRes][ERROR] The download mirror may have returned an HTML error page instead of Cap60GameRes.7z." >&2
     head -c 300 "${ARCHIVE_PATH}" >&2 || true
     echo "" >&2
     exit 1

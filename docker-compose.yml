@@ -112,8 +112,7 @@ services:
     command: ["${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"]
     environment:
       IRINE_GAMERES_AUTO_DOWNLOAD: "${IRINE_GAMERES_AUTO_DOWNLOAD:-1}"
-      IRINE_GAMERES_GDRIVE_ID: "${IRINE_GAMERES_GDRIVE_ID:-10kBXFPaQiL9HS1wSancp1lQNLrUKycqA}"
-      IRINE_GAMERES_URL: "${IRINE_GAMERES_URL:-}"
+      IRINE_GAMERES_URL: "${IRINE_GAMERES_URL:-https://github.com/IrineCore/IrineCore/releases/download/Cap60/Cap60GameRes.7z}"
       IRINE_GAMERES_CONTAINER_PATH: "${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"
     volumes:
       - "${IRINE_GAMERES_PATH:-./env/GameRes}:${IRINE_GAMERES_CONTAINER_PATH:-/irinecore/GameRes}"

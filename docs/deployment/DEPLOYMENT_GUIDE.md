@@ -116,7 +116,7 @@ Or run the entire 9-container stack (MSSQL + Nginx + all 7 Linux servers) via Do
 
 ### Automatic Cap 60 `GameRes` Download & Path Overrides in Docker
 
-On a fresh clone, **`irine-gameres-init`** automatically downloads and extracts the Cap 60 `GameRes.7z` archive into `IRINE_GAMERES_PATH` (default `./env/GameRes`) before the 6 resource-reading server containers (`irine-dbserver`, `irine-cashserver`, `irine-masterserver`, `irine-loginserver`, `irine-villageserver`, `irine-gameserver`) start. If `Resource/` is already present, `irine-gameres-init` skips downloading and exits immediately.
+On a fresh clone, **`irine-gameres-init`** automatically downloads and extracts the Cap 60 `Cap60GameRes.7z` GitHub Release archive into `IRINE_GAMERES_PATH` (default `./env/GameRes`) before the 6 resource-reading server containers (`irine-dbserver`, `irine-cashserver`, `irine-masterserver`, `irine-loginserver`, `irine-villageserver`, `irine-gameserver`) start. If `Resource/` is already present, `irine-gameres-init` skips downloading and exits immediately.
 
 You can also run the downloader standalone on Linux or Windows hosts:
 ```bash
@@ -131,8 +131,7 @@ You can also run the downloader standalone on Linux or Windows hosts:
 
 Control automatic download via `.env`:
 - `IRINE_GAMERES_AUTO_DOWNLOAD=1` (default) — set to `0` to disable automatic downloads.
-- `IRINE_GAMERES_GDRIVE_ID=10kBXFPaQiL9HS1wSancp1lQNLrUKycqA` — Cap 60 Google Drive archive ID.
-- `IRINE_GAMERES_URL=` — optional direct HTTP(S) mirror URL override.
+- `IRINE_GAMERES_URL=https://github.com/IrineCore/IrineCore/releases/download/Cap60/Cap60GameRes.7z` — Cap 60 GitHub Release archive URL (can be overridden with a custom mirror).
 
 All 6 resource-reading server containers mount `GameRes` read-only at `/irinecore/GameRes` by default, and `apps/docker/entrypoint.sh` automatically rewrites `[Resource] Path=` in a container-local runtime copy of `DN*.ini` without modifying your host `env/dist/config/*.ini` files.
 
