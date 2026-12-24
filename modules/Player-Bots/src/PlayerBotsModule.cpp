@@ -4,9 +4,11 @@
 // player-synced level/gear/skill scaling, and full INI configuration.
 // =============================================================================
 #include "PlayerBotsModule.h"
+#include "BotPartyTactics.h"
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <sstream>
 #include <string>
 
@@ -55,6 +57,21 @@ std::string ReadIniStringA(const WCHAR* section, const WCHAR* key, const char* d
     std::string out;
     for (size_t i = 0; buf[i] != L'\0'; ++i)
         out.push_back(static_cast<char>(buf[i] & 0x7F));
+    return out;
+}
+
+// The Win32 .ini API reads files without a BOM in the system code page, so callout text is read as raw UTF-8
+std::string ReadFileBytes(const std::wstring& path)
+{
+    std::string out;
+    FILE* file = nullptr;
+    if (_wfopen_s(&file, path.c_str(), L"rb") != 0 || !file)
+        return out;
+    char buf[1024];
+    size_t got = 0;
+    while (out.size() < 65536 && (got = std::fread(buf, 1, sizeof(buf), file)) > 0)
+        out.append(buf, got);
+    std::fclose(file);
     return out;
 }
 
@@ -563,6 +580,8 @@ std::string FormatNonCombatStrategies(uint32_t mask)
 bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
 {
     const std::wstring path = ResolveModuleConfigPath(moduleConfigDirPath, this);
+    m_callouts = BotStrategyUtil::ParseCalloutText(
+        ReadFileBytes(ResolveModuleConfigPath(moduleConfigDirPath, L"Player-Bots", L"Player-Bots-Callouts.conf")), 80);
 
     // [PlayerBots]
     m_config.enabled                 = (ReadIniInt(L"PlayerBots", L"Enabled", 1, path) != 0);
@@ -603,14 +622,32 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
 
     // [Survivability]
     m_config.botImmortal             = (ReadIniInt(L"Survivability", L"BotImmortal", 1, path) != 0);
-    m_config.botUnlimitedHP          = (ReadIniInt(L"Survivability", L"BotUnlimitedHP", 1, path) != 0);
-    m_config.botUnlimitedMP          = (ReadIniInt(L"Survivability", L"BotUnlimitedMP", 1, path) != 0);
+    m_config.botUnlimitedHP          = (ReadIniInt(L"Survivability", L"BotUnlimitedHP", 0, path) != 0);
+    m_config.botUnlimitedMP          = (ReadIniInt(L"Survivability", L"BotUnlimitedMP", 0, path) != 0);
+    m_config.botRetreatHpPercent     = ClampInt(ReadIniInt(L"Survivability", L"BotRetreatHpPercent", 20, path), 0, 60);
+    m_config.botRecoverPercent       = ClampInt(ReadIniInt(L"Survivability", L"BotRecoverPercent", 4, path), 0, 50);
 
     // [Damage]
     m_config.botDamagePercent        = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercent", 30, path), 1, 300);
     m_config.botDamagePercentHard    = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentHard", 0, path), 0, 300);
     m_config.botDamagePercentMaster  = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentMaster", 0, path), 0, 300);
     m_config.botDamagePercentAbyss   = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentAbyss", 0, path), 0, 300);
+    m_config.botPartyDamageLimit     = ClampInt(ReadIniInt(L"Damage", L"BotPartyDamageLimit", 0, path), 0, 700);
+
+    // [PartyTactics]
+    m_config.waitForHumanPull        = (ReadIniInt(L"PartyTactics", L"WaitForPlayerPull", 1, path) != 0);
+    m_config.splitTrashTargets       = (ReadIniInt(L"PartyTactics", L"SplitTrashTargets", 1, path) != 0);
+    m_config.rescueHuman             = (ReadIniInt(L"PartyTactics", L"RescuePlayer", 1, path) != 0);
+    m_config.rescueHpPercent         = ClampInt(ReadIniInt(L"PartyTactics", L"RescueHpPercent", 35, path), 5, 90);
+    m_config.rescueSurroundCount     = ClampInt(ReadIniInt(L"PartyTactics", L"RescueSurroundCount", 4, path), 0, 20);
+    m_config.ultimateIntervalSec     = ClampInt(ReadIniInt(L"PartyTactics", L"UltimateIntervalSec", 8, path), 0, 120);
+    m_config.fightOpenerSec          = ClampInt(ReadIniInt(L"PartyTactics", L"FightOpenerSec", 6, path), 0, 60);
+    m_config.burstOnLowBossHp        = (ReadIniInt(L"PartyTactics", L"BurstOnLowBossHp", 0, path) != 0);
+    m_config.reactionDelayMinMs      = ClampInt(ReadIniInt(L"PartyTactics", L"ReactionDelayMinMs", 250, path), 0, 1500);
+    m_config.reactionDelayMaxMs      = ClampInt(ReadIniInt(L"PartyTactics", L"ReactionDelayMaxMs", 450, path), m_config.reactionDelayMinMs, 1500);
+    m_config.dodgeMistakePercent     = ClampInt(ReadIniInt(L"PartyTactics", L"DodgeMistakePercent", 10, path), 0, 100);
+    m_config.trashFootworkOnly       = (ReadIniInt(L"PartyTactics", L"TrashFootworkOnly", 1, path) != 0);
+    m_config.personalities           = (ReadIniInt(L"PartyTactics", L"Personalities", 1, path) != 0);
 
     // [PartyBuffs]
     m_config.enableBotPartyGlobalBuffs    = (ReadIniInt(L"PartyBuffs", L"EnableBotPartyGlobalBuffs", 1, path) != 0);
@@ -689,6 +726,17 @@ const PlayerBotsConfig& PlayerBotsModule::GetActiveConfig() noexcept
             return pBots->GetConfig();
     }
     return s_DefaultConfig;
+}
+
+std::wstring PlayerBotsModule::GetCalloutText(const char* key, const WCHAR* fallback)
+{
+    if (auto* bots = dynamic_cast<PlayerBotsModule*>(ModuleRegistry::Instance().GetModule("Player-Bots")))
+    {
+        const auto it = bots->m_callouts.find(key ? key : "");
+        if (it != bots->m_callouts.end())
+            return it->second; // An empty value mutes that callout
+    }
+    return fallback ? fallback : L"";
 }
 
 void Addmod_Player_BotsScripts()

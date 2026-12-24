@@ -7079,6 +7079,8 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 			fDamage = ( GetHP() > 1 ) ? (float)( GetHP() - 1 ) : 0.f;
 			nNextHP = 1;
 		}
+		if( hBlowUser && fDamage > 0.f )
+			CDnAIBotController::RecordDamageDealt( hBlowUser.GetPointer(), this, ( (INT64)fDamage < GetHP() ) ? (INT64)fDamage : GetHP() );
 #endif
 		SetHP( nNextHP );
 #ifdef PRE_FIX_77172

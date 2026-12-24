@@ -267,6 +267,11 @@ void CDnMonsterActor::OnDamage( CDnDamageBase *pHitter, SHitParam &HitParam, Hit
 	CDnActor::OnDamage( pHitter, HitParam, pHitStruct );
 	INT64 nDamage = nTemp - GetHP();
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	if( DnActorHandle hDealer = pHitter->GetActorHandle() )
+		CDnAIBotController::RecordDamageDealt( hDealer.GetPointer(), this, nDamage );
+#endif
+
 	switch( pHitter->GetDamageObjectType() ) 
 	{
 		case DamageObjectTypeEnum::Actor:

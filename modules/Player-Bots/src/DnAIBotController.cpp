@@ -190,20 +190,15 @@ namespace
 	// =========================================================================
 	struct SkillLearnEntry
 	{
-		float fLearnedMaxRange;     // tightened whenever a cast whiffs against a live enemy
-		float fVerifiedHitMaxRange; // highest distance at which a hit was confirmed
+		Irine::Modules::BotRangeLearnState Range;
 		float fHitRateEMA;          // 0..1 smoothed hit reliability
 		float fAvgHitsPerCastEMA;   // multi-hit effectiveness
 		int nTotalCasts;
-		int nConsecutiveWhiffs;
 
 		SkillLearnEntry()
-			: fLearnedMaxRange( 0.f )
-			, fVerifiedHitMaxRange( 0.f )
-			, fHitRateEMA( 0.85f )
+			: fHitRateEMA( 0.85f )
 			, fAvgHitsPerCastEMA( 1.0f )
 			, nTotalCasts( 0 )
-			, nConsecutiveWhiffs( 0 )
 		{}
 	};
 
@@ -251,45 +246,16 @@ namespace
 			std::lock_guard<std::mutex> lock( m_Mutex );
 			unsigned __int64 key = MakeSkillKey( nJobID, nSkillID );
 			SkillLearnEntry& entry = m_SkillMap[key];
-			if( entry.fLearnedMaxRange <= 0.f )
-				entry.fLearnedMaxRange = fStaticMaxRange;
-
-			outPrevCap = entry.fLearnedMaxRange;
-			bool bTightened = false;
+			outPrevCap = ( entry.Range.learnedMax > 0.f ) ? entry.Range.learnedMax : fStaticMaxRange;
 
 			++entry.nTotalCasts;
 			float fHitVal = bHit ? 1.0f : 0.0f;
 			entry.fHitRateEMA = entry.fHitRateEMA * 0.78f + fHitVal * 0.22f;
+			if( bHit && nHitCount > 0 )
+				entry.fAvgHitsPerCastEMA = entry.fAvgHitsPerCastEMA * 0.75f + (float)nHitCount * 0.25f;
 
-			if( bHit )
-			{
-				entry.nConsecutiveWhiffs = 0;
-				if( nHitCount > 0 )
-					entry.fAvgHitsPerCastEMA = entry.fAvgHitsPerCastEMA * 0.75f + (float)nHitCount * 0.25f;
-
-				if( fCastDist > entry.fVerifiedHitMaxRange )
-					entry.fVerifiedHitMaxRange = fCastDist;
-
-				// Slowly relax cap slightly toward verified hit distance if previously over-tightened
-				if( fCastDist > entry.fLearnedMaxRange * 0.92f && entry.fLearnedMaxRange < fStaticMaxRange )
-				{
-					entry.fLearnedMaxRange = ClampF( entry.fLearnedMaxRange + 18.f, 80.f, fStaticMaxRange );
-				}
-			}
-			else
-			{
-				++entry.nConsecutiveWhiffs;
-				// If a skill missed at distance D, tighten its learned effective range so bots walk closer!
-				float fShrinkFactor = ( entry.nConsecutiveWhiffs >= 2 ) ? 0.74f : 0.82f;
-				float fCandidate = ClampF( fCastDist * fShrinkFactor, 80.f, fStaticMaxRange );
-				if( fCandidate < entry.fLearnedMaxRange - 8.f )
-				{
-					entry.fLearnedMaxRange = fCandidate;
-					bTightened = true;
-				}
-			}
-
-			outNewCap = entry.fLearnedMaxRange;
+			const bool bTightened = Irine::Modules::BotStrategyUtil::LearnSkillRange( entry.Range, fCastDist, fStaticMaxRange, bHit );
+			outNewCap = entry.Range.learnedMax;
 			return bTightened;
 		}
 
@@ -461,11 +427,18 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_vAvoidDir( 0.f, 1.f )
 	, m_fGateWaitTimer( 0.f )
 	, m_nSyncedGateIndex( -1 )
+	, m_uTacticsSeed( 1 )
+	, m_uiTacticsRoomID( 0 )
+	, m_uTacticsToken( 0 )
+	, m_bRetreating( false )
+	, m_fRecoverTimer( 0.f )
+	, m_vPendingCastTargetPos( 0.f, 0.f, 0.f )
 {
 }
 
 CDnAIBotController::~CDnAIBotController()
 {
+	EndTacticsStage();
 	m_vecWaypoints.clear();
 	m_mapSkillProfiles.clear();
 }
@@ -473,6 +446,7 @@ CDnAIBotController::~CDnAIBotController()
 void CDnAIBotController::OnStageStart()
 {
 	FinalizePendingSkillOutcome( true );
+	BeginTacticsStage();
 
 	m_hTargetActor.Identity();
 	m_hForcedAssistTarget.Identity();
@@ -563,6 +537,7 @@ void CDnAIBotController::EnsureRoleInitialized()
 	m_eEncounterMode = DetectEncounterMode();
 	if( !m_bStrategiesInitialized )
 		InitializeDefaultStrategies();
+	InitializeTactics();
 }
 
 void CDnAIBotController::InitializeDefaultStrategies()
@@ -610,6 +585,7 @@ void CDnAIBotController::RequestAssistEngage( DnActorHandle hTarget )
 	m_uNonCombatStrategies &= ~( Irine::Modules::NCS_PASSIVE | Irine::Modules::NCS_STAY );
 	m_uNonCombatStrategies |= Irine::Modules::NCS_FOLLOW;
 	m_bHasStayAnchor = false;
+	NoteAttackCommand();
 	if( hTarget && !hTarget->IsDie() )
 	{
 		m_hForcedAssistTarget = hTarget;
@@ -625,6 +601,7 @@ void CDnAIBotController::ObserveHumanAttackTarget( CDNGameRoom* pRoom, DnActorHa
 	if( !pRoom || !hTarget || hTarget->IsDie() || !hTarget->IsMonsterActor() )
 		return;
 	CTacticalLearningMemory::Get().SetRoomHumanTarget( pRoom->GetRoomID(), hTarget->GetUniqueID(), timeGetTime() );
+	NoteHumanAttack( pRoom );
 }
 
 bool CDnAIBotController::IsBuffAlreadyActiveOnTarget( CDnSkill* pSkill, CDnPlayerActor* pTarget ) const
@@ -734,7 +711,7 @@ void CDnAIBotController::ObserveBossHitOnActor( CDnActor* pHitter, CDnActor* pVi
 	const char* szAction = pMon->GetCurrentAction();
 	if( !szAction || !szAction[0] )
 		return;
-	if( strstr( szAction, "Stand" ) || strstr( szAction, "Move" ) || strstr( szAction, "Hit" ) || strstr( szAction, "Down" ) )
+	if( !Irine::Modules::BotStrategyUtil::IsFoeCombatAction( szAction ) )
 		return;
 
 	INT64 nMaxHP = pVictim->GetMaxHP();
@@ -799,7 +776,8 @@ float CDnAIBotController::GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* p
 	CDnGameTask* pGameTask = pRoom ? pRoom->GetGameTask() : NULL;
 	const int nDifficulty = pGameTask ? (int)pGameTask->GetStageDifficulty() : -1;
 	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
-	return (float)Irine::Modules::BotStrategyUtil::ResolveBotDamagePercent( nDifficulty, cfg ) / 100.f;
+	const int nPerBotPercent = Irine::Modules::BotStrategyUtil::ResolveBotDamagePercent( nDifficulty, cfg );
+	return GetSharedDamagePercent( pRoom, nPerBotPercent ) / 100.f;
 }
 
 INT64 CDnAIBotController::GetThreatDamage( CDnActor* pHitter, CDnActor* pTarget, INT64 nDamage )
@@ -850,7 +828,8 @@ void CDnAIBotController::FinalizePendingSkillOutcome( bool bForce )
 	if( !m_bPendingCastHit && !bForce )
 	{
 		if( m_hPendingCastTarget && !m_hPendingCastTarget->IsDie() &&
-			!HasEnemyBlow( m_hPendingCastTarget.GetPointer(), STATE_BLOW::BLOW_099 ) )
+			!HasEnemyBlow( m_hPendingCastTarget.GetPointer(), STATE_BLOW::BLOW_099 ) &&
+			XZDist( m_vPendingCastTargetPos, *m_hPendingCastTarget->GetPosition() ) <= 70.f ) // it walked away: not our range
 		{
 			bValidWhiff = true;
 		}
@@ -1029,6 +1008,8 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 			(bool)m_LastScan.hPriorityBoss || ( botCfg.smartDodgeAllFoes && m_LastScan.bHasAnyEnemy ) );
 		m_fScanTimer = ( bHighTempo ? 0.10f : 0.18f ) + ( m_fReactionJitter * 0.4f );
 	}
+
+	UpdateSelfPreservation( fDelta );
 
 	// Sync portal readiness whenever human enters/leaves an active stage portal
 	UpdateGateReadiness( fDelta );
@@ -1222,6 +1203,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 
 	// 1. Scan Party Members (Human Leader, Heals, Cures, Tank Presence, Raid Burst Buffs, Soft Ally Separation)
 	bool bAnyPartyBurstBuff = false;
+	float fBestEffective = FLT_MAX;
 	float fSpreadRad = (float)cfg.allySpreadRadius;
 	EtVector3 vRepulseAccum( 0.f, 0.f, 0.f );
 	if( pRoom )
@@ -1266,18 +1248,14 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 			INT64 nMaxHP = pMate->GetMaxHP();
 			float fHpRatio = ( nMaxHP > 0 ) ? ( (float)pMate->GetHP() / (float)nMaxHP ) : 1.0f;
 
-			// Prioritize Human Player's safety slightly higher than bots
-			float fEffectiveRatio = pSess->bIsAIBot() ? fHpRatio : ( fHpRatio - 0.14f );
+			// Prioritize Human Player's safety higher than bots
+			float fEffectiveRatio = BotStrategyUtil::ComputeHealOrder( fHpRatio, pSess->bIsAIBot(), cfg.botImmortal );
 			if( !pSess->bIsAIBot() && fHpRatio < 0.62f )
 				res.bHumanInDanger = true;
 
-			CDnPlayerActor* pCurLowest = res.hLowestHpAlly ? static_cast<CDnPlayerActor*>( res.hLowestHpAlly.GetPointer() ) : NULL;
-			float fBestEffective = ( pCurLowest && pCurLowest->GetUserSession() && !pCurLowest->GetUserSession()->bIsAIBot() )
-				? ( res.fLowestHpRatio - 0.14f )
-				: res.fLowestHpRatio;
-
 			if( !res.hLowestHpAlly || fEffectiveRatio < fBestEffective )
 			{
+				fBestEffective = fEffectiveRatio;
 				res.hLowestHpAlly = pMate->GetActorHandle();
 				res.fLowestHpRatio = fHpRatio;
 			}
@@ -1326,6 +1304,14 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 	bool bRespectAssistPull = ( !res.bIsNestEncounter && m_eEncounterMode == Mode_Dungeon &&
 		HasCombatStrategy( CS_ASSIST ) && cfg.assistHumanLeader && pLeaderPtr && !pLeaderPtr->IsDie() &&
 		!m_hForcedAssistTarget );
+	for( size_t i = 0; i < vecActors.size() && dwHumanTargetUID != 0 && !res.hHumanTarget; ++i )
+	{
+		if( vecActors[i] && !vecActors[i]->IsDie() && vecActors[i]->GetUniqueID() == dwHumanTargetUID )
+			res.hHumanTarget = vecActors[i];
+	}
+	TeamScan Team;
+	BeginTeamScan( Team, pLeaderPtr, res.hHumanTarget );
+	bRespectAssistPull = bRespectAssistPull && !Team.bHoldFire;
 	std::vector<EtVector3> vecEnemyPositions;
 	vecEnemyPositions.reserve( 16 );
 
@@ -1342,8 +1328,12 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		EtVector3 vMonPos = *pMon->GetPosition();
 		DnActorHandle hMonAggro = pMon->GetAggroTarget();
 
-		// Idle-pack pull discipline: in regular dungeons with CS_ASSIST, don't sprint far ahead to pull
-		// un-aggroed idle packs while the human player is far behind looting or talking to NPCs!
+		// The human player opens every fight (WaitForPlayerPull)
+		if( !MayEngageFoe( Team, pMon ) )
+			continue;
+
+		// Idle-pack pull discipline without WaitForPlayerPull: in regular dungeons with CS_ASSIST,
+		// don't sprint far ahead to pull un-aggroed idle packs while the human player is far behind looting or talking to NPCs!
 		if( bRespectAssistPull && !hMonAggro && hAct != res.hHumanTarget && hAct != m_hTargetActor )
 		{
 			float fDistFromHuman = XZDist( *pLeaderPtr->GetPosition(), vMonPos );
@@ -1384,6 +1374,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 			bNavReachable = HasNavMeshConnectivity( vMyPos, vMonPos, nNavCheckBudget );
 
 		int nScore = ScoreEnemyPriority( pMon, m_Role, fDistSq, pLeaderPtr, m_eEncounterMode, m_uCombatStrategies, res.hHumanTarget, m_pActor );
+		nScore += ScoreTeamwork( Team, pMon );
 		if( !bNavReachable )
 			nScore -= 1400;
 		else if( bBlockedByObj && !bBlockedByBreakable )
@@ -1422,9 +1413,13 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		const float fThreatScanRangeSq = bIsEliteOrBoss ? ( 1500.f * 1500.f ) : ( 900.f * 900.f );
 		if( ( bIsEliteOrBoss || bSmartAllFoes ) && fDistSq < fThreatScanRangeSq )
 		{
+			ObserveFoeAction( pMon );
+			if( bIsEliteOrBoss )
+				WarnHumanAboutFoe( pMon, pLeaderPtr );
+
 			BossThreatInfo candThreat;
 			AnalyzeBossThreat( pMon, vMyPos, candThreat );
-			if( candThreat.eKind != Threat_None && candThreat.bBotCurrentlyInDanger )
+			if( candThreat.eKind != Threat_None && candThreat.bBotCurrentlyInDanger && HasNoticedThreat( pMon, candThreat ) )
 			{
 				// Prioritize RoomWipe / Stomp, then whichever incoming attack hits soonest
 				if( !res.BossThreat.bBotCurrentlyInDanger ||
@@ -1438,6 +1433,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		}
 	}
 
+	EndTeamScan( Team, res );
 	res.bTargetHasLOS = bBestHasLOS;
 	res.hBlockingBreakableProp = hBestBlockingBreakable;
 
@@ -1457,7 +1453,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 	{
 		bool bBossIced = HasEnemyBlow( res.hPriorityBoss.GetPointer(), STATE_BLOW::BLOW_041 ) ||
 			HasEnemyBlow( res.hPriorityBoss.GetPointer(), STATE_BLOW::BLOW_144 );
-		bool bBossExecute = ( res.fBossHpRatio <= 0.35f );
+		bool bBossExecute = ( cfg.burstOnLowBossHp && res.fBossHpRatio <= 0.35f );
 		if( bBossIced || bAnyPartyBurstBuff || bBossExecute )
 			res.bBurstWindowActive = true;
 	}
@@ -1636,7 +1632,7 @@ void CDnAIBotController::AnalyzeBossThreat( CDnMonsterActor* pBoss, const EtVect
 		return;
 
 	const char* szActName = pElem->szName.c_str();
-	if( !szActName || strstr( szActName, "Stand" ) || strstr( szActName, "Move" ) || strstr( szActName, "Hit" ) || strstr( szActName, "Down" ) || strstr( szActName, "Die" ) )
+	if( !Irine::Modules::BotStrategyUtil::IsFoeCombatAction( szActName ) )
 		return;
 
 	float fCurFrame = pBoss->GetCurFrame();
@@ -2151,8 +2147,8 @@ float CDnAIBotController::GetEffectiveSkillMaxRange( const SkillProfile& prof ) 
 		SkillLearnEntry learned;
 		if( CTacticalLearningMemory::Get().QuerySkillLearning( m_pActor->GetJobClassID(), prof.nSkillID, learned ) )
 		{
-			if( learned.fLearnedMaxRange > 60.f && learned.fLearnedMaxRange < fMax )
-				fMax = learned.fLearnedMaxRange;
+			if( learned.Range.learnedMax > 60.f && learned.Range.learnedMax < fMax )
+				fMax = learned.Range.learnedMax;
 		}
 	}
 	return ClampF( fMax, 75.f, 750.f );
@@ -2347,6 +2343,8 @@ bool CDnAIBotController::TryReactToBossThreat()
 	BossThreatInfo& T = m_LastScan.BossThreat;
 	if( !T.bBotCurrentlyInDanger || !T.hBoss )
 		return false;
+	if( !ShouldTumbleAgainst( T ) )
+		return false; // UpdateMovementAndPositioning still steps out of the way
 
 	EtVector3 vMyPos = *m_pActor->GetPosition();
 	EtVector3 vAway = vMyPos - T.vHitOrigin;
@@ -2365,7 +2363,7 @@ bool CDnAIBotController::TryReactToBossThreat()
 			if( T.fTimeToImpact <= 0.34f && m_fJumpCooldown <= 0.f )
 			{
 				if( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest )
-					MaybeSendTacticalCallout( L"Stomp! Jump!", 26.f );
+					SayCallout( "Stomp", L"Stomp! Jump!", 26.f );
 				if( TryJumpStomp() )
 				{
 					m_fJumpCooldown = 1.6f;
@@ -2392,7 +2390,7 @@ bool CDnAIBotController::TryReactToBossThreat()
 				float fSafeDist = XZDist( vMyPos, m_LastScan.hSafeBuffProp->GetMatEx()->m_vPosition );
 				if( fSafeDist <= 105.f )
 					return false; // Already safely inside the buff prop!
-				MaybeSendTacticalCallout( L"Safe zone!", 26.f );
+				SayCallout( "SafeZone", L"Safe zone!", 26.f );
 				if( fSafeDist > 260.f && m_fDodgeCooldown <= 0.f )
 				{
 					EtVector3 vToSafe = m_LastScan.hSafeBuffProp->GetMatEx()->m_vPosition - vMyPos;
@@ -2495,6 +2493,7 @@ bool CDnAIBotController::TryCastIFrameSkill( const EtVector3& vEscapeDir )
 
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 		if( !prof.bHasIFrame ) continue;
+		if( prof.bIsUltimate && !IsUltimateReady() ) continue;
 
 		if( m_eMoveState == MoveState_Moving )
 			SendStopPacket();
@@ -2510,6 +2509,8 @@ bool CDnAIBotController::TryCastIFrameSkill( const EtVector3& vEscapeDir )
 		if( m_pActor->UseSkill( pSkill->GetClassID(), true ) == CDnSkill::UsingResult::Success )
 		{
 			SendUseSkillPacket( pSkill );
+			if( prof.bIsUltimate )
+				NoteUltimateCast();
 			m_fSkillDelayTimer = 0.32f;
 			return true;
 		}
@@ -2596,6 +2597,7 @@ bool CDnAIBotController::TryDirectionalTumble( const EtVector3& vEscapeDir, cons
 
 	m_pActor->CmdAction( szTumble, 0, 3.f );
 	SendActionPacket( szTumble, 0, 3.f, false );
+	NoteTumble();
 	return true;
 }
 
@@ -2723,6 +2725,13 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 		}
 	}
 
+	// Priority 0c: Almost dead - fall back behind the healer or the human player
+	if( !bHasGoal && GetRetreatPosition( vDesiredPos ) )
+	{
+		fStopDist = 90.f;
+		bHasGoal = true;
+	}
+
 	// Priority 1: Healer moves toward a wounded ally out of heal range
 	float fHealMoveThresh = ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest )
 		? ( (float)cfg.healThresholdNest / 100.f )
@@ -2766,6 +2775,8 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 		float fMyRadius = GetActorEffectiveRadius( m_pActor );
 		float fTargetRadius = GetActorEffectiveRadius( m_hTargetActor.GetPointer() );
 		float fEngageRange = GetDesiredCombatRange( fTargetRadius, fMyRadius );
+		if( bRangedBasic )
+			fEngageRange *= m_Personality.rangeScale;
 
 		// Defensive posture / low-HP self-preservation / non-tank boss aggro kite-back: widen spacing!
 		if( HasCombatStrategy( CS_DEFENSIVE ) || m_LastScan.bSelfInCriticalHp ||
@@ -3828,6 +3839,10 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 	if( HasNonCombatStrategy( NCS_GATHER_GATE ) && m_LastScan.bHumanInGate )
 		return;
 
+	// While falling back only ranged bots keep shooting
+	if( m_bRetreating && !HasRangedBasicAttack() )
+		return;
+
 	// 2. Combat against active Enemy Target - STRICT distance, vertical reach & LOS enforcement!
 	if( m_hTargetActor && !m_hTargetActor->IsDie() )
 	{
@@ -4040,9 +4055,9 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 		if( !bChosenIsHeal )
 			m_fBuffCheckTimer = 0.35f; // Promptly bring up remaining auras, toggles, summons & party buffs
 		if( bChosenIsBurstBuff && ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest ) )
-			MaybeSendTacticalCallout( L"Buffs up, burst now!", 26.f );
+			SayCallout( "BuffsUp", L"Buffs up, burst now!", 26.f );
 		else if( bChosenIsHeal && ( m_LastScan.bHumanInDanger || bCriticalAlly ) )
-			MaybeSendTacticalCallout( L"Healing!", 26.f );
+			SayCallout( "Healing", L"Healing!", 26.f );
 		return true;
 	}
 	return false;
@@ -4089,6 +4104,9 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	bool bNeedThreatThrottle = ( HasCombatStrategy( CS_THREAT ) && !HasCombatStrategy( CS_TANK ) &&
 		bTargetIsBoss && m_LastScan.bBotHasBossAggro && m_LastScan.bHasLiveTankAlly );
 	bool bDefensivePosture = ( HasCombatStrategy( CS_DEFENSIVE ) || m_LastScan.bSelfInCriticalHp );
+	const bool bUltimateReady = IsUltimateReady();
+	const bool bOpener = IsFightOpener();
+	bool bBestIsUltimate = false;
 
 	for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 	{
@@ -4128,7 +4146,7 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		float fCD = pSkill->GetDelayTime();
 		if( prof.bIsUltimate )
 		{
-			if( !HasCombatStrategy( CS_BURST ) ) continue;
+			if( !HasCombatStrategy( CS_BURST ) || !bUltimateReady ) continue;
 			if( bBossInvuln || bNeedThreatThrottle ) continue;
 			bool bValidUltTarget = bTargetIsBoss || ( !bIsNest && ( !bTargetIsTrash || m_LastScan.nEnemiesNearTarget >= 3 ) );
 			if( !bValidUltTarget ) continue;
@@ -4170,7 +4188,9 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		std::map<int, int>::const_iterator itLastCast = m_mapSkillLastCastSeq.find( pSkill->GetClassID() );
 		if( itLastCast == m_mapSkillLastCastSeq.end() )
 		{
-			fScore += 22.f;
+			// Without this limit every bot opens a fight with all of its big skills
+			if( !bOpener || fCD < 20.f )
+				fScore += 22.f;
 		}
 		else
 		{
@@ -4252,6 +4272,7 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 			fBestScore = fScore;
 			pBestSkill = pSkill;
 			fBestEffMaxRange = fEffMaxRange;
+			bBestIsUltimate = prof.bIsUltimate;
 		}
 	}
 
@@ -4281,8 +4302,10 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		SendUseSkillPacket( pBestSkill );
 		++m_nCombatCastSeq;
 		m_mapSkillLastCastSeq[pBestSkill->GetClassID()] = m_nCombatCastSeq;
+		if( bBestIsUltimate )
+			NoteUltimateCast();
 		float fBaseDelay = ClampF( (float)cfg.globalSkillDelayMs / 1000.f, 0.08f, 1.0f );
-		m_fSkillDelayTimer = fBaseDelay + m_fReactionJitter;
+		m_fSkillDelayTimer = ( fBaseDelay + m_fReactionJitter ) * m_Personality.delayScale;
 
 		// Arm the live hit/whiff learner for this skill cast!
 		FinalizePendingSkillOutcome( true );
@@ -4292,9 +4315,11 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		m_bPendingCastHit = false;
 		m_nPendingCastHitCount = 0;
 		m_hPendingCastTarget = m_hTargetActor;
+		if( m_hTargetActor )
+			m_vPendingCastTargetPos = *m_hTargetActor->GetPosition();
 
 		if( bTargetIsBoss && HasCombatStrategy( CS_TANK ) && IsThreatSkill( pBestSkill ) && bIsNest )
-			MaybeSendTacticalCallout( L"Got aggro, hit from behind!", 30.f );
+			SayCallout( "GotAggro", L"Got aggro, hit from behind!", 30.f );
 
 		return true;
 	}
@@ -4484,7 +4509,7 @@ bool CDnAIBotController::TryBasicComboAttack( float fDistToTargetBox, float fVer
 	m_pActor->CmdAction( szAction, 0, 3.f );
 	SendActionPacket( szAction, 0, 3.f, false );
 	++m_nBasicComboStep;
-	m_fSkillDelayTimer = ( bRangedBasic ? 0.44f : 0.36f ) + m_fReactionJitter;
+	m_fSkillDelayTimer = ( ( bRangedBasic ? 0.44f : 0.36f ) + m_fReactionJitter ) * m_Personality.delayScale;
 	return true;
 }
 

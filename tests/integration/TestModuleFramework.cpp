@@ -7,6 +7,7 @@
 #include "ModuleLoader.h"
 #ifdef IRINE_MOD_PLAYER_BOTS
 #include "PlayerBotsModule.h"
+#include "BotPartyTactics.h"
 #endif
 #ifdef IRINE_MOD_MAP_WARP
 #include "MapWarpModule.h"
@@ -69,8 +70,9 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   cfg.fullBotGear && cfg.fullBotCostume && cfg.fullBotCrests && cfg.equipBotWellsprings &&
                   !cfg.matchPlayerCashCostumes && !cfg.matchPlayerTalismans,
                   "Player-Bots [Gear] config loaded (full gear/costume/crests/wellsprings; Cap 60 talismans OFF)");
-            check(cfg.botImmortal && cfg.botUnlimitedHP && cfg.botUnlimitedMP,
-                  "Player-Bots [Survivability] config loaded (BotImmortal, BotUnlimitedHP, BotUnlimitedMP)");
+            check(cfg.botImmortal && !cfg.botUnlimitedHP && !cfg.botUnlimitedMP &&
+                  cfg.botRetreatHpPercent == 20 && cfg.botRecoverPercent == 4,
+                  "Player-Bots [Survivability] config loaded (immortal, but HP and MP are used up)");
             check(cfg.enableBotPartyGlobalBuffs && cfg.botPartyAtkBonusPercent == 25 &&
                   cfg.botPartyDefBonusPercent == 25 && cfg.botPartyHpMpBonusPercent == 25 &&
                   cfg.botPartySpeedBonusPercent == 15 && cfg.botPartyFinalDmgBonusPercent == 15,
@@ -217,8 +219,10 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 check(hurt > 0.4f && calm < 0.01f && BotStrategyUtil::StepPvPPressure(1.f, 1.f, 0.f, 4, 0.016f) <= 1.f,
                       "PvP bots: pressure rises with damage, fades in calm moments and stays within range");
 
-                const BotSurvivalRules pvpRules = BotStrategyUtil::ResolveSurvivalRules(cfg, true);
-                const BotSurvivalRules dungeonRules = BotStrategyUtil::ResolveSurvivalRules(cfg, false);
+                PlayerBotsConfig sturdy = cfg;
+                sturdy.botImmortal = sturdy.botUnlimitedHP = sturdy.botUnlimitedMP = true;
+                const BotSurvivalRules pvpRules = BotStrategyUtil::ResolveSurvivalRules(sturdy, true);
+                const BotSurvivalRules dungeonRules = BotStrategyUtil::ResolveSurvivalRules(sturdy, false);
                 check(!pvpRules.immortal && !pvpRules.unlimitedHP && !pvpRules.unlimitedMP &&
                       dungeonRules.immortal && dungeonRules.unlimitedHP && dungeonRules.unlimitedMP,
                       "PvP bots: can die and use MP while dungeon bots keep their survivability settings");
@@ -299,6 +303,111 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             check(!BotStrategyUtil::FormatCombatStrategies(coMask).empty() &&
                   !BotStrategyUtil::FormatNonCombatStrategies(ncMask).empty(),
                   "BotStrategyUtil strategy formatters produce readable labels");
+
+            // Party tactics: every default from Player-Bots.ini
+            check(cfg.botPartyDamageLimit == 0 && cfg.waitForHumanPull && cfg.splitTrashTargets &&
+                  cfg.rescueHuman && cfg.rescueHpPercent == 35 && cfg.rescueSurroundCount == 4 &&
+                  cfg.ultimateIntervalSec == 8 && cfg.fightOpenerSec == 6 && !cfg.burstOnLowBossHp &&
+                  cfg.reactionDelayMinMs == 250 && cfg.reactionDelayMaxMs == 450 &&
+                  cfg.dodgeMistakePercent == 10 && cfg.trashFootworkOnly && cfg.personalities,
+                  "Player-Bots [PartyTactics] config loaded");
+            check(PlayerBotsModule::GetCalloutText("BehindYou", L"fallback") == L"\u5c0f\u5fc3\u80cc\u540e\uff01" &&
+                  PlayerBotsModule::GetCalloutText("NoSuchKey", L"fallback") == L"fallback",
+                  "Player-Bots callouts are read as UTF-8 and fall back to English");
+
+            auto near_ = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
+            check(near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 0, 7, false), 30.f) &&
+                  near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 150, 1, false), 30.f) &&
+                  near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 150, 3, false), 15.f) &&
+                  near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 150, 3, true), 30.f),
+                  "Shared bot damage: no cap by default, split between bots, lifted for a rescue");
+
+            BotUltimateContext ult;
+            check(BotStrategyUtil::IsUltimateAllowed(ult, 1000, 8000, 6000), "Ultimate allowed when nothing happened yet");
+            ult.hasFightStart = true;
+            ult.fightStartMs = 0xFFFFFF00u; // also covers the 49-day tick wrap
+            check(!BotStrategyUtil::IsUltimateAllowed(ult, 0xFFFFFF00u + 5999u, 8000, 6000) &&
+                  BotStrategyUtil::IsUltimateAllowed(ult, 0xFFFFFF00u + 6000u, 8000, 6000) &&
+                  BotStrategyUtil::IsUltimateAllowed(ult, 0xFFFFFF00u + 1u, 0, 0),
+                  "No ultimate in the opener; 0 switches the rule off");
+            ult.hasLastUltimate = true;
+            ult.lastUltimateMs = 0xFFFFFF00u + 7000u;
+            check(!BotStrategyUtil::IsUltimateAllowed(ult, 0xFFFFFF00u + 14999u, 8000, 6000) &&
+                  BotStrategyUtil::IsUltimateAllowed(ult, 0xFFFFFF00u + 15000u, 8000, 6000),
+                  "One ultimate per interval for the whole bot party");
+
+            BotPullContext pull;
+            pull.isAggroOnParty = pull.isWounded = pull.isNearHumanTarget = true;
+            check(!BotStrategyUtil::MayEngageFoe(pull), "Bots wait while no fight is running");
+            pull.isFightRunning = true;
+            check(BotStrategyUtil::MayEngageFoe(pull), "Bots join a running fight");
+            pull = BotPullContext();
+            pull.isFightRunning = true;
+            check(!BotStrategyUtil::MayEngageFoe(pull), "Bots leave idle packs alone during a fight");
+            pull.isFightRunning = false;
+            pull.isHumanTarget = true;
+            check(BotStrategyUtil::MayEngageFoe(pull), "The player's target may always be attacked");
+
+            BotSplitContext split;
+            split.isHumanTarget = true;
+            split.isAssistBot = true;
+            const int assistScore = BotStrategyUtil::ComputeTrashSplitScore(split);
+            split.isAssistBot = false;
+            const int otherScore = BotStrategyUtil::ComputeTrashSplitScore(split);
+            BotSplitContext onHealer;
+            onHealer.isAggroOnHealer = true;
+            check(assistScore == 0 && otherScore == -780 && BotStrategyUtil::ComputeTrashSplitScore(onHealer) == 460 &&
+                  BotStrategyUtil::PickAssistIndex(17, 3) == 2 && BotStrategyUtil::PickAssistIndex(17, 0) == -1,
+                  "Only one bot assists on the player's trash target");
+
+            check(BotStrategyUtil::IsHumanInTrouble(0.3f, false, 1, 35, 4) && !BotStrategyUtil::IsHumanInTrouble(0.3f, false, 0, 35, 4) &&
+                  BotStrategyUtil::IsHumanInTrouble(1.f, true, 1, 35, 4) && BotStrategyUtil::IsHumanInTrouble(1.f, false, 4, 35, 4) &&
+                  !BotStrategyUtil::IsHumanInTrouble(1.f, false, 9, 35, 0),
+                  "Rescue triggers on low HP, knockdown or being surrounded");
+
+            check(BotStrategyUtil::ComputeReactionMs(250, 450, 0.f, false) == 250 && BotStrategyUtil::ComputeReactionMs(250, 450, 1.f, false) == 450 &&
+                  BotStrategyUtil::ComputeReactionMs(250, 450, 1.f, true) == 225 && BotStrategyUtil::ComputeReactionMs(0, 0, 1.f, false) == 0,
+                  "Reaction delay stays in range and halves for an alerted bot");
+            check(!BotStrategyUtil::ShouldTumble(false, false, 0.16f, false, true) && BotStrategyUtil::ShouldTumble(false, false, 0.25f, false, true) &&
+                  BotStrategyUtil::ShouldTumble(true, false, 0.16f, false, true) && BotStrategyUtil::ShouldTumble(false, true, 0.16f, false, true) &&
+                  BotStrategyUtil::ShouldTumble(false, false, 0.16f, false, false),
+                  "Weak attacks of normal foes are sidestepped, not tumbled");
+
+            check(BotStrategyUtil::IsFoeCombatAction("Attack_Down_Left") && BotStrategyUtil::IsFoeCombatAction("Attack31_CliffMove") &&
+                  BotStrategyUtil::IsFoeCombatAction("DieSKill") && BotStrategyUtil::IsFoeCombatAction("Breath_Start") &&
+                  !BotStrategyUtil::IsFoeCombatAction("AsaiWorrior_Hit_Front") && !BotStrategyUtil::IsFoeCombatAction("MO_Goblin_Down") &&
+                  !BotStrategyUtil::IsFoeCombatAction("Stand") && !BotStrategyUtil::IsFoeCombatAction("Deathknight_Attack_Stand") &&
+                  !BotStrategyUtil::IsFoeCombatAction("Stand_Attack_Ghoul_Mode") && !BotStrategyUtil::IsFoeCombatAction("Move_Front_Skill") &&
+                  !BotStrategyUtil::IsFoeCombatAction("Attack10_Mist_Behit") && BotStrategyUtil::IsFoeCombatAction("Attack8_SelfExplosionStand_Loop") && !BotStrategyUtil::IsFoeCombatAction(nullptr),
+                  "Boss attacks named Down/Move/Die are recognised, hit reactions are not");
+
+            check(BotStrategyUtil::UpdateRetreat(false, 0.20f, 20, false) && !BotStrategyUtil::UpdateRetreat(false, 0.21f, 20, false) &&
+                  BotStrategyUtil::UpdateRetreat(true, 0.44f, 20, false) && !BotStrategyUtil::UpdateRetreat(true, 0.46f, 20, false) &&
+                  !BotStrategyUtil::UpdateRetreat(true, 0.05f, 20, true) && !BotStrategyUtil::UpdateRetreat(true, 0.f, 0, false),
+                  "Retreat has hysteresis, tanks hold their ground, 0 switches it off");
+            check(BotStrategyUtil::ComputeHealOrder(0.5f, false, true) < BotStrategyUtil::ComputeHealOrder(0.01f, true, true) &&
+                  BotStrategyUtil::ComputeHealOrder(0.9f, false, true) > BotStrategyUtil::ComputeHealOrder(0.5f, true, true),
+                  "A player in need is healed before immortal bots");
+
+            BotRangeLearnState range;
+            BotStrategyUtil::LearnSkillRange(range, 300.f, 500.f, true);
+            const bool earlyShrink = BotStrategyUtil::LearnSkillRange(range, 480.f, 500.f, false) ||
+                                     BotStrategyUtil::LearnSkillRange(range, 480.f, 500.f, false);
+            const bool thirdShrink = BotStrategyUtil::LearnSkillRange(range, 480.f, 500.f, false);
+            check(!earlyShrink && thirdShrink && near_(range.learnedMax, 393.6f), "Skill range shrinks only after three whiffs in a row");
+            for (int i = 0; i < 30; ++i)
+                BotStrategyUtil::LearnSkillRange(range, 200.f, 500.f, false);
+            check(near_(range.learnedMax, 300.f), "Skill range never drops below a distance that already hit");
+
+            check(BotStrategyUtil::PickPersonality(5, 0) != BotStrategyUtil::PickPersonality(5, 1) &&
+                  BotStrategyUtil::PickPersonality(5, 1) != BotStrategyUtil::PickPersonality(5, 2) &&
+                  BotStrategyUtil::GetPersonalityTuning(BOT_PROTECTIVE, true).peelBonus > 0 &&
+                  BotStrategyUtil::GetPersonalityTuning(BOT_PROTECTIVE, false).peelBonus == 0,
+                  "Bots of one party get different personalities");
+
+            const auto lines = BotStrategyUtil::ParseCalloutText("\xEF\xBB\xBF# note\r\nA = \xE5\xBF\xAB jump\r\nMuted =\r\nBad\xE5\nLong=abcdef", 6);
+            check(lines.size() == 3 && lines.at("A") == L"\u5feb jump" && lines.at("Muted").empty() && lines.at("Long") == L"abcdef",
+                  "Callout parser handles BOM, comments, CRLF, muted keys and broken lines");
         }
     }
 #else

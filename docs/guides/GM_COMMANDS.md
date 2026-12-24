@@ -307,7 +307,7 @@ Prefix commands with **`bot`**, **`!bot`**, or **`bots`** (optional target filte
 | `bot status` | Prints each bot's role, level, active combat strategies, and non-combat strategies |
 | `bot stay` | Orders bots to hold position (disables `follow`) |
 | `bot follow` | Orders bots to follow the human party leader |
-| `bot attack` | Orders bots to engage enemies (clears `passive`, focuses leader's target) |
+| `bot attack` | Orders bots to engage enemies without waiting for the player to attack first (clears `passive`, focuses leader's target) |
 | `bot passive` | Orders bots to stop attacking (heals, cures, and party buffs remain active) |
 | `bot defensive` | Switches bots to safe defensive posture (`+defensive,+avoid_aoe,+dodge_cancel`) |
 | `bot aggressive` | Switches bots to maximum offense (`-defensive,+aoe,+burst`) |
@@ -319,7 +319,7 @@ Prefix commands with **`bot`**, **`!bot`**, or **`bots`** (optional target filte
 | `bot nc <+flag,-flag,...>` | Composes non-combat strategies (`follow`, `stay`, `buff`, `gather_gate`, `passive`, `reset`) |
 | `bot reset` | Restores all bots to default `Player-Bots.ini` strategies |
 
-Bot damage is set in the `[Damage]` section of `Player-Bots.ini`, not by a chat command: lower `BotDamagePercent` for weaker bots, raise it for stronger ones, then restart the game server.
+Bot damage is set in the `[Damage]` section of `Player-Bots.ini`, not by a chat command: lower `BotDamagePercent` for weaker bots, raise it for stronger ones, then restart the game server. `BotPartyDamageLimit` caps all bots together. Fight pacing (who attacks first, ultimates, reaction time) is in `[PartyTactics]`, and the callout text is in `Player-Bots-Callouts.conf`.
 
 ### Examples
 

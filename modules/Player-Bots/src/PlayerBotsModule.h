@@ -8,6 +8,7 @@
 #include "DNLevelCap.h"
 #include "ModuleRegistry.h"
 #include <cstdint>
+#include <map>
 #include <string>
 
 namespace Irine {
@@ -100,14 +101,32 @@ struct PlayerBotsConfig
 
     // [Survivability]
     bool botImmortal             = true;  // Bots cannot die (blocks lethal / wipe damage)
-    bool botUnlimitedHP          = true;  // Bots take 0 net HP loss and stay at full HP
-    bool botUnlimitedMP          = true;  // Bots consume 0 MP and stay at full MP
+    bool botUnlimitedHP          = false; // Bots take 0 net HP loss and stay at full HP
+    bool botUnlimitedMP          = false; // Bots consume 0 MP and stay at full MP
+    int  botRetreatHpPercent     = 20;    // Fall back below this HP, 0 = never (tanks never do)
+    int  botRecoverPercent       = 4;     // Max HP/MP regained per second out of combat or while falling back
 
     // [Damage] Final damage dealt by bots to monsters, as a percent of their computed damage
     int  botDamagePercent        = 30; // 100 = unscaled
     int  botDamagePercentHard    = 0;  // Per-difficulty override, 0 = use botDamagePercent
     int  botDamagePercentMaster  = 0;
     int  botDamagePercentAbyss   = 0;
+    int  botPartyDamageLimit     = 0;  // Cap for all bots together in percent of one bot, 0 = no cap
+
+    // [PartyTactics] Pacing and teamwork in dungeons and Nests; 0 switches a rule off
+    bool waitForHumanPull        = true;
+    bool splitTrashTargets       = true;
+    bool rescueHuman             = true;
+    int  rescueHpPercent         = 35;
+    int  rescueSurroundCount     = 4;
+    int  ultimateIntervalSec     = 8;    // One ultimate per interval for all bots together
+    int  fightOpenerSec          = 6;    // No ultimates in the first seconds of a fight
+    bool burstOnLowBossHp        = false; // Old behaviour: treat boss HP <= 35% as a burst window
+    int  reactionDelayMinMs      = 250;
+    int  reactionDelayMaxMs      = 450;
+    int  dodgeMistakePercent     = 10;   // Attacks a bot fails to notice; never room wipes or stomps
+    bool trashFootworkOnly       = true; // Tumble only against elites, bosses and heavy hits
+    bool personalities           = true;
 
     // [PartyBuffs]
     bool enableBotPartyGlobalBuffs    = true; // Global buffs active ONLY while in a party with AI bots
@@ -258,12 +277,15 @@ public:
     // Difficulty: 0=Easy, 1=Normal, 2=Hard, 3=Master, 4=Abyss
     bool ShouldAutoSummonBots(int difficulty, bool isNest) const noexcept;
     const PlayerBotsConfig& GetConfig() const noexcept { return m_config; }
+    // Callout line from Player-Bots-Callouts.conf; fallback when the file or the key is missing
+    static std::wstring GetCalloutText(const char* key, const WCHAR* fallback);
 
     // Safe accessor for GameServer components (falls back to default config if module not registered)
     static const PlayerBotsConfig& GetActiveConfig() noexcept;
 
 private:
     PlayerBotsConfig m_config;
+    std::map<std::string, std::wstring> m_callouts;
 };
 
 } // namespace Modules

@@ -2,6 +2,7 @@
 
 #include "DnActor.h"
 #include "DnAIBotBuildData.h"
+#include "BotPartyTactics.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -36,6 +37,8 @@ public:
 	static float GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* pTarget );
 	// Damage value used for threat: tank bots keep the threat of their unscaled damage.
 	static INT64 GetThreatDamage( CDnActor* pHitter, CDnActor* pTarget, INT64 nDamage );
+	// Damage actually dealt to a monster by a player, a bot or their summons, for the stage log
+	static void RecordDamageDealt( CDnActor* pHitter, CDnActor* pTarget, INT64 nDamage );
 
 	// Strategy engine accessors (composable combat & non-combat flags)
 	uint32_t GetCombatStrategies() const { return m_uCombatStrategies; }
@@ -187,6 +190,7 @@ private:
 		DnActorHandle hEnemyAttackingHealer;
 		DnActorHandle hHumanTarget;
 		DnActorHandle hLowestHpAlly;
+		DnActorHandle hHealerAlly;
 		float fLowestHpRatio;
 		float fMyHpRatio;
 		float fMyManaRatio;
@@ -416,6 +420,76 @@ private:
 	DnPropHandle m_hPathBlockingBreakable;
 
 	ArenaScanResult m_LastScan;
+
+	// ---- Dungeon and Nest tactics (DnAIBotPartyTactics.cpp) ----
+
+	struct FoeActionRead
+	{
+		int nActionIndex;
+		DWORD dwFirstSeen;
+		DWORD dwLastSeen;
+		int nReactMs;
+		bool bOverlooked;
+
+		FoeActionRead() : nActionIndex( -1 ), dwFirstSeen( 0 ), dwLastSeen( 0 ), nReactMs( 0 ), bOverlooked( false ) {}
+	};
+
+	// Lives for one ScanArenaAndParty call
+	struct TeamScan
+	{
+		DWORD dwNow;
+		unsigned int uiRoomID;
+		CDnPlayerActor* pLeader;
+		DnActorHandle hHealer;
+		DWORD dwHumanTargetUID;
+		EtVector3 vHumanTargetPos;
+		std::vector<DWORD> vecMateTargets;
+		bool bFightRunning;
+		bool bHoldFire;
+		bool bRescue;
+		bool bSplitTrash;
+		bool bAssistBot;
+		int nFoesAtHuman;
+
+		TeamScan()
+			: dwNow( 0 ), uiRoomID( 0 ), pLeader( NULL ), dwHumanTargetUID( 0 ), vHumanTargetPos( 0.f, 0.f, 0.f )
+			, bFightRunning( false ), bHoldFire( false ), bRescue( false ), bSplitTrash( false ), bAssistBot( false ), nFoesAtHuman( 0 )
+		{}
+	};
+
+	std::map<DWORD, FoeActionRead> m_mapFoeReads;
+	unsigned int m_uTacticsSeed;
+	unsigned int m_uiTacticsRoomID;
+	unsigned int m_uTacticsToken;
+	Irine::Modules::BotPersonalityTuning m_Personality;
+	bool m_bRetreating;
+	float m_fRecoverTimer;
+	EtVector3 m_vPendingCastTargetPos;
+
+	unsigned int GetTacticsRoomID() const;
+	float TacticsRand01();
+	void InitializeTactics();
+	void BeginTacticsStage();
+	void EndTacticsStage();
+	static float GetSharedDamagePercent( CDNGameRoom* pRoom, int nPerBotPercent );
+	static void NoteHumanAttack( CDNGameRoom* pRoom );
+	void NoteAttackCommand();
+	bool IsUltimateReady() const;
+	bool IsFightOpener() const;
+	void NoteUltimateCast();
+	void NoteTumble();
+	void BeginTeamScan( TeamScan& Team, CDnPlayerActor* pLeader, DnActorHandle hHumanTarget );
+	bool MayEngageFoe( TeamScan& Team, CDnMonsterActor* pMon );
+	int ScoreTeamwork( TeamScan& Team, CDnMonsterActor* pMon );
+	void EndTeamScan( TeamScan& Team, ArenaScanResult& res );
+	void ObserveFoeAction( CDnMonsterActor* pMon );
+	bool HasNoticedThreat( CDnMonsterActor* pMon, const BossThreatInfo& Threat ) const;
+	bool ShouldTumbleAgainst( const BossThreatInfo& Threat ) const;
+	void UpdateSelfPreservation( float fDelta );
+	bool GetRetreatPosition( EtVector3& vOut ) const;
+	void SayCallout( const char* szKey, const WCHAR* wszFallback, float fRoomCooldownSec );
+	void WarnHuman( int nChannel, const char* szKey, const WCHAR* wszFallback );
+	void WarnHumanAboutFoe( CDnMonsterActor* pMon, CDnPlayerActor* pLeader );
 
 	void EnsureRoleInitialized();
 	void InitializeDefaultStrategies();

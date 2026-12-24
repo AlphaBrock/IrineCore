@@ -1,0 +1,303 @@
+// =============================================================================
+// IrineCore - modules/Player-Bots/src/BotPartyTactics.cpp
+// Pure decision helpers for dungeon and Nest party bots.
+// =============================================================================
+#include "BotPartyTactics.h"
+#include <cstring>
+
+namespace Irine {
+namespace Modules {
+namespace BotStrategyUtil {
+
+namespace {
+
+float ClampFloat(float v, float lo, float hi) noexcept
+{
+    if (v < lo) return lo;
+    if (v > hi) return hi;
+    return v;
+}
+
+bool ContainsNoCase(const char* text, const char* needle) noexcept
+{
+    for (; *text; ++text)
+    {
+        const char* t = text;
+        const char* n = needle;
+        while (*t && *n)
+        {
+            char a = *t;
+            char b = *n;
+            if (a >= 'A' && a <= 'Z') a = static_cast<char>(a - 'A' + 'a');
+            if (b >= 'A' && b <= 'Z') b = static_cast<char>(b - 'A' + 'a');
+            if (a != b) break;
+            ++t;
+            ++n;
+        }
+        if (!*n) return true;
+    }
+    return false;
+}
+
+std::wstring DecodeUtf8(const std::string& in, size_t maxChars)
+{
+    std::wstring out;
+    size_t i = 0;
+    while (i < in.size() && out.size() < maxChars)
+    {
+        const unsigned char c = static_cast<unsigned char>(in[i]);
+        uint32_t cp = 0;
+        size_t extra = 0;
+        if (c < 0x80)                { cp = c; }
+        else if ((c & 0xE0) == 0xC0) { cp = c & 0x1F; extra = 1; }
+        else if ((c & 0xF0) == 0xE0) { cp = c & 0x0F; extra = 2; }
+        else if ((c & 0xF8) == 0xF0) { cp = c & 0x07; extra = 3; }
+        else                         { ++i; continue; }
+
+        if (i + extra >= in.size())
+            break;
+        bool valid = true;
+        for (size_t k = 1; k <= extra; ++k)
+        {
+            const unsigned char cc = static_cast<unsigned char>(in[i + k]);
+            if ((cc & 0xC0) != 0x80) { valid = false; break; }
+            cp = (cp << 6) | (cc & 0x3F);
+        }
+        if (!valid) { ++i; continue; }
+        i += extra + 1;
+
+        if (cp < 0x20 || (cp >= 0xD800 && cp <= 0xDFFF) || cp > 0x10FFFF)
+            continue;
+        if (cp >= 0x10000)
+        {
+            if (out.size() + 2 > maxChars)
+                break;
+            cp -= 0x10000;
+            out.push_back(static_cast<wchar_t>(0xD800 + (cp >> 10)));
+            out.push_back(static_cast<wchar_t>(0xDC00 + (cp & 0x3FF)));
+        }
+        else
+        {
+            out.push_back(static_cast<wchar_t>(cp));
+        }
+    }
+    return out;
+}
+
+std::string TrimBlanks(const std::string& in)
+{
+    const char* const blanks = " \t\r\n";
+    const size_t first = in.find_first_not_of(blanks);
+    if (first == std::string::npos)
+        return std::string();
+    return in.substr(first, in.find_last_not_of(blanks) - first + 1);
+}
+
+} // namespace
+
+float ComputeSharedBotDamagePercent(int perBotPercent, int partyLimitPercent, int botCount, bool rescue) noexcept
+{
+    const float perBot = static_cast<float>(perBotPercent);
+    if (partyLimitPercent <= 0 || botCount <= 0 || rescue)
+        return perBot;
+    const float share = perBot * (static_cast<float>(partyLimitPercent) / 100.f) / static_cast<float>(botCount);
+    return (share < perBot) ? share : perBot;
+}
+
+bool IsFightOpener(const BotUltimateContext& ctx, uint32_t nowMs, uint32_t openerMs) noexcept
+{
+    return openerMs > 0 && ctx.hasFightStart && (nowMs - ctx.fightStartMs) < openerMs;
+}
+
+bool IsUltimateAllowed(const BotUltimateContext& ctx, uint32_t nowMs, uint32_t intervalMs, uint32_t openerMs) noexcept
+{
+    if (IsFightOpener(ctx, nowMs, openerMs))
+        return false;
+    return intervalMs == 0 || !ctx.hasLastUltimate || (nowMs - ctx.lastUltimateMs) >= intervalMs;
+}
+
+bool MayEngageFoe(const BotPullContext& ctx) noexcept
+{
+    if (ctx.isHumanTarget)
+        return true;
+    return ctx.isFightRunning && (ctx.isAggroOnParty || ctx.isWounded || ctx.isNearHumanTarget);
+}
+
+int PickAssistIndex(uint32_t targetUID, int candidateCount) noexcept
+{
+    return (candidateCount > 0) ? static_cast<int>(targetUID % static_cast<uint32_t>(candidateCount)) : -1;
+}
+
+int ComputeTrashSplitScore(const BotSplitContext& ctx) noexcept
+{
+    int score = -140 * ((ctx.otherBotsOnFoe > 0) ? ctx.otherBotsOnFoe : 0);
+    if (ctx.isAssistBot && ctx.isHumanTarget)
+        return 0;
+    if (ctx.isHumanTarget)
+        score -= 780; // Cancels the assist bonus every bot gets for the player's target
+    if (ctx.isAggroOnHealer && !ctx.isTank)
+        score += 460;
+    // Leave foes next to the player alone unless they attack the player. Tanks never get that proximity bonus.
+    if (ctx.isNearHuman && !ctx.isAggroOnHuman && !ctx.isTank)
+        score -= 360;
+    return score;
+}
+
+bool IsHumanInTrouble(float hpRatio, bool isDown, int attackersNearby, int hpPercentThreshold, int surroundCount) noexcept
+{
+    if (attackersNearby <= 0)
+        return false;
+    return isDown || hpRatio * 100.f <= static_cast<float>(hpPercentThreshold) ||
+           (surroundCount > 0 && attackersNearby >= surroundCount);
+}
+
+int ComputeReactionMs(int minMs, int maxMs, float roll01, bool alreadyAlert) noexcept
+{
+    if (minMs < 0) minMs = 0;
+    if (maxMs < minMs) maxMs = minMs;
+    const int ms = minMs + static_cast<int>(static_cast<float>(maxMs - minMs) * ClampFloat(roll01, 0.f, 1.f));
+    return alreadyAlert ? ms / 2 : ms;
+}
+
+bool ShouldTumble(bool isEliteOrBoss, bool isWipeOrStomp, float threatDamageRatio, bool selfCritical, bool trashFootworkOnly) noexcept
+{
+    if (!trashFootworkOnly || isEliteOrBoss || isWipeOrStomp || selfCritical)
+        return true;
+    return threatDamageRatio >= 0.25f;
+}
+
+bool IsFoeCombatAction(const char* actionName) noexcept
+{
+    if (!actionName || !actionName[0])
+        return false;
+    // Battle idles (Attack_Stand, Stand_Attack_*), strafing (Move_*_Skill) and reactions (Hit_*, *_Behit)
+    static const char* const kNeverAttack[] = { "Attack_Stand", "AttackStand", "Behit" };
+    for (const char* name : kNeverAttack)
+    {
+        if (ContainsNoCase(actionName, name))
+            return false;
+    }
+    static const char* const kIdlePrefixes[] = { "Stand", "Move", "Hit" };
+    for (const char* prefix : kIdlePrefixes)
+    {
+        if (std::strncmp(actionName, prefix, std::strlen(prefix)) == 0)
+            return false;
+    }
+    if (ContainsNoCase(actionName, "Attack") || ContainsNoCase(actionName, "Skill"))
+        return true;
+    static const char* const kIdleNames[] = { "Stand", "Move", "Hit", "Down", "Die" };
+    for (const char* idle : kIdleNames)
+    {
+        if (std::strstr(actionName, idle) != nullptr)
+            return false;
+    }
+    return true;
+}
+
+bool UpdateRetreat(bool retreating, float hpRatio, int enterPercent, bool isTank) noexcept
+{
+    // A tank would drag the boss into the healer and the player
+    if (enterPercent <= 0 || isTank)
+        return false;
+    const float enter = static_cast<float>(enterPercent) / 100.f;
+    return hpRatio <= (retreating ? enter + 0.25f : enter);
+}
+
+float ComputeHealOrder(float hpRatio, bool isBot, bool botImmortal) noexcept
+{
+    if (isBot)
+        return hpRatio;
+    if (botImmortal && hpRatio < 0.60f)
+        return hpRatio - 1.f;
+    return hpRatio - 0.14f;
+}
+
+bool LearnSkillRange(BotRangeLearnState& state, float castDist, float staticMax, bool hit) noexcept
+{
+    const float kMinRange = 80.f;
+    const int   kWhiffsBeforeShrink = 3;
+    if (staticMax < kMinRange)
+        staticMax = kMinRange;
+    if (state.learnedMax <= 0.f)
+        state.learnedMax = staticMax;
+
+    if (hit)
+    {
+        state.consecutiveWhiffs = 0;
+        const float verified = ClampFloat(castDist, 0.f, staticMax);
+        if (verified > state.verifiedHitMax)
+            state.verifiedHitMax = verified;
+        if (castDist > state.learnedMax * 0.92f)
+            state.learnedMax = ClampFloat(state.learnedMax + 18.f, kMinRange, staticMax);
+        if (state.learnedMax < state.verifiedHitMax)
+            state.learnedMax = state.verifiedHitMax;
+        return false;
+    }
+
+    if (++state.consecutiveWhiffs < kWhiffsBeforeShrink)
+        return false;
+    state.consecutiveWhiffs = 0;
+
+    const float floorRange = (state.verifiedHitMax > kMinRange) ? state.verifiedHitMax : kMinRange;
+    const float candidate = ClampFloat(castDist * 0.82f, floorRange, staticMax);
+    if (candidate >= state.learnedMax - 8.f)
+        return false;
+    state.learnedMax = candidate;
+    return true;
+}
+
+BotPersonality PickPersonality(uint32_t seed, int slotIndex) noexcept
+{
+    const uint32_t slot = static_cast<uint32_t>(slotIndex > 0 ? slotIndex : 0);
+    return static_cast<BotPersonality>((seed % 3u + slot) % 3u);
+}
+
+BotPersonalityTuning GetPersonalityTuning(BotPersonality personality, bool enabled) noexcept
+{
+    BotPersonalityTuning tuning;
+    if (!enabled)
+        return tuning;
+    switch (personality)
+    {
+    case BOT_AGGRESSIVE:
+        tuning.rangeScale = 0.88f;
+        tuning.delayScale = 0.90f;
+        break;
+    case BOT_PROTECTIVE:
+        tuning.rangeScale = 1.08f;
+        tuning.delayScale = 1.12f;
+        tuning.peelBonus  = 220;
+        break;
+    default:
+        break;
+    }
+    return tuning;
+}
+
+std::map<std::string, std::wstring> ParseCalloutText(const std::string& utf8, size_t maxChars)
+{
+    std::map<std::string, std::wstring> out;
+    size_t pos = (utf8.compare(0, 3, "\xEF\xBB\xBF") == 0) ? 3 : 0;
+    while (pos < utf8.size())
+    {
+        size_t end = utf8.find('\n', pos);
+        if (end == std::string::npos)
+            end = utf8.size();
+        const std::string line = TrimBlanks(utf8.substr(pos, end - pos));
+        pos = end + 1;
+
+        if (line.empty() || line[0] == '#' || line[0] == ';')
+            continue;
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos)
+            continue;
+        const std::string key = TrimBlanks(line.substr(0, eq));
+        if (!key.empty())
+            out[key] = DecodeUtf8(TrimBlanks(line.substr(eq + 1)), maxChars);
+    }
+    return out;
+}
+
+} // namespace BotStrategyUtil
+} // namespace Modules
+} // namespace Irine

@@ -1,0 +1,107 @@
+// =============================================================================
+// IrineCore - modules/Player-Bots/src/BotPartyTactics.h
+// Pure decision helpers for dungeon and Nest party bots. No engine types, so the
+// test suite can cover them. Random rolls are passed in as 0..1 values.
+// =============================================================================
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <string>
+
+namespace Irine {
+namespace Modules {
+
+enum BotPersonality : int
+{
+    BOT_STEADY     = 0,
+    BOT_AGGRESSIVE = 1,
+    BOT_PROTECTIVE = 2,
+};
+
+struct BotPersonalityTuning
+{
+    float rangeScale = 1.f;  // Preferred distance to the target
+    float delayScale = 1.f;  // Pause between attacks
+    int   peelBonus  = 0;    // Extra target score for foes attacking the player or a healer
+};
+
+// What a bot knows about one foe before deciding whether it may be attacked
+struct BotPullContext
+{
+    bool isHumanTarget    = false; // The player hit it a moment ago
+    bool isFightRunning   = false; // The player attacked, or a foe attacked the party
+    bool isAggroOnParty   = false;
+    bool isWounded        = false;
+    bool isNearHumanTarget = false; // Same pack as the player's target
+};
+
+struct BotSplitContext
+{
+    bool isHumanTarget   = false;
+    bool isAssistBot     = false; // The one bot that helps with the player's target
+    bool isAggroOnHuman  = false;
+    bool isAggroOnHealer = false;
+    bool isNearHuman     = false;
+    bool isTank          = false;
+    int  otherBotsOnFoe  = 0;
+};
+
+struct BotUltimateContext
+{
+    bool     hasLastUltimate = false;
+    uint32_t lastUltimateMs  = 0;
+    bool     hasFightStart   = false;
+    uint32_t fightStartMs    = 0;
+};
+
+struct BotRangeLearnState
+{
+    float learnedMax        = 0.f;
+    float verifiedHitMax    = 0.f;
+    int   consecutiveWhiffs = 0;
+};
+
+namespace BotStrategyUtil
+{
+    // Percent of its computed damage that each bot deals. partyLimitPercent caps all bots together,
+    // measured in shares of one bot: 150 = one and a half bots, 0 = no cap. A rescue lifts the cap.
+    float ComputeSharedBotDamagePercent(int perBotPercent, int partyLimitPercent, int botCount, bool rescue) noexcept;
+
+    // One ultimate per interval for the whole bot party, and none right after a fight starts
+    bool IsUltimateAllowed(const BotUltimateContext& ctx, uint32_t nowMs, uint32_t intervalMs, uint32_t openerMs) noexcept;
+    bool IsFightOpener(const BotUltimateContext& ctx, uint32_t nowMs, uint32_t openerMs) noexcept;
+
+    bool MayEngageFoe(const BotPullContext& ctx) noexcept;
+
+    // Index of the bot that assists the player on this target; stable while the target stays the same
+    int PickAssistIndex(uint32_t targetUID, int candidateCount) noexcept;
+    // Added to the normal target score in trash fights
+    int ComputeTrashSplitScore(const BotSplitContext& ctx) noexcept;
+
+    bool IsHumanInTrouble(float hpRatio, bool isDown, int attackersNearby, int hpPercentThreshold, int surroundCount) noexcept;
+
+    // An alerted bot (foe chains one attack into the next) needs half the time
+    int  ComputeReactionMs(int minMs, int maxMs, float roll01, bool alreadyAlert) noexcept;
+    bool ShouldTumble(bool isEliteOrBoss, bool isWipeOrStomp, float threatDamageRatio, bool selfCritical, bool trashFootworkOnly) noexcept;
+
+    // False for idle, movement and hit-reaction animations. Names such as Attack_Down_Left stay attacks.
+    bool IsFoeCombatAction(const char* actionName) noexcept;
+
+    bool UpdateRetreat(bool retreating, float hpRatio, int enterPercent, bool isTank) noexcept;
+    // Lower value = healed first. A player below 60% always comes before bots, which cannot die.
+    float ComputeHealOrder(float hpRatio, bool isBot, bool botImmortal) noexcept;
+
+    // Returns true when the range was reduced. Whiffs on a target that moved away must not be reported.
+    bool LearnSkillRange(BotRangeLearnState& state, float castDist, float staticMax, bool hit) noexcept;
+
+    // Bots of one party get different personalities
+    BotPersonality PickPersonality(uint32_t seed, int slotIndex) noexcept;
+    BotPersonalityTuning GetPersonalityTuning(BotPersonality personality, bool enabled) noexcept;
+
+    // Reads "Key = text" lines from UTF-8 bytes. '#' and ';' start a comment line.
+    std::map<std::string, std::wstring> ParseCalloutText(const std::string& utf8, size_t maxChars);
+}
+
+} // namespace Modules
+} // namespace Irine
