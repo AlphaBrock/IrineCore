@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "DnCashShopPayItemDlg.h"
 #include "DnCashShopTask.h"
+#include "DnSingleLineText.h"
 #include "DnItem.h"
 #include "DnItemTask.h"
 #include "DnCashShopPayDlg.h"
@@ -122,7 +123,7 @@ void CDnCashShopPayItemDlg::SetInfo(eCashUnitType mode, const SCashShopItemInfo&
 
 			std::wstring strAbility = GetCashShopTask().GetAbilityString( id );
 			if( strAbility.length() > 0 )
-				m_pAbilityComboBox->AddItem( strAbility.c_str(), NULL, id, true );
+				m_pAbilityComboBox->AddItem( MakeSingleLineText( strAbility ).c_str(), NULL, id, true, strAbility.c_str() );
 		}
 
 		if (cartData.ability != ITEMCLSID_NONE)

@@ -4,6 +4,7 @@
 #include "DnCashShopPayItemDlg.h"
 #include "DnCashShopPayInfoItemDlg.h"
 #include "DnCashShopTask.h"
+#include "DnSingleLineText.h"
 #include "DnItemTask.h"
 #include "DnInterface.h"
 #include "DnSimpleTooltipDlg.h"
@@ -87,7 +88,7 @@ void CDnCashShopPayDlg::SPaySlotUnit::Set(const SCashShopItemInfo& info, const S
 
 				std::wstring strAbility = GetCashShopTask().GetAbilityString( id );
 				if( strAbility.length() > 0 )
-					pAbilityComboBox->AddItem( strAbility.c_str(), NULL, id, true );
+					pAbilityComboBox->AddItem( MakeSingleLineText( strAbility ).c_str(), NULL, id, true, strAbility.c_str() );
 			}
 
 			if (abilityCount <= 1)

@@ -2,6 +2,7 @@
 #include "DnCashShopRecvGiftDlg.h"
 #include "DnCashShopRecvGiftItemDlg.h"
 #include "DnCashShopTask.h"
+#include "DnSingleLineText.h"
 #include "DnCashShopPayItemDlg.h"
 #include "DnItemTask.h"
 #include "DnCommonUtil.h"
@@ -99,9 +100,11 @@ void CDnCashShopRecvGiftDlg::SCashShopGiftSlotUnit::Set(CASHITEM_SN sn, ITEMCLSI
 		std::wstring strAbility = GetCashShopTask().GetAbilityString( itemId );
 		if( strAbility.length() > 0 )
 		{
-			pAbility->SetTextWithEllipsis( strAbility.c_str(), L"..." );
+			// The tooltip can show several lines, so it keeps the original text.
+			std::wstring strSingleLine = MakeSingleLineText( strAbility );
+			pAbility->SetTextWithEllipsis( strSingleLine.c_str(), L"..." );
 			std::wstring strRenderText = pAbility->GetRenderText();
-			if( wcscmp( strAbility.c_str(), strRenderText.c_str() ) != 0 )
+			if( wcscmp( strSingleLine.c_str(), strRenderText.c_str() ) != 0 )
 				pAbility->SetTooltipText( strAbility.c_str() );
 			else
 				pAbility->SetTooltipText( L"" );

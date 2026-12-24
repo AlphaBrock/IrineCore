@@ -55,7 +55,7 @@ protected:
 	float m_fLineSpace;
 
 public:
-	void AddItem( const WCHAR* strText, void* pData, int nValue, bool bEllipsis = false );
+	void AddItem( const WCHAR* strText, void* pData, int nValue, bool bEllipsis = false, const WCHAR* strTooltip = NULL );	// strTooltip : shown instead of strText when hovering a shortened item
 	void RemoveAllItems();
 	void RemoveItem( int nIndex );
 	bool ContainsItem( const WCHAR* strText, UINT iStart=0 );

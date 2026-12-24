@@ -69,7 +69,7 @@ void CEtUIComboBox::Focus( bool bFocus )
 
 }
 
-void CEtUIComboBox::AddItem( const WCHAR* strText, void* pData, int nValue, bool bEllipsis )
+void CEtUIComboBox::AddItem( const WCHAR* strText, void* pData, int nValue, bool bEllipsis, const WCHAR* strTooltip )
 {
 	SComboBoxItem *pNewItem;
 	pNewItem = new SComboBoxItem;
@@ -90,7 +90,7 @@ void CEtUIComboBox::AddItem( const WCHAR* strText, void* pData, int nValue, bool
 	//wcscpy_s( pNewItem->strText, 256, strText );
 	wcscpy_s( pNewItem->strText, 256, tempStr.c_str());
 #ifdef PRE_FIX_COMBOBOX_ELLIPSIS
-	pNewItem->strOriginal = strText;
+	pNewItem->strOriginal = strTooltip ? strTooltip : strText;
 #endif
 	pNewItem->pData = pData;
 	pNewItem->nValue = nValue;

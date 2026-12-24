@@ -4515,13 +4515,16 @@ bool CDnTooltipDlg::SetItemText_CashItemAbility(CDnItem* pItem, const SCashShopI
 	if (abilList.empty())
 		return false;
 
+	// Costumes may use their description as ability text. SetItemText_CashItemDescription already shows it.
+	const std::wstring strDescription = GetEtUIXML().GetUIString( CEtUIXML::idCategory1, info.descId );
+
 	std::vector<std::wstring> abilityStringList;
 	std::vector<ITEMCLSID>::const_iterator iter = abilList.begin();
 	for (; iter != abilList.end(); ++iter)
 	{
 		ITEMCLSID id = *iter;
 		std::wstring strAbility = GetCashShopTask().GetAbilityString( id );
-		if( strAbility.length() > 0 )
+		if( strAbility.length() > 0 && strAbility != strDescription )
 			abilityStringList.push_back( strAbility );
 	}
 
@@ -4532,7 +4535,7 @@ bool CDnTooltipDlg::SetItemText_CashItemAbility(CDnItem* pItem, const SCashShopI
 		for (; strIter != abilityStringList.end(); ++strIter)
 		{
 			const std::wstring& str = *strIter;
-			m_pTextBox->AddText(str.c_str());
+			m_pTextBox->AddColorText(str.c_str());	// Item descriptions contain line breaks and color tags
 		}
 
 		return true;

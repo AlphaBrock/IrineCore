@@ -1,6 +1,7 @@
 #include "StdAfx.h"
 #include "DnCashShopPayInfoItemDlg.h"
 #include "DnCashShopTask.h"
+#include "DnSingleLineText.h"
 #include "DnInterface.h"
 #ifdef PRE_MOD_PETAL_WRITE
 #include "DnInterfaceString.h"
@@ -129,9 +130,11 @@ void CDnCashShopPayInfoItemDlg::SetInfo(const SCashShopItemInfo& data, const SCa
 		strAbility += GetCashShopTask().GetAbilityString( cartInfo.ability );
 		if( strAbility.length() > 0 )
 		{
-			m_pInfoStatic->SetTextWithEllipsis( strAbility.c_str(), L"..." );
+			// The tooltip can show several lines, so it keeps the original text.
+			std::wstring strSingleLine = MakeSingleLineText( strAbility );
+			m_pInfoStatic->SetTextWithEllipsis( strSingleLine.c_str(), L"..." );
 			std::wstring strRenderText = m_pInfoStatic->GetRenderText();
-			if( wcscmp( strAbility.c_str(), strRenderText.c_str() ) != 0 )
+			if( wcscmp( strSingleLine.c_str(), strRenderText.c_str() ) != 0 )
 				m_pInfoStatic->SetTooltipText( strAbility.c_str() );
 			else
 				m_pInfoStatic->SetTooltipText( L"" );
