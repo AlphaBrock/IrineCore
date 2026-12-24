@@ -1215,7 +1215,8 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 			CDnPlayerActor* pMate = static_cast<CDnPlayerActor*>( pSess->GetActorHandle().GetPointer() );
 			if( !pMate || pMate->IsDie() ) continue;
 
-			if( !pSess->bIsAIBot() && !res.hHumanLeader )
+			// Follow the party leader; any other living player when the leader is down
+			if( !pSess->bIsAIBot() && !pSess->bIsGMTrace() && ( !res.hHumanLeader || pRoom->IsPartyLeader( pSess->GetSessionID() ) ) )
 				res.hHumanLeader = pMate->GetActorHandle();
 
 			if( pMate != m_pActor )
@@ -1347,7 +1348,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		// Real aggro tracking: detect enemies attacking Human, Healer, or this bot!
 		if( hMonAggro && !hMonAggro->IsDie() )
 		{
-			if( hMonAggro == res.hHumanLeader && !res.hEnemyAttackingHuman )
+			if( hMonAggro->IsPlayerActor() && !static_cast<CDnPlayerActor*>( hMonAggro.GetPointer() )->IsAIBotActor() && !res.hEnemyAttackingHuman )
 				res.hEnemyAttackingHuman = hAct;
 			else if( hMonAggro->IsPlayerActor() )
 			{

@@ -449,11 +449,12 @@ private:
 		bool bRescue;
 		bool bSplitTrash;
 		bool bAssistBot;
-		int nFoesAtHuman;
+		std::vector<CDnPlayerActor*> vecHumans; // Living players
+		std::vector<int> vecFoesAtHuman;        // Close attackers, same order as vecHumans
 
 		TeamScan()
 			: dwNow( 0 ), uiRoomID( 0 ), pLeader( NULL ), dwHumanTargetUID( 0 ), vHumanTargetPos( 0.f, 0.f, 0.f )
-			, bFightRunning( false ), bHoldFire( false ), bRescue( false ), bSplitTrash( false ), bAssistBot( false ), nFoesAtHuman( 0 )
+			, bFightRunning( false ), bHoldFire( false ), bRescue( false ), bSplitTrash( false ), bAssistBot( false )
 		{}
 	};
 
@@ -488,7 +489,7 @@ private:
 	void UpdateSelfPreservation( float fDelta );
 	bool GetRetreatPosition( EtVector3& vOut ) const;
 	void SayCallout( const char* szKey, const WCHAR* wszFallback, float fRoomCooldownSec );
-	void WarnHuman( int nChannel, const char* szKey, const WCHAR* wszFallback );
+	void WarnHuman( CDnPlayerActor* pHuman, int nChannel, const char* szKey, const WCHAR* wszFallback );
 	void WarnHumanAboutFoe( CDnMonsterActor* pMon, CDnPlayerActor* pLeader );
 
 	void EnsureRoleInitialized();

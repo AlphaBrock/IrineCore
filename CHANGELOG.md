@@ -9,6 +9,7 @@ All notable changes to **IrineCore — OpenSource Dragon Nest Server Emulator** 
 - Hid the **Talisman system and Talisman tabs** on `CAP_60` (`!IRINE_FEATURE_TALISMAN_GAMEPLAY`) across client UI (Character Status Panel `ID_RADIOBUTTON5`, Inspect Player Panel `ID_RBT_TALISMAN`, Item Compound Renewal tab, NPC Trade Shop Talisman tab, and Inventory right-click equip/expansion) and rejected server-side Talisman slot open / move operations (`CDNUserItem`) while preserving full binary wire-protocol ABI compatibility.
 
 ### Player-Bots Enhancements (`modules/Player-Bots/`)
+- Parties of 2-4 players can now enter the 8-player Nests that need at least 5 (Sea, Green, Desert and Black Dragon); bots take the open seats up to 8 (`FillShortRaidParties`, on by default). Ordinary dungeons still get bots only for a single player. Needs a client built from this version. Bots copy the party leader's level and gear, cover the roles no player has, follow the leader and protect every player. They cannot become party leader and are left out when the party returns to a village.
 - Reworked how AI party bots pace dungeon and Nest fights (new `[PartyTactics]` section in `Player-Bots.ini`; each rule can be switched off on its own):
   - Bots attack only after the player attacks, a foe attacks the party, or `bot attack` is used (`WaitForPlayerPull`).
   - Against normal foes one bot helps with the player's target while the others take the foes attacking the player or a healer (`SplitTrashTargets`), and all of them help a player who is low, knocked down or surrounded (`RescuePlayer`).

@@ -85,6 +85,31 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader && cfg.smartDodgeAllFoes,
                   "Player-Bots [Strategies] & [CombatAI] config loaded (SmartDodgeAllFoes enabled)");
 
+            // 2-4 players in an 8-player Nest: one rule decides both entry and bot count
+            {
+                auto fill = [&cfg](int real, int minParty, int maxParty) {
+                    return BotStrategyUtil::ComputeRaidFillBots(real, minParty, maxParty, cfg);
+                };
+                check(cfg.fillShortRaidParties && fill(2, 5, 8) == 6 && fill(3, 5, 8) == 5 && fill(4, 5, 8) == 4,
+                      "Raid bots: 2-4 players in a 5-8 player Nest are filled up to 8");
+                check(fill(0, 5, 8) == 0 && fill(1, 5, 8) == 0 && fill(5, 5, 8) == 0 && fill(8, 5, 8) == 0,
+                      "Raid bots: a single player and full raids keep their own rules");
+                check(fill(2, 1, 4) == 0 && fill(3, 4, 4) == 0 && fill(2, -1, 4) == 0 && fill(2, -1, -1) == 0,
+                      "Raid bots: ordinary dungeons get no bots for 2-4 players");
+                check(fill(2, 5, -1) == 6 && fill(2, 5, 6) == 4, "Raid bots: the party maximum of the map is respected");
+
+                PlayerBotsConfig few = cfg;
+                few.maxBotsPerParty = 2;
+                check(BotStrategyUtil::ComputeRaidFillBots(2, 5, 8, few) == 0 && BotStrategyUtil::ComputeRaidFillBots(3, 5, 8, few) == 2,
+                      "Raid bots: nobody is let in when the bots cannot reach the minimum");
+                PlayerBotsConfig switchOff = cfg;
+                switchOff.fillShortRaidParties = false;
+                PlayerBotsConfig moduleOff = cfg;
+                moduleOff.enabled = false;
+                check(BotStrategyUtil::ComputeRaidFillBots(2, 5, 8, switchOff) == 0 && BotStrategyUtil::ComputeRaidFillBots(2, 5, 8, moduleOff) == 0,
+                      "Raid bots: FillShortRaidParties=0 and Enabled=0 restore the original party size rule");
+            }
+
             // PvP bots: config template, start rule, team filling, difficulty and fairness
             check(cfg.enablePvPBots && cfg.pvpDifficulty == PVP_BOT_NORMAL && cfg.pvpReactionMs == -1 &&
                   cfg.pvpDodgeChancePercent == -1 && cfg.pvpPunishChancePercent == -1 && cfg.pvpBotDamagePercent == -1 &&

@@ -353,6 +353,20 @@ int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcep
     return ClampInt((overridePercent > 0) ? overridePercent : cfg.botDamagePercent, 1, 300);
 }
 
+int ComputeRaidFillBots(int realPlayers, int minParty, int maxParty, const PlayerBotsConfig& cfg) noexcept
+{
+    const int raidPartyMin = 5; // Smaller minimums belong to ordinary dungeons, which keep their own rules
+    const int raidPartyMax = 8;
+    if (!cfg.enabled || !cfg.fillShortRaidParties)
+        return 0;
+    if (realPlayers < 2 || realPlayers >= raidPartyMin || minParty < raidPartyMin)
+        return 0;
+
+    const int seats = (maxParty <= 0 || maxParty > raidPartyMax) ? raidPartyMax : maxParty;
+    const int bots = ClampInt(seats - realPlayers, 0, ClampInt(cfg.maxBotsPerParty, 0, raidPartyMax - 1));
+    return (realPlayers + bots >= minParty) ? bots : 0;
+}
+
 bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept
 {
     if (!cfg.enabled || !cfg.enablePvPBots)
@@ -590,6 +604,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.autoSummonInDungeons    = (ReadIniInt(L"PlayerBots", L"AutoSummonInDungeons", 1, path) != 0);
     m_config.autoSummonInNests       = (ReadIniInt(L"PlayerBots", L"AutoSummonInNests", 1, path) != 0);
     m_config.useRecommendedPartySize = (ReadIniInt(L"PlayerBots", L"UseRecommendedPartySize", 1, path) != 0);
+    m_config.fillShortRaidParties    = (ReadIniInt(L"PlayerBots", L"FillShortRaidParties", 1, path) != 0);
 
     // [Scaling]
     m_config.syncLevelToPlayer       = (ReadIniInt(L"Scaling", L"SyncLevelToPlayer", 1, path) != 0);

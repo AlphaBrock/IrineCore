@@ -95,7 +95,7 @@ namespace AIBot
 	const BotJobSpec* FindJobSpec( BYTE cJobID );
 
 	void AnalyzeHumanBuildProfile( CDNUserSession* pHuman, HumanBuildProfile& outProfile );
-	void SelectSquadSpecs( BYTE cHumanJobID, int nBotCount, int nTargetLevel, std::vector<const BotJobSpec*>& outSpecs );
+	void SelectSquadSpecs( const std::vector<BYTE>& vecHumanJobs, int nBotCount, int nTargetLevel, std::vector<const BotJobSpec*>& outSpecs );
 	// PvP: random distinct classes, at most one healer per team and none in a 1v1
 	void SelectPvPSpecs( int nBotsTeamA, int nBotsTeamB, int nPerTeam, int nJobTier, unsigned int uSeed, std::vector<const BotJobSpec*>& outTeamA, std::vector<const BotJobSpec*>& outTeamB );
 	bool PopulateBotSession( CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, const HumanBuildProfile& humanProfile );

@@ -73,6 +73,7 @@ struct PlayerBotsConfig
     bool autoSummonInDungeons    = true;
     bool autoSummonInNests       = true;
     bool useRecommendedPartySize = true;
+    bool fillShortRaidParties    = true;  // 2-4 players may enter 8-player Nests; bots take the open seats
 
     // [Scaling]
     bool syncLevelToPlayer       = true;
@@ -239,6 +240,10 @@ namespace BotStrategyUtil
 
     // Percent applied to bot damage. Difficulty: 0=Easy, 1=Normal, 2=Hard, 3=Master, 4=Abyss
     int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcept;
+
+    // Bots that join 2-4 real players in a Nest made for at least five (0 = the original party size rule applies).
+    // Both the gate check and the bot spawn use this, so nobody is let in without the bots.
+    int ComputeRaidFillBots(int realPlayers, int minParty, int maxParty, const PlayerBotsConfig& cfg) noexcept;
 
     // PvP rooms
     bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept;

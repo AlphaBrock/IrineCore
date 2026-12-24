@@ -1284,6 +1284,7 @@ void CDNMasterConnection::SendRequestNextVillageInfo(int nMapIndex, int nEntered
 	{
 		CDNGameRoom::PartyStruct * pStruct = NULL;
 		CDNUserSession * pSession = NULL;
+		int nMember = 0;	// The master server reads the first N entries, so skipped members must not leave holes
 #if defined( PRE_PARTY_DB )
 		Packet.PartyData.PartyData = pRoom->GetPartyStructData();
 		Packet.PartyData.PartyData.iCurMemberCount = 0;
@@ -1294,7 +1295,7 @@ void CDNMasterConnection::SendRequestNextVillageInfo(int nMapIndex, int nEntered
 			pSession = pStruct->pSession;
 			if (pStruct && pSession && !pSession->bIsGMTrace() )
 			{
-				if (pSession->IsConnected() == false) continue;
+				if (pSession->IsConnected() == false || pSession->bIsAIBot()) continue;
 				if (pStruct->bLeader == true)
 				{
 					Packet.PartyData.nLeaderAccountDBID = pSession->GetAccountDBID();
@@ -1304,24 +1305,25 @@ void CDNMasterConnection::SendRequestNextVillageInfo(int nMapIndex, int nEntered
 #endif
 				}
 
-				Packet.PartyData.MemberInfo[i].nAccountDBID = pSession->GetAccountDBID();
+				Packet.PartyData.MemberInfo[nMember].nAccountDBID = pSession->GetAccountDBID();
 #if defined( PRE_PARTY_DB )
-				Packet.PartyData.MemberInfo[i].biCharacterDBID = pSession->GetCharacterDBID();
+				Packet.PartyData.MemberInfo[nMember].biCharacterDBID = pSession->GetCharacterDBID();
 #endif
-				Packet.PartyData.MemberInfo[i].cMemberIndex = (BYTE)pSession->GetPartyMemberIndex();
+				Packet.PartyData.MemberInfo[nMember].cMemberIndex = (BYTE)pSession->GetPartyMemberIndex();
 #if defined( PRE_ADD_NEWCOMEBACK )
 				if( pSession->GetComebackAppellation() > 0 )
-					Packet.PartyData.MemberInfo[i].bCheckComebackAppellation = true;
+					Packet.PartyData.MemberInfo[nMember].bCheckComebackAppellation = true;
 #endif
 #ifdef _USE_VOICECHAT
-				Packet.PartyData.MemberInfo[i].VoiceInfo.cVoiceAvailable = pSession->GetVoiceAvailable() == true ? 1 : 0;
-				memcpy(Packet.PartyData.MemberInfo[i].VoiceInfo.nMutedList, pSession->m_nVoiceMutedList, sizeof(UINT[PARTYCOUNTMAX]));
+				Packet.PartyData.MemberInfo[nMember].VoiceInfo.cVoiceAvailable = pSession->GetVoiceAvailable() == true ? 1 : 0;
+				memcpy(Packet.PartyData.MemberInfo[nMember].VoiceInfo.nMutedList, pSession->m_nVoiceMutedList, sizeof(UINT[PARTYCOUNTMAX]));
 #endif
 #if defined( PRE_PARTY_DB )
 				Packet.PartyData.PartyData.iCurMemberCount++;
 #else
 				Packet.PartyData.cMemberCount++;
 #endif
+				nMember++;
 			}
 			else
 				_DANGER_POINT();

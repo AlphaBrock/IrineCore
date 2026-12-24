@@ -295,7 +295,7 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 
 ## 4. Player-Bots Party Chat Commands (Any Player)
 
-When soloing a Hard/Master/Abyss dungeon or Nest with AI Party Bots enabled (`modules/Player-Bots/modules/Player-Bots.ini`), **any player** (no GM level required) can command their bots live in **Party Chat** (or Normal Chat inside a dungeon):
+When playing a Hard/Master/Abyss dungeon or Nest alone, or an 8-player Nest with 2-4 players, with AI Party Bots enabled (`modules/Player-Bots/modules/Player-Bots.ini`), **any player** (no GM level required) can command their bots live in **Party Chat** (or Normal Chat inside a dungeon):
 
 These commands have no effect on the bots that fill PvP rooms.
 

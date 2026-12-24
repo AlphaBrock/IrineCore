@@ -2356,11 +2356,13 @@ void CDnPartyTask::OnRecvRefreshMember(SCRefreshMember * pPacket)
 void CDnPartyTask::OnRecvRoomMemberInfo( SCROOM_SYNC_MEMBERINFO* pPacket )
 {
 	CDnGameTask* pGameTask = (CDnGameTask*)(CTaskManager::GetInstance().GetTask( "GameTask" ));
-	DnActorHandle hExistingLocal = ( !pPacket->bIsBreakInto && pGameTask && pGameTask->GetGameTaskType() != GameTaskType::PvP ) ? CDnActor::s_hLocalActor : CDnActor::Identity();
+	const bool bBotPartySync = ( !pPacket->bIsBreakInto && pGameTask && pGameTask->GetGameTaskType() != GameTaskType::PvP );
+	DnActorHandle hExistingLocal = bBotPartySync ? CDnActor::s_hLocalActor : CDnActor::Identity();
 
 	m_PartyRole = PartyRoleEnum::MEMBER;
+	std::vector<PartyStruct> VecPrevList;
 	if( pPacket->bIsStart == true )
-		m_VecPartyList.clear();
+		VecPrevList.swap( m_VecPartyList );
 	m_PartyState = ePartyState::NORMAL;
 
 	for( int i=0; i<pPacket->nCount; ++i ) 
@@ -2369,6 +2371,18 @@ void CDnPartyTask::OnRecvRoomMemberInfo( SCROOM_SYNC_MEMBERINFO* pPacket )
 		Struct.Assign( pPacket->Member[i] );
 		if( Struct.cMemberIndex >= PARTYMAX )
 			Struct.cMemberIndex = (BYTE)m_VecPartyList.size();
+
+		// Bots joined or left a running party: the other players keep their actor and the leader stays the same.
+		for( UINT j=0 ; bBotPartySync && Struct.nSessionID < 0x70000000 && j<VecPrevList.size() ; ++j )
+		{
+			if( VecPrevList[j].nSessionID != Struct.nSessionID ) continue;
+			Struct.hActor = VecPrevList[j].hActor;
+			Struct.vPos = VecPrevList[j].vPos;
+			Struct.bSync = VecPrevList[j].bSync;
+			Struct.bGMTrace = VecPrevList[j].bGMTrace;
+			Struct.bPartyMaster = VecPrevList[j].bPartyMaster;
+			break;
+		}
 
 		Struct.bCompleteBreakInto = true;
 		m_VecPartyList.push_back( Struct );
@@ -2384,7 +2398,27 @@ void CDnPartyTask::OnRecvRoomMemberInfo( SCROOM_SYNC_MEMBERINFO* pPacket )
 		}
 	}
 
-	if( !pPacket->bIsBreakInto && pGameTask && pGameTask->GetGameTaskType() != GameTaskType::PvP && m_nLocalActorPartyIndex == 0 )
+	int nRealMembers = 0, nFirstRealIndex = -1, nMasterIndex = -1;
+	for( UINT i=0 ; i<m_VecPartyList.size() ; ++i )
+	{
+		if( m_VecPartyList[i].nSessionID >= 0x70000000 || m_VecPartyList[i].bGMTrace ) continue;
+		++nRealMembers;
+		if( nFirstRealIndex < 0 ) nFirstRealIndex = (int)i;
+		if( m_VecPartyList[i].bPartyMaster ) nMasterIndex = (int)i;
+	}
+
+	if( bBotPartySync && nRealMembers > 1 )
+	{
+		// Several players with bots: this packet does not name the leader, so keep the known one.
+		if( nMasterIndex < 0 )
+		{
+			nMasterIndex = nFirstRealIndex;
+			m_VecPartyList[nMasterIndex].bPartyMaster = true;
+		}
+		if( nMasterIndex == m_nLocalActorPartyIndex )
+			m_PartyRole = PartyRoleEnum::LEADER;
+	}
+	else if( bBotPartySync && m_nLocalActorPartyIndex == 0 )
 	{
 		m_PrevPartyRole = PartyRoleEnum::SINGLE;
 		m_PartyRole = PartyRoleEnum::LEADER;
@@ -3899,6 +3933,9 @@ bool CDnPartyTask::DelegatePartyLeader(bool bExcludeMe)
 	{
 		const PartyStruct& memberInfo = m_VecPartyList[i];
 		if (memberInfo.nSessionID == CDnBridgeTask::GetInstance().GetSessionID() && bExcludeMe)
+			continue;
+
+		if (memberInfo.nSessionID >= 0x70000000)	// AI bots never lead a party
 			continue;
 
 		if (memberInfo.bAbsence == false && memberInfo.bPartyMaster == false && memberInfo.bGMTrace == false)

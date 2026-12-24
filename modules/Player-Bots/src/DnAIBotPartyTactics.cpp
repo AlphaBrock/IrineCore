@@ -210,7 +210,11 @@ void CDnAIBotController::BeginTeamScan( TeamScan& Team, CDnPlayerActor* pLeader,
 		if( pMate != m_pActor && eRole == AIBot::RoleType::Healer && !Team.hHealer )
 			Team.hHealer = pMate->GetActorHandle();
 		if( !pSess->bIsAIBot() )
+		{
+			if( !pSess->bIsGMTrace() )
+				Team.vecHumans.push_back( pMate );
 			continue;
+		}
 
 		if( pMate == m_pActor )
 			nMyBotIndex = nBots;
@@ -228,6 +232,7 @@ void CDnAIBotController::BeginTeamScan( TeamScan& Team, CDnPlayerActor* pLeader,
 				Team.vecMateTargets.push_back( hMateTarget->GetUniqueID() );
 		}
 	}
+	Team.vecFoesAtHuman.assign( Team.vecHumans.size(), 0 );
 	if( Team.dwHumanTargetUID != 0 )
 	{
 		const int nCandidates = ( nDealers > 0 ) ? nDealers : nBots;
@@ -266,19 +271,25 @@ int CDnAIBotController::ScoreTeamwork( TeamScan& Team, CDnMonsterActor* pMon )
 {
 	DnActorHandle hAggro = pMon->GetAggroTarget();
 	const bool bAggroAlive = ( hAggro && !hAggro->IsDie() );
-	const bool bAggroOnHuman = ( bAggroAlive && Team.pLeader && hAggro.GetPointer() == Team.pLeader );
 	const bool bAggroOnHealer = ( bAggroAlive && hAggro.GetPointer() != m_pActor && IsHealerJob( hAggro.GetPointer() ) );
-	const float fHumanDist = Team.pLeader ? FlatDist( *Team.pLeader->GetPosition(), *pMon->GetPosition() ) : FLT_MAX;
+	bool bAggroOnHuman = false;
+	float fHumanDist = FLT_MAX; // To the closest player
+	for( size_t h = 0; h < Team.vecHumans.size(); ++h )
+	{
+		const float fDist = FlatDist( *Team.vecHumans[h]->GetPosition(), *pMon->GetPosition() );
+		if( fDist < fHumanDist )
+			fHumanDist = fDist;
+		if( !bAggroAlive || hAggro.GetPointer() != Team.vecHumans[h] )
+			continue;
+		bAggroOnHuman = true;
+		if( fDist <= 340.f )
+			++Team.vecFoesAtHuman[h];
+	}
 	const bool bTank = HasCombatStrategy( CS_TANK ) || m_Role == AIBot::RoleType::Tank;
 
 	int nScore = 0;
-	if( bAggroOnHuman )
-	{
-		if( fHumanDist <= 340.f )
-			++Team.nFoesAtHuman;
-		if( Team.bRescue && !HasCombatStrategy( CS_HEALER ) )
-			nScore += 700;
-	}
+	if( bAggroOnHuman && Team.bRescue && !HasCombatStrategy( CS_HEALER ) )
+		nScore += 700;
 	if( bAggroOnHuman || bAggroOnHealer )
 		nScore += m_Personality.peelBonus;
 
@@ -310,18 +321,23 @@ void CDnAIBotController::EndTeamScan( TeamScan& Team, ArenaScanResult& res )
 	if( res.hPriorityBoss )
 		CDnAIBotPartyDirector::Get().NoteBoss( Team.uiRoomID, res.hPriorityBoss->GetUniqueID(), Team.dwNow );
 
-	if( !cfg.rescueHuman || !Team.pLeader || Team.pLeader->IsDie() )
+	if( !cfg.rescueHuman )
 		return;
-	const INT64 nMaxHP = Team.pLeader->GetMaxHP();
-	const float fHpRatio = ( nMaxHP > 0 ) ? (float)Team.pLeader->GetHP() / (float)nMaxHP : 1.f;
-	if( !BotStrategyUtil::IsHumanInTrouble( fHpRatio, Team.pLeader->IsDown(), Team.nFoesAtHuman, cfg.rescueHpPercent, cfg.rescueSurroundCount ) )
-		return;
+	for( size_t h = 0; h < Team.vecHumans.size(); ++h )
+	{
+		CDnPlayerActor* pHuman = Team.vecHumans[h];
+		const int nFoes = Team.vecFoesAtHuman[h];
+		const INT64 nMaxHP = pHuman->GetMaxHP();
+		const float fHpRatio = ( nMaxHP > 0 ) ? (float)pHuman->GetHP() / (float)nMaxHP : 1.f;
+		if( !BotStrategyUtil::IsHumanInTrouble( fHpRatio, pHuman->IsDown(), nFoes, cfg.rescueHpPercent, cfg.rescueSurroundCount ) )
+			continue;
 
-	CDnAIBotPartyDirector::Get().NoteRescue( Team.uiRoomID, Team.dwNow );
-	if( fHpRatio * 100.f <= (float)cfg.rescueHpPercent )
-		WarnHuman( CDnAIBotPartyDirector::Channel_LowHp, "LowHp", L"You are low, step back!" );
-	else if( cfg.rescueSurroundCount > 0 && Team.nFoesAtHuman >= cfg.rescueSurroundCount )
-		WarnHuman( CDnAIBotPartyDirector::Channel_Surrounded, "Surrounded", L"You are surrounded, I'm coming!" );
+		CDnAIBotPartyDirector::Get().NoteRescue( Team.uiRoomID, Team.dwNow );
+		if( fHpRatio * 100.f <= (float)cfg.rescueHpPercent )
+			WarnHuman( pHuman, CDnAIBotPartyDirector::Channel_LowHp, "LowHp", L"You are low, step back!" );
+		else if( cfg.rescueSurroundCount > 0 && nFoes >= cfg.rescueSurroundCount )
+			WarnHuman( pHuman, CDnAIBotPartyDirector::Channel_Surrounded, "Surrounded", L"You are surrounded, I'm coming!" );
+	}
 }
 
 // ---------------------------------------------------------------------------------------------
@@ -449,7 +465,8 @@ void CDnAIBotController::SayCallout( const char* szKey, const WCHAR* wszFallback
 	MaybeSendTacticalCallout( strText.c_str(), fRoomCooldownSec );
 }
 
-void CDnAIBotController::WarnHuman( int nChannel, const char* szKey, const WCHAR* wszFallback )
+// Tells one player, or everybody when pHuman is NULL
+void CDnAIBotController::WarnHuman( CDnPlayerActor* pHuman, int nChannel, const char* szKey, const WCHAR* wszFallback )
 {
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
 	if( !pRoom || !PlayerBotsModule::GetActiveConfig().enableTacticalCallouts )
@@ -462,7 +479,7 @@ void CDnAIBotController::WarnHuman( int nChannel, const char* szKey, const WCHAR
 	for( DWORD i = 0; i < pRoom->GetUserCount(); ++i )
 	{
 		CDNUserSession* pSess = pRoom->GetUserData( i );
-		if( pSess && !pSess->bIsAIBot() )
+		if( pSess && !pSess->bIsAIBot() && ( !pHuman || pSess == pHuman->GetUserSession() ) )
 			pSess->SendChat( CHATTYPE_PARTY, (int)strText.size(), m_pActor->GetName(), strText.c_str() );
 	}
 }
@@ -481,7 +498,7 @@ void CDnAIBotController::WarnHumanAboutFoe( CDnMonsterActor* pMon, CDnPlayerActo
 
 	if( Threat.eKind == Threat_RoomWipe )
 	{
-		WarnHuman( CDnAIBotPartyDirector::Channel_BigAttack, "BigAttack", L"Big attack coming, watch out!" );
+		WarnHuman( NULL, CDnAIBotPartyDirector::Channel_BigAttack, "BigAttack", L"Big attack coming, watch out!" );
 		return;
 	}
 	EtVector3 vToFoe = *pMon->GetPosition() - vHumanPos;
@@ -493,5 +510,5 @@ void CDnAIBotController::WarnHumanAboutFoe( CDnMonsterActor* pMon, CDnPlayerActo
 	EtVec3Normalize( &vToFoe, &vToFoe );
 	EtVec3Normalize( &vFacing, &vFacing );
 	if( EtVec3Dot( &vToFoe, &vFacing ) < -0.35f )
-		WarnHuman( CDnAIBotPartyDirector::Channel_BehindYou, "BehindYou", L"Behind you!" );
+		WarnHuman( pLeader, CDnAIBotPartyDirector::Channel_BehindYou, "BehindYou", L"Behind you!" );
 }

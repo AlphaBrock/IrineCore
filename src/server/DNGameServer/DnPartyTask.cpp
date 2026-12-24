@@ -553,7 +553,7 @@ int CDnPartyTask::OnRecvPartyLeaderSwap(CDNUserSession * pSession, char * pPacke
 			CDNGameRoom::PartyStruct * pNewLeaderStruct = GetRoom()->GetPartyDatabySessionID(pSwap->nSessionID, nNewSeq);
 			if (pNewLeaderStruct)
 			{
-				if (pNewLeaderStruct->pSession->bIsGMTrace())
+				if (pNewLeaderStruct->pSession->bIsGMTrace() || pNewLeaderStruct->pSession->bIsAIBot())
 					return ERROR_PARTY_LEADER_APPOINTMENTFAIL;
 
 				pLeaderStruct->bLeader = false;
@@ -1707,7 +1707,7 @@ void CDnPartyTask::AddPartyDB( CDNUserSession* pBreakIntoSession )
 			if( GetUserData(i) != NULL )
 			{
 				CDNGameRoom::PartyStruct *pStruct = GetPartyData( GetUserData(i) );
-				if( !pStruct->bLeader && pStruct->pSession )
+				if( !pStruct->bLeader && pStruct->pSession && !pStruct->pSession->bIsAIBot() )
 				{					
 					PartyData.biCharacterDBID[nCount] = pStruct->pSession->GetCharacterDBID();
 					PartyData.nSessionID[nCount] = pStruct->pSession->GetSessionID();

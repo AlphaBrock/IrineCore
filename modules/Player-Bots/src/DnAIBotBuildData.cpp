@@ -12,6 +12,8 @@
 #include "DnGlyph.h"
 #include "DnSkill.h"
 #include "DnWorld.h"
+#include "TaskManager.h"
+#include "DnGameTask.h"
 #include "DnActor.h"
 #include "DnPlayerActor.h"
 #include "Log.h"
@@ -273,7 +275,7 @@ namespace AIBot
 		}
 	}
 
-	void SelectSquadSpecs(BYTE cHumanJobID, int nBotCount, int nTargetLevel, std::vector<const BotJobSpec*>& outSpecs)
+	void SelectSquadSpecs(const std::vector<BYTE>& vecHumanJobs, int nBotCount, int nTargetLevel, std::vector<const BotJobSpec*>& outSpecs)
 	{
 		outSpecs.clear();
 		if (nBotCount <= 0)
@@ -281,9 +283,6 @@ namespace AIBot
 
 		const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
 		const int nJobTier = BotUtil::ResolveUnlockedJobTier(nTargetLevel, cfg.unlockJobByLevel);
-
-		const BotJobSpec* pHumanSpec = FindJobSpec(cHumanJobID);
-		RoleType humanRole = GetJobRole(cHumanJobID);
 
 		std::set<BYTE> usedKeys;
 		auto getJobKey = [nJobTier](const BotJobSpec* pSpec) -> BYTE {
@@ -293,14 +292,15 @@ namespace AIBot
 			return pSpec->cSecondJob;
 		};
 
-		if (pHumanSpec)
+		bool bHasTank = false, bHasHealer = false, bHasIceStacker = false;
+		for (size_t h = 0; h < vecHumanJobs.size(); ++h)
 		{
-			if (nJobTier == 0)
-				usedKeys.insert(pHumanSpec->cBaseClass);
-			else if (nJobTier == 1)
-				usedKeys.insert(pHumanSpec->cFirstJob);
-			else
-				usedKeys.insert(pHumanSpec->cSecondJob);
+			const RoleType humanRole = GetJobRole(vecHumanJobs[h]);
+			bHasTank = bHasTank || humanRole == RoleType::Tank;
+			bHasHealer = bHasHealer || humanRole == RoleType::Healer;
+			bHasIceStacker = bHasIceStacker || humanRole == RoleType::IceStacker;
+			if (const BotJobSpec* pHumanSpec = FindJobSpec(vecHumanJobs[h]))
+				usedKeys.insert(getJobKey(pHumanSpec));
 		}
 
 		auto tryAddJob = [&](BYTE cSecondJob, bool bStrictDistinctKey) -> bool {
@@ -336,17 +336,17 @@ namespace AIBot
 		}
 		else
 		{
-			if (humanRole != RoleType::Tank)
+			if (!bHasTank)
 			{
 				if (!tryAddJob(41, true)) // Guardian / Paladin
 					tryAddJob(26, true);  // Destroyer / Mercenary
 			}
-			if (humanRole != RoleType::Healer)
+			if (!bHasHealer)
 			{
 				if (!tryAddJob(43, true)) // Saint / Priest
 					tryAddJob(51, true);  // Physician / Alchemist
 			}
-			if (humanRole != RoleType::IceStacker)
+			if (!bHasIceStacker)
 			{
 				tryAddJob(36, true); // Elestra / Elemental Lord
 			}
@@ -2729,6 +2729,41 @@ int CDNGameRoom::GetTargetMapAIBotCount( int nTargetMapIdx, bool bContinueStage,
 	return nBots;
 }
 
+// Bots for 2-4 real players in the Nest entered through nEnterMapIdx, 0 when the original party size rule applies.
+// The difficulty is unknown at the gate, so the recommended party size is not used here.
+int CDNGameRoom::GetRaidFillAIBotCount( int nEnterMapIdx )
+{
+	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	if( !cfg.enabled || !cfg.autoSummonInNests || bIsPvPRoom() || bIsFarmRoom() || nEnterMapIdx <= 0 )
+		return 0;
+
+	DNTableFileFormat* pSox = GetDNTable( CDnTableDB::TMAP );
+	DNTableFileFormat* pDungeonSOX = GetDNTable( CDnTableDB::TDUNGEONENTER );
+	if( !pSox || !pDungeonSOX || !pSox->IsExistItem( nEnterMapIdx ) )
+		return 0;
+	if( pSox->GetFieldFromLablePtr( nEnterMapIdx, "_MapType" )->GetInteger() != EWorldEnum::MapTypeDungeon )
+		return 0;
+	const int nMapSubType = pSox->GetFieldFromLablePtr( nEnterMapIdx, "_MapSubType" )->GetInteger();
+	if( nMapSubType != EWorldEnum::MapSubTypeNest && nMapSubType != EWorldEnum::MapSubTypeNestNormal )
+		return 0;
+	const int nEnterTableID = pSox->GetFieldFromLablePtr( nEnterMapIdx, "_EnterConditionTableID" )->GetInteger();
+	if( nEnterTableID <= 0 || !pDungeonSOX->IsExistItem( nEnterTableID ) )
+		return 0;
+
+	return Irine::Modules::BotStrategyUtil::ComputeRaidFillBots( (int)GetRealUserCountWithoutGM(),
+		pDungeonSOX->GetFieldFromLablePtr( nEnterTableID, "_PartyOneNumMin" )->GetInteger(),
+		pDungeonSOX->GetFieldFromLablePtr( nEnterTableID, "_PartyOneNumMax" )->GetInteger(), cfg );
+}
+
+// Later areas of a Nest have no entry rule of their own
+static bool IsLaterDungeonArea( int nMapIdx )
+{
+	DNTableFileFormat* pSox = GetDNTable( CDnTableDB::TMAP );
+	return pSox && pSox->IsExistItem( nMapIdx ) &&
+		pSox->GetFieldFromLablePtr( nMapIdx, "_MapType" )->GetInteger() == EWorldEnum::MapTypeDungeon &&
+		pSox->GetFieldFromLablePtr( nMapIdx, "_EnterConditionTableID" )->GetInteger() <= 0;
+}
+
 void CDNGameRoom::DespawnAndRemoveAIBots( bool bNotifyClients )
 {
 	if( !HasAIBots() )
@@ -2880,27 +2915,20 @@ bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TD
 	if( bIsPvPRoom() )
 		return FillPvPRoomWithAIBots( nTargetMapIdx );
 
-	if( GetRealUserCountWithoutGM() != 1 )
-	{
-		if( HasAIBots() )
-		{
-			DespawnAndRemoveAIBots( bContinueStage );
-			return true;
-		}
-		return false;
-	}
-
+	// Bots are modelled on the party leader, or on the first player when nobody leads
+	std::vector<CDNUserSession*> vecHumans;
+	std::vector<BYTE> vecHumanJobs;
 	CDNUserSession* pHuman = NULL;
 	for( DWORD i = 0; i < (DWORD)m_VecMember.size(); ++i )
 	{
-		if( m_VecMember[i].pSession && !m_VecMember[i].pSession->bIsAIBot() && !m_VecMember[i].pSession->bIsGMTrace() )
-		{
-			pHuman = m_VecMember[i].pSession;
-			break;
-		}
+		CDNUserSession* pSession = m_VecMember[i].pSession;
+		if( !pSession || pSession->bIsAIBot() || pSession->bIsGMTrace() )
+			continue;
+		vecHumans.push_back( pSession );
+		vecHumanJobs.push_back( pSession->GetUserJob() );
+		if( !pHuman || m_VecMember[i].bLeader )
+			pHuman = pSession;
 	}
-	if( !pHuman )
-		return false;
 
 	int nCurrentBots = 0;
 	int nFirstBotLevel = -1;
@@ -2914,7 +2942,21 @@ bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TD
 		}
 	}
 
-	int nWantedBots = GetTargetMapAIBotCount( nTargetMapIdx, bContinueStage, nCurrentBots, StageDifficulty );
+	int nWantedBots = 0;
+	if( vecHumans.size() == 1 )
+	{
+		nWantedBots = GetTargetMapAIBotCount( nTargetMapIdx, bContinueStage, nCurrentBots, StageDifficulty );
+	}
+	else if( vecHumans.size() > 1 )
+	{
+		nWantedBots = GetRaidFillAIBotCount( nTargetMapIdx );
+		if( nCurrentBots > 0 && bContinueStage && m_pTaskMng && IsLaterDungeonArea( nTargetMapIdx ) )
+		{
+			CDnGameTask* pGameTask = static_cast<CDnGameTask*>( m_pTaskMng->GetTask( "GameTask" ) );
+			if( pGameTask )
+				nWantedBots = min( nCurrentBots, GetRaidFillAIBotCount( pGameTask->GetEnterMapTableID() ) );
+		}
+	}
 
 	if( nWantedBots <= 0 )
 	{
@@ -2940,17 +2982,27 @@ bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TD
 		DespawnAndRemoveAIBots( bContinueStage );
 
 	std::vector<const AIBot::BotJobSpec*> vecSpecs;
-	AIBot::SelectSquadSpecs( pHuman->GetUserJob(), nWantedBots, nDesiredBotLevel, vecSpecs );
+	AIBot::SelectSquadSpecs( vecHumanJobs, nWantedBots, nDesiredBotLevel, vecSpecs );
 
-	// Ensure human leader owns a valid party slot index so gate/ready packets stay aligned
-	int nHumanIdx = pHuman->GetPartyMemberIndex();
-	if( nHumanIdx < 0 || nHumanIdx >= PARTYMAX )
+	// Every player owns a valid party slot before bots take the free ones, so gate/ready packets stay aligned
+	for( size_t h = 0; h < vecHumans.size(); ++h )
 	{
-		nHumanIdx = 0;
-		pHuman->SetPartyMemberIndex( nHumanIdx );
+		CDNUserSession* pMember = vecHumans[h];
+		int nSlot = pMember->GetPartyMemberIndex();
+		bool bNeedSlot = ( nSlot < 0 || nSlot >= PARTYMAX );
+		if( !bNeedSlot && m_nPartyMemberIndex[nSlot] != 0 && m_nPartyMemberIndex[nSlot] != pMember->GetSessionID() )
+			bNeedSlot = ( GetUserSession( m_nPartyMemberIndex[nSlot] ) != NULL );
+		for( int s = 0; s < PARTYMAX && bNeedSlot; ++s )
+		{
+			if( m_nPartyMemberIndex[s] != 0 && m_nPartyMemberIndex[s] != pMember->GetSessionID() )
+				continue;
+			nSlot = s;
+			pMember->SetPartyMemberIndex( nSlot );
+			bNeedSlot = false;
+		}
+		if( !bNeedSlot && m_nPartyMemberIndex[nSlot] == 0 )
+			m_nPartyMemberIndex[nSlot] = pMember->GetSessionID();
 	}
-	if( m_nPartyMemberIndex[nHumanIdx] == 0 )
-		m_nPartyMemberIndex[nHumanIdx] = pHuman->GetSessionID();
 
 	for( int k = 0; k < (int)vecSpecs.size(); ++k )
 	{

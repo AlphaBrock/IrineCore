@@ -438,6 +438,7 @@ public:
 	bool HasAIBots();
 	int ResolveTargetMapIndex( int nMapIdx, int nGateIdx, int nGateSelect, bool bDirectConnect );
 	int GetTargetMapAIBotCount( int nTargetMapIdx, bool bContinueStage, int nCurrentBots, TDUNGEONDIFFICULTY StageDifficulty );
+	int GetRaidFillAIBotCount( int nEnterMapIdx );
 	bool EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TDUNGEONDIFFICULTY StageDifficulty );
 	bool FillPvPRoomWithAIBots( int nMapIdx );
 	void DespawnAndRemoveAIBots( bool bNotifyClients );
@@ -445,6 +446,7 @@ public:
 	bool HasAIBots() { return false; }
 	int ResolveTargetMapIndex( int nMapIdx, int /*nGateIdx*/, int /*nGateSelect*/, bool /*bDirectConnect*/ ) { return nMapIdx; }
 	int GetTargetMapAIBotCount( int /*nTargetMapIdx*/, bool /*bContinueStage*/, int /*nCurrentBots*/, TDUNGEONDIFFICULTY /*StageDifficulty*/ ) { return 0; }
+	int GetRaidFillAIBotCount( int /*nEnterMapIdx*/ ) { return 0; }
 	bool EnsureAIBotsForMap( int /*nTargetMapIdx*/, bool /*bContinueStage*/, TDUNGEONDIFFICULTY /*StageDifficulty*/ ) { return false; }
 	void DespawnAndRemoveAIBots( bool /*bNotifyClients*/ ) {}
 #endif

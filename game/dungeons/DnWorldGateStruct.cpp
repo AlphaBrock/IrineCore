@@ -20,7 +20,8 @@ EWorldEnum::PermitGateEnum DungeonGateStruct::CanEnterDungeon( CMultiRoom *pRoom
 
 	bool bSoloBotBypass = (nRealCount == 1 && nMaxPartyCount != 1);
 	if( nMinPartyCount != -1 && !bSoloBotBypass ) {
-		if( nCount < nMinPartyCount ) PermitFlag = (EWorldEnum::PermitGateEnum)( PermitFlag | EWorldEnum::PermitLessPartyCount );
+		// 2-4 players may enter a raid Nest when bots take the open seats
+		if( nCount < nMinPartyCount && !( pGameRoom && pGameRoom->GetRaidFillAIBotCount( nMapIndex ) > 0 ) ) PermitFlag = (EWorldEnum::PermitGateEnum)( PermitFlag | EWorldEnum::PermitLessPartyCount );
 	}
 	if( nMaxPartyCount != -1 ) {
 		if( nCount > nMaxPartyCount ) PermitFlag = (EWorldEnum::PermitGateEnum)( PermitFlag | EWorldEnum::PermitLessPartyCount );

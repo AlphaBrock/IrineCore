@@ -189,6 +189,9 @@ public:
 		{
 			if( nCount == 1 && nMaxPartyCount != 1 )
 				return true;
+			// Bots can take the open seats of a raid; the server has the last word
+			if( nCount > 1 && nCount < RAIDPARTYCOUNTMIN && nMinPartyCount >= RAIDPARTYCOUNTMIN )
+				return true;
 			if( nMaxPartyCount == -1 && nMinPartyCount == -1 )		return true;
 			if( nMinPartyCount == -1 && nCount <= nMaxPartyCount )	return true;
 			if( nMaxPartyCount == -1 && nCount >= nMinPartyCount )	return true;
