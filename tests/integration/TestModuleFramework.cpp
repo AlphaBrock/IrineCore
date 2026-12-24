@@ -75,6 +75,9 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   cfg.botPartyDefBonusPercent == 25 && cfg.botPartyHpMpBonusPercent == 25 &&
                   cfg.botPartySpeedBonusPercent == 15 && cfg.botPartyFinalDmgBonusPercent == 15,
                   "Player-Bots [PartyBuffs] config loaded (bot-party-only global buffs)");
+            check(cfg.botDamagePercent == 30 && cfg.botDamagePercentHard == 0 &&
+                  cfg.botDamagePercentMaster == 0 && cfg.botDamagePercentAbyss == 0,
+                  "Player-Bots [Damage] config loaded (30% bot damage, no per-difficulty override)");
             check(cfg.learnAllClassSkills && cfg.syncSkillsToLevel && cfg.respectSkillPrerequisites && cfg.healerManaReservePercent == 25,
                   "Player-Bots [Skills] config loaded (LearnAllClassSkills enabled)");
             check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader && cfg.smartDodgeAllFoes,
@@ -89,6 +92,17 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   BotStrategyUtil::ResolveUnlockedJobTier(60, true) == 2 &&
                   BotStrategyUtil::ResolveUnlockedJobTier(5, false) == 2,
                   "BotStrategyUtil::ResolveUnlockedJobTier matches Dragon Nest class tiers");
+
+            // Unit-test bot damage percent selection per difficulty
+            PlayerBotsConfig dmgCfg = cfg;
+            dmgCfg.botDamagePercent = 40;
+            dmgCfg.botDamagePercentMaster = 25;
+            dmgCfg.botDamagePercentAbyss = 999;
+            check(BotStrategyUtil::ResolveBotDamagePercent(2, dmgCfg) == 40 &&
+                  BotStrategyUtil::ResolveBotDamagePercent(3, dmgCfg) == 25 &&
+                  BotStrategyUtil::ResolveBotDamagePercent(4, dmgCfg) == 300 &&
+                  BotStrategyUtil::ResolveBotDamagePercent(-1, dmgCfg) == 40,
+                  "BotStrategyUtil::ResolveBotDamagePercent uses overrides, falls back to base and clamps");
 
             // Unit-test level syncing with clamping & offset
             PlayerBotsConfig lvlCfg = cfg;

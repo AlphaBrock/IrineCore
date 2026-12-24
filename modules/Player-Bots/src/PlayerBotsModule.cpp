@@ -318,6 +318,19 @@ int ComputeSyncedEnchantLevel(int botLevel, int targetRank, int humanEquippedCou
     return ClampInt(baseEnchant + cfg.enchantOffset, 0, maxE);
 }
 
+int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcept
+{
+    int overridePercent = 0;
+    switch (difficulty)
+    {
+    case 2: overridePercent = cfg.botDamagePercentHard;   break;
+    case 3: overridePercent = cfg.botDamagePercentMaster; break;
+    case 4: overridePercent = cfg.botDamagePercentAbyss;  break;
+    default: break;
+    }
+    return ClampInt((overridePercent > 0) ? overridePercent : cfg.botDamagePercent, 1, 300);
+}
+
 uint32_t ApplyCombatStrategyModifiers(uint32_t currentMask, const std::string& expr, std::string* pOutUnknown)
 {
     return ApplyModifierList(currentMask, expr, kCombatStrategyTable, _countof(kCombatStrategyTable), false, pOutUnknown);
@@ -385,6 +398,12 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.botImmortal             = (ReadIniInt(L"Survivability", L"BotImmortal", 1, path) != 0);
     m_config.botUnlimitedHP          = (ReadIniInt(L"Survivability", L"BotUnlimitedHP", 1, path) != 0);
     m_config.botUnlimitedMP          = (ReadIniInt(L"Survivability", L"BotUnlimitedMP", 1, path) != 0);
+
+    // [Damage]
+    m_config.botDamagePercent        = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercent", 30, path), 1, 300);
+    m_config.botDamagePercentHard    = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentHard", 0, path), 0, 300);
+    m_config.botDamagePercentMaster  = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentMaster", 0, path), 0, 300);
+    m_config.botDamagePercentAbyss   = ClampInt(ReadIniInt(L"Damage", L"BotDamagePercentAbyss", 0, path), 0, 300);
 
     // [PartyBuffs]
     m_config.enableBotPartyGlobalBuffs    = (ReadIniInt(L"PartyBuffs", L"EnableBotPartyGlobalBuffs", 1, path) != 0);

@@ -34,6 +34,9 @@
 #if defined(PRE_ADD_WEEKLYEVENT)
 #include "DNGameDataManager.h"
 #endif
+#ifdef IRINE_MOD_PLAYER_BOTS
+#include "DnAIBotController.h"
+#endif
 
 int CDnMonsterActor::s_nPositionRevisionTime = 3000;
 
@@ -273,7 +276,13 @@ void CDnMonsterActor::OnDamage( CDnDamageBase *pHitter, SHitParam &HitParam, Hit
 				DnActorHandle hActor = pHitter->GetActorHandle();
 
 				if( m_pAggroSystem )
+				{
+#ifdef IRINE_MOD_PLAYER_BOTS
+					m_pAggroSystem->OnDamageAggro( hActor, HitParam, (int)CDnAIBotController::GetThreatDamage( hActor ? hActor.GetPointer() : NULL, this, nDamage ) );
+#else
 					m_pAggroSystem->OnDamageAggro( hActor, HitParam, (int)nDamage );
+#endif
+				}
 
 				ResetCustomAction();
 				// For weapons like arrows that fire while playing, set to Idle on Hit.

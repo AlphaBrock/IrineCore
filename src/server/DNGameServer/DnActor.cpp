@@ -3362,6 +3362,12 @@ float CDnActor::PreCalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam, cons
 	}
 #endif // PRE_FIX_59680
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	// Interval damage of state effects is scaled in RequestDamageFromStateBlow instead.
+	if( bCalcDamageFromStateEffect == false && fResult >= 1.f )
+		fResult = max( 1.f, fResult * CDnAIBotController::GetOutgoingDamageScale( hHitter.GetPointer(), this ) );
+#endif
+
 	// For checking damage on OnTargetHit [2011/02/15 semozz]
 	m_HitParam.nCalcDamage = (int)fResult;
 	hHitter->GetStateBlow()->OnTargetHit( GetMySmartPtr() );
@@ -6944,6 +6950,16 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 #endif
 		// Must not die while the Highlander state effect is active.
 		float fDamage = (float)iDamage;
+#ifdef IRINE_MOD_PLAYER_BOTS
+		// These effects copy a hit that PreCalcDamage has already scaled for bots.
+		const bool bAlreadyScaled = ( hFromBlow->GetBlowIndex() == STATE_BLOW::BLOW_051 ||
+			hFromBlow->GetBlowIndex() == STATE_BLOW::BLOW_136 || hFromBlow->GetBlowIndex() == STATE_BLOW::BLOW_158 );
+		DnActorHandle hBlowUser;
+		if( hFromBlow->GetParentSkillInfo() )
+			hBlowUser = hFromBlow->GetParentSkillInfo()->hSkillUser;
+		if( !bAlreadyScaled && fDamage >= 1.f && hBlowUser )
+			fDamage = max( 1.f, fDamage * CDnAIBotController::GetOutgoingDamageScale( hBlowUser.GetPointer(), this ) );
+#endif
 		if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_143 ) )
 		{
 			// IsAppliedThisStateBlow() returns true, but duration has expired

@@ -317,6 +317,8 @@ Prefix commands with **`bot`**, **`!bot`**, or **`bots`** (optional target filte
 | `bot nc <+flag,-flag,...>` | Composes non-combat strategies (`follow`, `stay`, `buff`, `gather_gate`, `passive`, `reset`) |
 | `bot reset` | Restores all bots to default `Player-Bots.ini` strategies |
 
+Bot damage is set in the `[Damage]` section of `Player-Bots.ini`, not by a chat command: lower `BotDamagePercent` for weaker bots, raise it for stronger ones, then restart the game server.
+
 ### Examples
 
 ```text

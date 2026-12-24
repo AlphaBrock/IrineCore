@@ -33,6 +33,7 @@
 #include <set>
 #include <unordered_map>
 #include <cmath>
+#include <climits>
 #include <algorithm>
 
 #ifdef _DEBUG
@@ -761,6 +762,47 @@ void CDnAIBotController::ObserveBossHitOnActor( CDnActor* pHitter, CDnActor* pVi
 		g_Log.Log( LogType::_NORMAL, L"[AIBot] LearnedBossThreat Monster=%d Action=%S Dist=%.1f DmgRatio=%.2f Frontal=%d Jumpable=%d\n",
 			pMon->GetMonsterClassID(), szAction, fHitDist, fDmgRatio, bWasFrontal ? 1 : 0, bWasJumpable ? 1 : 0 );
 	}
+}
+
+float CDnAIBotController::GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* pTarget )
+{
+	if( !pHitter || !pTarget || !pTarget->IsMonsterActor() || pHitter->GetTeam() == pTarget->GetTeam() )
+		return 1.f;
+
+	CDnActor* pOwner = pHitter;
+	DnActorHandle hSummoner;
+	if( pHitter->IsMonsterActor() )
+	{
+		hSummoner = static_cast<CDnMonsterActor*>( pHitter )->GetSummonerPlayerActor();
+		pOwner = hSummoner ? hSummoner.GetPointer() : NULL;
+	}
+	if( !pOwner || !pOwner->IsPlayerActor() || !static_cast<CDnPlayerActor*>( pOwner )->IsAIBotActor() )
+		return 1.f;
+
+	CDNGameRoom* pRoom = static_cast<CDnPlayerActor*>( pOwner )->GetGameRoom();
+	CDnGameTask* pGameTask = pRoom ? pRoom->GetGameTask() : NULL;
+	const int nDifficulty = pGameTask ? (int)pGameTask->GetStageDifficulty() : -1;
+	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	return (float)Irine::Modules::BotStrategyUtil::ResolveBotDamagePercent( nDifficulty, cfg ) / 100.f;
+}
+
+INT64 CDnAIBotController::GetThreatDamage( CDnActor* pHitter, CDnActor* pTarget, INT64 nDamage )
+{
+	if( nDamage <= 0 || !pHitter || !pHitter->IsPlayerActor() )
+		return nDamage;
+
+	CDnPlayerActor* pPlayer = static_cast<CDnPlayerActor*>( pHitter );
+	if( !pPlayer->IsAIBotActor() || AIBot::GetJobRole( (BYTE)pPlayer->GetJobClassID() ) != AIBot::RoleType::Tank )
+		return nDamage;
+
+	const float fScale = GetOutgoingDamageScale( pHitter, pTarget );
+	if( fScale <= 0.f || fScale >= 1.f )
+		return nDamage;
+
+	// The aggro system doubles this value and adds range bonuses in 32-bit integers.
+	const double dThreat = (double)nDamage / fScale;
+	const double dMaxThreat = (double)( INT_MAX / 8 );
+	return ( dThreat < dMaxThreat ) ? (INT64)dThreat : max( nDamage, (INT64)dMaxThreat );
 }
 
 void CDnAIBotController::OnAttackHitTarget( DnActorHandle hTarget, bool bFromProjectile )

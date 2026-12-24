@@ -93,6 +93,12 @@ struct PlayerBotsConfig
     bool botUnlimitedHP          = true;  // Bots take 0 net HP loss and stay at full HP
     bool botUnlimitedMP          = true;  // Bots consume 0 MP and stay at full MP
 
+    // [Damage] Final damage dealt by bots to monsters, as a percent of their computed damage
+    int  botDamagePercent        = 30; // 100 = unscaled
+    int  botDamagePercentHard    = 0;  // Per-difficulty override, 0 = use botDamagePercent
+    int  botDamagePercentMaster  = 0;
+    int  botDamagePercentAbyss   = 0;
+
     // [PartyBuffs]
     bool enableBotPartyGlobalBuffs    = true; // Global buffs active ONLY while in a party with AI bots
     int  botPartyAtkBonusPercent      = 25;   // +P.Atk / +M.Atk %
@@ -140,6 +146,9 @@ namespace BotStrategyUtil
     int ComputeBaselineGearRankForLevel(int botLevel) noexcept;
     int ComputeSyncedGearRank(int botLevel, int humanEquippedCount, float humanAvgRank, const PlayerBotsConfig& cfg) noexcept;
     int ComputeSyncedEnchantLevel(int botLevel, int targetRank, int humanEquippedCount, float humanAvgEnchant, const PlayerBotsConfig& cfg) noexcept;
+
+    // Percent applied to bot damage. Difficulty: 0=Easy, 1=Normal, 2=Hard, 3=Master, 4=Abyss
+    int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcept;
 
     // Strategy parser & formatter (+name, -name, name, reset)
     uint32_t ApplyCombatStrategyModifiers(uint32_t currentMask, const std::string& expr, std::string* pOutUnknown = nullptr);

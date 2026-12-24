@@ -30,6 +30,12 @@ public:
 	static void ObserveHumanAttackTarget( CDNGameRoom* pRoom, DnActorHandle hTarget );
 	static bool HandlePartyChatCommand( CDNGameRoom* pRoom, CDNUserSession* pSender, const WCHAR* wszMsg );
 
+	// Outgoing damage tuning ([Damage] in Player-Bots.ini). Returns 1.0 unless a bot, or a
+	// monster summoned by a bot, is hitting an enemy monster.
+	static float GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* pTarget );
+	// Damage value used for threat: tank bots keep the threat of their unscaled damage.
+	static INT64 GetThreatDamage( CDnActor* pHitter, CDnActor* pTarget, INT64 nDamage );
+
 	// Strategy engine accessors (composable combat & non-combat flags)
 	uint32_t GetCombatStrategies() const { return m_uCombatStrategies; }
 	uint32_t GetNonCombatStrategies() const { return m_uNonCombatStrategies; }
