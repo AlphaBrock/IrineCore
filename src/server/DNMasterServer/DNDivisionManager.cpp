@@ -4076,12 +4076,12 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 	CDNVillageConnection* pVillageCon = GetVillageConnectionByVillageID(pMsg->cVillageID);
 	if( pVillageCon )
 	{
-		if (pMsg->iRoomID <= 0)
+		// Tell the village that entry failed so waiting clients get an error instead of hanging.
+		auto SendFailToVillage = [&]()
 		{
 			USHORT	unVillageChannelID = 0;
 			ExceptionPvPRoom(pMsg, unVillageChannelID);
 
-			//Room creation failed on game server!
 #if defined( PRE_WORLDCOMBINE_PARTY )
 #if defined( PRE_WORLDCOMBINE_PVP )
 			pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, 0, 0, 0, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, unVillageChannelID, pMsg->cVillageID, -1, pMsg->Type, pMsg->eWorldReqType );
@@ -4091,6 +4091,17 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 #else // #if defined( PRE_WORLDCOMBINE_PARTY )
 			pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, 0, 0, 0, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, unVillageChannelID, pMsg->cVillageID, -1 );
 #endif // #if defined( PRE_WORLDCOMBINE_PARTY )
+		};
+
+		// Look up by the ID this Master assigned to the connection. pMsg->cGameID is a BYTE and no longer
+		// matches once more than 255 game connections (health check probes included) have been accepted.
+		// Resolve the address before touching user state so that a failed entry can be retried.
+		char szIP[IPLENMAX] = {0,};
+		USHORT nPort = 0, nTcpPort = 0;
+		if( pMsg->iRoomID <= 0 || GetGameInfoByID( pGameCon->GetGameID(), pMsg->cServerIdx, szIP, &nPort, &nTcpPort ) == false )
+		{
+			g_Log.Log( LogType::_ERROR, L"SetGameRoom Fail GameID[%d] ServerIdx[%d] RoomID[%d]\n", pGameCon->GetGameID(), pMsg->cServerIdx, pMsg->iRoomID );
+			SendFailToVillage();
 			return false;
 		}
 
@@ -4104,44 +4115,38 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 					_DANGER_POINT();		//Whoa, look at this...
 			}
 
-			char szIP[IPLENMAX] = {0,};
-			USHORT nPort, nTcpPort;
-			nPort = nTcpPort = 0;
-			if( GetGameInfoByID( pMsg->cGameID, pMsg->cServerIdx, szIP, &nPort, &nTcpPort ) == true )
+			if( pMsg->cReqGameIDType == REQINFO_TYPE_PARTY )
 			{
-				if( pMsg->cReqGameIDType == REQINFO_TYPE_PARTY )
-				{				
 #if defined( PRE_WORLDCOMBINE_PARTY )
-					pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE, pMsg->Type );
+				pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE, pMsg->Type );
 #else
-					pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE );
+				pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE );
 #endif
-				}
-				else	// REQINFO_TYPE_LADDER
-				{
-					const TPvPGameModeTable* pPvPGameModeTable = g_pExtManager->GetPvPGameModeTableByMatchType( pMsg->MatchType );
-					if( pPvPGameModeTable )
-					{
-						pGameCon->SendPvPLadderGameMode( pMsg, pPvPGameModeTable );
-						pVillageCon->SendLadderSetGameID( _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE, pMsg, pPvPGameModeTable->nItemID );
-					}
-					else
-					{
-						GAMASetRoomID TempPacket;
-						memset( &TempPacket, 0, sizeof(TempPacket) );
-
-						for( int i=0 ; i<_countof(pMsg->nRoomMember) ; ++i )
-						{
-							if( pMsg->nRoomMember[i] <= 0 ) 
-								continue;
-							TempPacket.nRoomMember[i] = pMsg->nRoomMember[i];
-						}
-
-						pVillageCon->SendLadderSetGameID( 0, 0, 0, 0, 0, 0, 0, 0, -1, &TempPacket );
-					}
-				}
-				return true;
 			}
+			else	// REQINFO_TYPE_LADDER
+			{
+				const TPvPGameModeTable* pPvPGameModeTable = g_pExtManager->GetPvPGameModeTableByMatchType( pMsg->MatchType );
+				if( pPvPGameModeTable )
+				{
+					pGameCon->SendPvPLadderGameMode( pMsg, pPvPGameModeTable );
+					pVillageCon->SendLadderSetGameID( _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE, pMsg, pPvPGameModeTable->nItemID );
+				}
+				else
+				{
+					GAMASetRoomID TempPacket;
+					memset( &TempPacket, 0, sizeof(TempPacket) );
+
+					for( int i=0 ; i<_countof(pMsg->nRoomMember) ; ++i )
+					{
+						if( pMsg->nRoomMember[i] <= 0 )
+							continue;
+						TempPacket.nRoomMember[i] = pMsg->nRoomMember[i];
+					}
+
+					pVillageCon->SendLadderSetGameID( 0, 0, 0, 0, 0, 0, 0, 0, -1, &TempPacket );
+				}
+			}
+			return true;
 		}
 		else if( pMsg->cReqGameIDType == REQINFO_TYPE_PVP )
 		{
@@ -4159,14 +4164,8 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 
 				pPvPRoom->SetAllRoomID( pVillageCon, pGameCon, pMsg->iRoomID, pMsg->cServerIdx );
 
-				char szIP[IPLENMAX] = {0,};
-				USHORT nPort, nTcpPort;
-				nPort = nTcpPort = 0;
-				if( GetGameInfoByID( pMsg->cGameID, pMsg->cServerIdx, szIP, &nPort, &nTcpPort ) == true )
-				{
-					pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, pPvPRoom->GetVillageChannelID(), pMsg->cVillageID, ERROR_NONE );
-					return true;
-				}
+				pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, pPvPRoom->GetVillageChannelID(), pMsg->cVillageID, ERROR_NONE );
+				return true;
 			}
 			else
 				_DANGER_POINT();
@@ -4186,18 +4185,14 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 						_DANGER_POINT();		//If there is no user here, there is a problem!! Enters game server normally, but when returning to town (the whole party) appears not to belong to the party.
 				}
 
-				char szIP[IPLENMAX] = {0,};
-				USHORT nPort, nTcpPort;
-				nPort = nTcpPort = 0;
-				if( GetGameInfoByID( pMsg->cGameID, pMsg->cServerIdx, szIP, &nPort, &nTcpPort ) == true )
-				{
-					pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE );
-					return true;
-				}
+				pVillageCon->SendSetGameID( pMsg->GameTaskType, pMsg->cReqGameIDType, pMsg->InstanceID, _inet_addr(szIP), nPort, nTcpPort, pMsg->cServerIdx, pGameCon->GetGameID(), pMsg->iRoomID, 0, pMsg->cVillageID, ERROR_NONE );
+				return true;
 			}
 		}
 		else
 			_DANGER_POINT();
+
+		SendFailToVillage();
 	}
 
 #if !defined( STRESS_TEST )
@@ -4207,7 +4202,7 @@ bool CDivisionManager::SetGameRoom( CDNGameConnection* pGameCon, GAMASetRoomID* 
 	return false;
 }
 
-bool CDivisionManager::SetTutorialGameRoom(int nLocalGameID, UINT nAccountDBID, int nGameID, int nServerIdx, int nRoomID, int nLoginServerID)
+bool CDivisionManager::SetTutorialGameRoom(int nLocalGameID, UINT nAccountDBID, int nServerIdx, int nRoomID, int nLoginServerID)
 {
 	CDNUser * pUser = GetUserByAccountDBID(nAccountDBID);
 	if (!pUser) return false;
@@ -4219,7 +4214,7 @@ bool CDivisionManager::SetTutorialGameRoom(int nLocalGameID, UINT nAccountDBID, 
 	char szIP[IPLENMAX] = {0,};
 	USHORT nPort, nTcpPort;
 	nPort = nTcpPort = 0;
-	if (GetGameInfoByID(nGameID, nServerIdx, szIP, &nPort, &nTcpPort) == true)
+	if (GetGameInfoByID(nLocalGameID, nServerIdx, szIP, &nPort, &nTcpPort) == true)
 	{
 		for (int nIndex = 0 ; LOGINCOUNTMAX > nIndex ; ++nIndex) {
 			CDNLoginConnection * pLoginCon = m_pLoginConnectionList[nIndex];

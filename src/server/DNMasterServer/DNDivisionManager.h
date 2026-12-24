@@ -328,7 +328,7 @@ public:
 	bool RequestFarmGameRoom(UINT nFarmDBID, int nMapID, int nMaxUser, bool bStart, int &nServerID);
 #endif // #if defined( PRE_ADD_FARM_DOWNSCALE )
 	bool SetGameRoom(CDNGameConnection * pGameCon, GAMASetRoomID * pMsg);
-	bool SetTutorialGameRoom(int nLocalGameID, UINT nAccountDBID, int nGameID, int nServerIdx, int nRoomID, int nLoginServerID);
+	bool SetTutorialGameRoom(int nLocalGameID, UINT nAccountDBID, int nServerIdx, int nRoomID, int nLoginServerID);
 	void ExceptionPvPRoom(GAMASetRoomID* pMsg, USHORT& unVillageChannelID);
 
 	//Chat
