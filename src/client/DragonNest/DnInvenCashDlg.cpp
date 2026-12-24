@@ -367,7 +367,8 @@ void CDnInvenCashDlg::CheckSlotIndex( int nSlotIndex, bool bInsert )
 				//pInvenSlotDlg->MoveDialog( 0.0f, -7.0f/DEFAULT_UI_SCREEN_HEIGHT );
 			}
 
-			pSlotDlg->SetItemByIndex( pItem, slotIdx );
+			// The last existing page is full, so the item goes into the page created above.
+			pInvenSlotDlg->SetItemByIndex( pItem, slotIdx );
 			pTabInfo->vecInvenSlotDlg.push_back( pInvenSlotDlg );
 		}
 
