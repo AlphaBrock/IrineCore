@@ -138,7 +138,7 @@ pub const GM_COMMANDS: &[GmCommandTemplate] = &[
         id: "summonmob",
         category: "地图与副本",
         command: "/summonmob",
-        syntax: "/summonmob <MonsterID> [数量]",
+        syntax: "/summonmob <MonsterID> <数量>",
         default_args: "1001 1",
         description: "在角色当前位置召唤指定怪物",
         min_level: "20 / 99",

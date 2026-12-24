@@ -1,69 +1,40 @@
-//! Clean, Plume-styled Connection, LAN Docker Compose & Custom Service Port Settings.
+//! Settings: server profiles and database, service ports, game files and appearance.
 
-use super::{DbStatus, FontWeightExt, GmStudioApp, SettingsTab};
+use super::{DbStatus, GmStudioApp, SettingsTab, kit};
 use crate::config::{ServerProfile, ServiceEndpoint};
 use crate::platform;
 use crate::theme::{self, Palette};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    Disableable, Icon, Sizable,
+    Disableable, Icon,
     button::ButtonVariants,
     h_flex,
     input::Input,
-    separator::Separator,
+    menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
     tab::{Tab, TabBar},
-    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-fn settings_row(title: &'static str, control: AnyElement, pal: Palette) -> AnyElement {
-    h_flex()
-        .w_full()
-        .items_center()
-        .justify_between()
-        .gap(px(16.))
-        .px(px(18.))
-        .py(px(13.))
-        .child(
-            div()
-                .text_size(px(13.5))
-                .font_medium()
-                .text_color(pal.text)
-                .child(title),
-        )
-        .child(div().flex_shrink_0().child(control))
-        .into_any_element()
-}
-
-fn field_col(label: &'static str, input: AnyElement, pal: Palette) -> Div {
-    v_flex()
-        .flex_1()
-        .min_w_0()
-        .gap(px(6.))
-        .child(
-            div()
-                .text_size(px(12.))
-                .font_medium()
-                .text_color(pal.text_muted)
-                .child(label),
-        )
-        .child(input)
-}
-
 impl GmStudioApp {
-    fn apply_profile_inputs(&mut self, cx: &App) {
+    /// Copies the form into the active profile. `false` when the port is not a port number.
+    fn apply_profile_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
         let name = self.cfg_profile_name_input.read(cx).value().trim().to_string();
         let db_host = self.cfg_db_host_input.read(cx).value().trim().to_string();
-        let db_port = self
+        let Some(db_port) = self
             .cfg_db_port_input
             .read(cx)
             .value()
             .trim()
             .parse::<u16>()
-            .unwrap_or(1433);
+            .ok()
+            .filter(|p| *p > 0)
+        else {
+            Self::notify_err(window, cx, "数据库端口无效", "请输入 1 到 65535 的整数");
+            return false;
+        };
         let db_user = self.cfg_db_user_input.read(cx).value().trim().to_string();
         let db_pass = self.cfg_db_pass_input.read(cx).value().to_string();
         let srv_host = self.cfg_server_host_input.read(cx).value().trim().to_string();
@@ -90,7 +61,7 @@ impl GmStudioApp {
         } else {
             db_host
         };
-        prof.db_port = db_port.max(1);
+        prof.db_port = db_port;
         prof.db_user = if db_user.is_empty() {
             "sa".to_string()
         } else {
@@ -120,6 +91,7 @@ impl GmStudioApp {
             sender
         };
         prof.sync_mssql_endpoint();
+        true
     }
 
     fn create_new_profile(&mut self, duplicate_current: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -134,12 +106,12 @@ impl GmStudioApp {
         let mut prof = if duplicate_current {
             let mut p = self.config.active_profile().clone();
             p.id = new_id.clone();
-            p.name = format!("{} (副本)", p.name);
+            p.name = format!("{} 副本", p.name);
             p
         } else {
             ServerProfile {
                 id: new_id.clone(),
-                name: format!("局域网 Docker #{}", idx),
+                name: format!("服务器 {}", idx),
                 ..ServerProfile::default()
             }
         };
@@ -187,9 +159,6 @@ impl GmStudioApp {
         {
             ep.enabled = enabled;
         }
-        if self.selected_endpoint_id.as_deref() == Some(ep_id.as_str()) {
-            self.ep_enabled = enabled;
-        }
         let _ = self.config.save();
         self.probe_ports(cx);
         cx.notify();
@@ -214,7 +183,6 @@ impl GmStudioApp {
             return;
         }
 
-        let enabled = self.ep_enabled;
         let is_mssql = ep_id == "mssql";
         {
             let prof = self.config.active_profile_mut();
@@ -223,7 +191,6 @@ impl GmStudioApp {
                 ep.role = role;
                 ep.host = host.clone();
                 ep.port = port;
-                ep.enabled = enabled;
             }
             if is_mssql {
                 prof.db_port = port;
@@ -243,6 +210,7 @@ impl GmStudioApp {
         let _ = self.config.save();
         self.push_audit("端口", format!("{} -> :{}", name, port), true);
         Self::notify_ok(window, cx, "已保存", format!("{} :{}", name, port));
+        self.selected_endpoint_id = None;
         self.probe_ports(cx);
         cx.notify();
     }
@@ -269,7 +237,7 @@ impl GmStudioApp {
         cx.notify();
     }
 
-    fn delete_selected_endpoint(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn delete_selected_endpoint(&mut self, cx: &mut Context<Self>) {
         let Some(ep_id) = self.selected_endpoint_id.clone() else {
             return;
         };
@@ -281,11 +249,7 @@ impl GmStudioApp {
             .endpoints
             .retain(|e| e.id != ep_id);
         let _ = self.config.save();
-        if let Some(ep) = self.config.active_profile().endpoints.first().cloned() {
-            self.load_endpoint_into_editor(&ep, window, cx);
-        } else {
-            self.selected_endpoint_id = None;
-        }
+        self.selected_endpoint_id = None;
         self.probe_ports(cx);
         cx.notify();
     }
@@ -339,29 +303,56 @@ impl GmStudioApp {
         cx.notify();
     }
 
+    /// Fills in what the bundled Docker setup uses. Nothing is saved yet.
+    fn fill_docker_defaults(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        for (input, value) in [
+            (&self.cfg_db_port_input, "1433"),
+            (&self.cfg_db_user_input, "sa"),
+            (&self.cfg_db_pass_input, "DnCap60!Local2026"),
+        ] {
+            input.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+        self.cfg_trust_cert = true;
+        Self::notify_info(window, cx, "已填入 Docker 默认账号和密码", "点“保存并连接”后生效");
+        cx.notify();
+    }
+
+    fn apply_port_preset(&mut self, docker: bool, window: &mut Window, cx: &mut Context<Self>) {
+        let prof = self.config.active_profile_mut();
+        if docker {
+            prof.apply_docker_lan_preset();
+        } else {
+            prof.apply_local_full_preset();
+        }
+        let _ = self.config.save();
+        self.sync_settings_from_active_profile(window, cx);
+        self.probe_ports(cx);
+        Self::notify_ok(
+            window,
+            cx,
+            "已套用",
+            if docker {
+                "只检查 Docker 对外开放的 5 个端口"
+            } else {
+                "检查全部 10 个端口"
+            },
+        );
+        cx.notify();
+    }
+
     pub fn render_settings(
         &self,
         pal: Palette,
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        let tab_idx = match self.settings_tab {
-            SettingsTab::Connection => 0,
-            SettingsTab::Endpoints => 1,
-            SettingsTab::Resources => 2,
-        };
-
-        let enabled_cnt = self
-            .config
-            .active_profile()
-            .endpoints
-            .iter()
-            .filter(|e| e.enabled)
-            .count();
-
         let tabs = TabBar::new("settings-sub-tabs")
             .segmented()
-            .selected_index(tab_idx)
+            .selected_index(match self.settings_tab {
+                SettingsTab::Connection => 0,
+                SettingsTab::Endpoints => 1,
+                SettingsTab::Resources => 2,
+            })
             .on_click(cx.listener(|this, ix: &usize, _, cx| {
                 this.settings_tab = match *ix {
                     0 => SettingsTab::Connection,
@@ -370,774 +361,600 @@ impl GmStudioApp {
                 };
                 cx.notify();
             }))
-            .child(Tab::new().label("连接方案"))
-            .child(Tab::new().label(format!("服务端口 ({})", enabled_cnt)))
-            .child(Tab::new().label("资源与外观"));
+            .child(Tab::new().label("连接"))
+            .child(Tab::new().label("服务端口"))
+            .child(Tab::new().label("文件与外观"));
 
-        let body: AnyElement = match self.settings_tab {
-            SettingsTab::Connection => self.render_settings_connection(pal, cx).into_any_element(),
-            SettingsTab::Endpoints => self.render_settings_endpoints(pal, cx).into_any_element(),
-            SettingsTab::Resources => self.render_settings_resources(pal, cx).into_any_element(),
-        };
-
-        v_flex()
-            .id("settings-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(28.))
-            .py(px(22.))
-            .gap(px(18.))
-            .child(
-                h_flex()
-                    .w_full()
-                    .max_w(px(1060.))
-                    .mx_auto()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(16.))
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_semibold()
-                            .text_color(pal.text)
-                            .child("连接设置"),
-                    )
-                    .child(tabs),
-            )
-            .child(div().w_full().max_w(px(1060.)).mx_auto().child(body))
+        let mut blocks = vec![kit::page_header("设置", tabs, pal).into_any_element()];
+        blocks.extend(match self.settings_tab {
+            SettingsTab::Connection => self.render_settings_connection(pal, cx),
+            SettingsTab::Endpoints => self.render_settings_endpoints(pal, cx),
+            SettingsTab::Resources => self.render_settings_resources(pal, cx),
+        });
+        kit::column_page("settings-scroll", blocks)
     }
 
-    fn render_settings_connection(&self, pal: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let (conn_dot, conn_badge) = match &self.db_status {
-            DbStatus::Connecting => (pal.status_warn, "检测中".to_string()),
-            DbStatus::Connected { latency_ms, .. } => (pal.status_ok, format!("已连接 · {}ms", latency_ms)),
-            DbStatus::Disconnected(_) => (pal.status_err, "未连接".to_string()),
+    fn render_settings_connection(
+        &self,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> Vec<AnyElement> {
+        let app = cx.entity();
+        let only_one = self.config.profiles.len() <= 1;
+        let active_name = self.config.active_profile().name.clone();
+
+        let profile_menu = theme::row_button("prof-menu")
+            .ghost()
+            .px(px(8.))
+            .icon(LucideIcon::Ellipsis)
+            .tooltip("新建、复制或删除方案")
+            .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                let (add, dup, del) = (app.clone(), app.clone(), app.clone());
+                let name = active_name.clone();
+                menu.item(
+                    PopupMenuItem::new("新建方案")
+                        .icon(LucideIcon::Plus)
+                        .on_click(move |_, window, cx| {
+                            add.update(cx, |this, cx| this.create_new_profile(false, window, cx));
+                        }),
+                )
+                .item(
+                    PopupMenuItem::new("复制当前方案")
+                        .icon(LucideIcon::Copy)
+                        .on_click(move |_, window, cx| {
+                            dup.update(cx, |this, cx| this.create_new_profile(true, window, cx));
+                        }),
+                )
+                .separator()
+                .item(
+                    PopupMenuItem::new("删除当前方案")
+                        .icon(LucideIcon::Trash)
+                        .disabled(only_one)
+                        .on_click(move |_, window, cx| {
+                            let del = del.clone();
+                            kit::confirm(
+                                "删除这个方案？",
+                                format!("「{name}」的连接设置会从本机删除，服务器上的数据不受影响。"),
+                                "删除",
+                                true,
+                                window,
+                                cx,
+                                move |window, cx| {
+                                    del.update(cx, |this, cx| {
+                                        this.delete_active_profile(window, cx)
+                                    });
+                                },
+                            );
+                        }),
+                )
+            });
+
+        let profiles: Vec<AnyElement> = self
+            .config
+            .profiles
+            .iter()
+            .enumerate()
+            .map(|(ix, p)| {
+                let active = p.id == self.config.active_profile_id;
+                let pid = p.id.clone();
+                h_flex()
+                    .id(("prof-row", ix))
+                    .role(Role::Button)
+                    .aria_label(p.name.clone())
+                    .w_full()
+                    .px(px(20.))
+                    .py(px(12.))
+                    .gap(px(14.))
+                    .items_center()
+                    .cursor_pointer()
+                    .hover(move |s| s.bg(pal.hover_bg))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.switch_profile(&pid, window, cx);
+                    }))
+                    .child(kit::row_text(
+                        p.name.clone(),
+                        pal.text,
+                        format!("{}:{}", p.db_host, p.db_port),
+                        pal,
+                    ))
+                    .when(active, |d| {
+                        d.child(
+                            Icon::new(LucideIcon::Check)
+                                .size(px(17.))
+                                .text_color(pal.accent),
+                        )
+                    })
+                    .into_any_element()
+            })
+            .collect();
+
+        let status = match &self.db_status {
+            DbStatus::Connecting => kit::pill("连接中", pal.status_warn),
+            DbStatus::Connected { latency_ms, .. } => {
+                kit::pill(format!("已连接 · {latency_ms} ms"), pal.status_ok)
+            }
+            DbStatus::Disconnected(_) => kit::pill("未连接", pal.status_err),
         };
+
+        let database = vec![
+            kit::row("状态", "", status, pal),
+            kit::input_row("方案名称", "", &self.cfg_profile_name_input, 280., pal),
+            kit::input_row("地址", "IP 或域名", &self.cfg_db_host_input, 280., pal),
+            kit::input_row("端口", "", &self.cfg_db_port_input, 120., pal),
+            kit::input_row("账号", "", &self.cfg_db_user_input, 280., pal),
+            kit::row(
+                "密码",
+                "",
+                div()
+                    .w(px(280.))
+                    .child(Input::new(&self.cfg_db_pass_input).mask_toggle()),
+                pal,
+            ),
+            kit::row(
+                "信任自签名证书",
+                "Docker 里的数据库需要打开",
+                Switch::new("sw-trust-cert")
+                    .checked(self.cfg_trust_cert)
+                    .on_change(cx.listener(|this, checked: &bool, _, cx| {
+                        this.cfg_trust_cert = *checked;
+                        cx.notify();
+                    })),
+                pal,
+            ),
+        ];
+
+        let open = self.show_db_names;
+        let mut advanced = vec![
+            h_flex()
+                .id("db-names-toggle")
+                .role(Role::Button)
+                .aria_label("数据库名")
+                .w_full()
+                .px(px(20.))
+                .py(px(14.))
+                .gap(px(14.))
+                .items_center()
+                .cursor_pointer()
+                .hover(move |s| s.bg(pal.hover_bg))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.show_db_names = !this.show_db_names;
+                    cx.notify();
+                }))
+                .child(kit::row_text("数据库名", pal.text, "没有改过名字就不用动", pal))
+                .child(
+                    Icon::new(if open {
+                        LucideIcon::ChevronDown
+                    } else {
+                        LucideIcon::ChevronRight
+                    })
+                    .size(px(16.))
+                    .text_color(pal.text_dimmed),
+                )
+                .into_any_element(),
+        ];
+        if open {
+            for (label, input) in [
+                ("账号库", &self.cfg_db_membership_input),
+                ("世界库", &self.cfg_db_world_input),
+                ("日志库", &self.cfg_db_serverlog_input),
+                ("管理库", &self.cfg_db_gsm_input),
+                ("中转库", &self.cfg_db_staging_input),
+            ] {
+                advanced.push(kit::input_row(label, "", input, 280., pal));
+            }
+        }
+
+        let docker = cx.entity();
+        let actions = h_flex()
+            .w_full()
+            .justify_end()
+            .gap(px(10.))
+            .child(
+                theme::action_button("btn-docker-menu")
+                    .outline()
+                    .label("从 Docker 填入")
+                    .dropdown_caret(true)
+                    .dropdown_menu(move |menu, _, _| {
+                        let (paste, fill) = (docker.clone(), docker.clone());
+                        menu.item(PopupMenuItem::new("填入默认账号和密码").on_click(
+                            move |_, window, cx| {
+                                fill.update(cx, |this, cx| this.fill_docker_defaults(window, cx));
+                            },
+                        ))
+                        .item(
+                            PopupMenuItem::new("粘贴 docker compose ps 的输出").on_click(
+                                move |_, window, cx| {
+                                    paste.update(cx, |this, cx| {
+                                        this.import_docker_ps_from_clipboard(window, cx)
+                                    });
+                                },
+                            ),
+                        )
+                    }),
+            )
+            .child(
+                theme::action_button("btn-save-test-conn")
+                    .primary()
+                    .label("保存并连接")
+                    .loading(self.busy_task.is_some())
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        if !this.apply_profile_inputs(window, cx) {
+                            return;
+                        }
+                        let _ = this.config.save();
+                        this.sync_profile_select(window, cx);
+                        this.probe_ports(cx);
+                        this.connect_and_refresh_all(window, cx);
+                    })),
+            );
+
+        let mut out = vec![
+            v_flex()
+                .w_full()
+                .gap(px(6.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(kit::group_title("服务器方案", pal))
+                        .child(profile_menu),
+                )
+                .child(kit::group("", profiles, pal, cx))
+                .into_any_element(),
+        ];
+        if let DbStatus::Disconnected(reason) = &self.db_status
+            && !reason.is_empty()
+        {
+            out.push(kit::note(reason.clone(), pal.status_warn, pal).into_any_element());
+        }
+        out.push(kit::group("数据库", database, pal, cx).into_any_element());
+        out.push(
+            kit::group(
+                "游戏服务器",
+                vec![kit::input_row(
+                    "地址",
+                    "留空就用数据库的地址",
+                    &self.cfg_server_host_input,
+                    280.,
+                    pal,
+                )],
+                pal,
+                cx,
+            )
+            .into_any_element(),
+        );
+        out.push(kit::group("高级", advanced, pal, cx).into_any_element());
+        out.push(actions.into_any_element());
+        out
+    }
+
+    fn render_settings_endpoints(&self, pal: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let app = cx.entity();
+        let rows: Vec<AnyElement> = self
+            .config
+            .active_profile()
+            .endpoints
+            .iter()
+            .enumerate()
+            .map(|(ix, ep)| self.render_endpoint_row(ix, ep, pal, cx))
+            .collect();
+
+        let toolbar = h_flex()
+            .w_full()
+            .items_center()
+            .justify_between()
+            .gap(px(12.))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .px(px(4.))
+                    .text_size(px(13.))
+                    .line_height(px(20.))
+                    .text_color(pal.text_muted)
+                    .child("打开的服务会出现在概览页。点一行可以修改。"),
+            )
+            .child(
+                theme::tool_button("ep-preset-menu")
+                    .outline()
+                    .label("快速设置")
+                    .dropdown_caret(true)
+                    .dropdown_menu_with_anchor(Anchor::TopRight, move |menu, _, _| {
+                        let (a, b, c, d) = (app.clone(), app.clone(), app.clone(), app.clone());
+                        menu.item(PopupMenuItem::new("Docker：只看对外的 5 个端口").on_click(
+                            move |_, window, cx| {
+                                a.update(cx, |this, cx| this.apply_port_preset(true, window, cx));
+                            },
+                        ))
+                        .item(PopupMenuItem::new("本机：全部 10 个端口").on_click(
+                            move |_, window, cx| {
+                                b.update(cx, |this, cx| this.apply_port_preset(false, window, cx));
+                            },
+                        ))
+                        .separator()
+                        .item(PopupMenuItem::new("粘贴 docker compose ps 的输出").on_click(
+                            move |_, window, cx| {
+                                c.update(cx, |this, cx| {
+                                    this.import_docker_ps_from_clipboard(window, cx)
+                                });
+                            },
+                        ))
+                        .item(PopupMenuItem::new("从 .env 和 INI 读取").on_click(
+                            move |_, window, cx| {
+                                d.update(cx, |this, cx| this.import_workspace_ports(window, cx));
+                            },
+                        ))
+                    }),
+            )
+            .child(
+                theme::tool_button("ep-probe-all")
+                    .outline()
+                    .label("重新检测")
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.probe_ports(cx);
+                    })),
+            )
+            .child(
+                theme::tool_button("ep-add")
+                    .primary()
+                    .icon(LucideIcon::Plus)
+                    .label("添加端口")
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.add_custom_endpoint(window, cx);
+                    })),
+            );
+
+        vec![
+            toolbar.into_any_element(),
+            kit::group("", rows, pal, cx).into_any_element(),
+        ]
+    }
+
+    /// One service; the selected one opens its editor right below the row.
+    fn render_endpoint_row(
+        &self,
+        ix: usize,
+        ep: &ServiceEndpoint,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let prof = self.config.active_profile();
+        let open = self.selected_endpoint_id.as_deref() == Some(ep.id.as_str());
+        let status = self.port_statuses.iter().find(|s| s.id == ep.id);
+        let online = status.is_some_and(|s| s.online);
+        let address = format!(
+            "{}:{}",
+            prof.resolve_endpoint_host(ep),
+            prof.resolve_endpoint_port(ep)
+        );
+        let (dot, state) = if !ep.enabled {
+            (pal.text_dimmed.opacity(0.35), "不检查".to_string())
+        } else if online {
+            let ms = status.and_then(|s| s.latency_ms).unwrap_or(0);
+            (pal.status_ok, format!("{ms} ms"))
+        } else {
+            (pal.status_err, "离线".to_string())
+        };
+        let ep_open = ep.clone();
+        let ep_id = ep.id.clone();
+
+        let row = h_flex()
+            .id(("ep-row", ix))
+            .role(Role::Button)
+            .aria_label(ep.name.clone())
+            .w_full()
+            .px(px(20.))
+            .py(px(11.))
+            .gap(px(14.))
+            .items_center()
+            .cursor_pointer()
+            .hover(move |s| s.bg(pal.hover_bg))
+            .on_click(cx.listener(move |this, _, window, cx| {
+                if this.selected_endpoint_id.as_deref() == Some(ep_open.id.as_str()) {
+                    this.selected_endpoint_id = None;
+                } else {
+                    this.load_endpoint_into_editor(&ep_open, window, cx);
+                }
+                cx.notify();
+            }))
+            .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(dot))
+            .child(kit::row_text(
+                ep.name.clone(),
+                if ep.enabled { pal.text } else { pal.text_dimmed },
+                address,
+                pal,
+            ))
+            .child(
+                div()
+                    .flex_none()
+                    .text_size(px(12.5))
+                    .text_color(pal.text_muted)
+                    .child(state),
+            )
+            .child(
+                // The switch must not also open the editor.
+                div()
+                    .id(("ep-switch-wrap", ix))
+                    .occlude()
+                    .on_click(|_, _, cx| cx.stop_propagation())
+                    .child(
+                        Switch::new(("sw-ep-row", ix))
+                            .checked(ep.enabled)
+                            .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                this.toggle_endpoint_enabled(ep_id.clone(), *v, cx);
+                            })),
+                    ),
+            );
 
         v_flex()
             .w_full()
-            .gap(px(16.))
-            // Profile bar
+            .child(row)
+            .when(open, |d| d.child(self.render_endpoint_editor(ep, pal, cx)))
+            .into_any_element()
+    }
+
+    fn render_endpoint_editor(
+        &self,
+        ep: &ServiceEndpoint,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement + use<> {
+        let is_mssql = ep.id == "mssql";
+        let ep_test = ep.clone();
+        let del_name = ep.name.clone();
+        v_flex()
+            .w_full()
+            .px(px(20.))
+            .pt(px(6.))
+            .pb(px(18.))
+            .gap(px(14.))
             .child(
-                theme::surface_card(pal, cx)
-                    .p(px(16.))
+                h_flex()
+                    .w_full()
                     .gap(px(12.))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_semibold()
-                                    .text_color(pal.text)
-                                    .child("服务器方案"),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap(px(6.))
-                                    .child(
-                                        theme::row_button("prof-add")
-                                            .outline()
-                                            .icon(LucideIcon::Plus)
-                                            .label("新建")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.create_new_profile(false, window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        theme::row_button("prof-dup")
-                                            .outline()
-                                            .icon(LucideIcon::Copy)
-                                            .label("复制")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.create_new_profile(true, window, cx);
-                                            })),
-                                    )
-                                    .child(
-                                        theme::row_button("prof-del")
-                                            .ghost()
-                                            .icon(LucideIcon::Trash)
-                                            .label("删除")
-                                            .disabled(self.config.profiles.len() <= 1)
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.delete_active_profile(window, cx);
-                                            })),
-                                    ),
-                            ),
-                    )
-                    .child(h_flex().flex_wrap().gap(px(8.)).children(
-                        self.config.profiles.iter().enumerate().map(|(ix, p)| {
-                            let active = p.id == self.config.active_profile_id;
-                            let pid = p.id.clone();
-                            h_flex()
-                                .id(("prof-chip", ix))
-                                .cursor_pointer()
-                                .px(px(12.))
-                                .py(px(8.))
-                                .gap(px(8.))
-                                .rounded(px(8.))
-                                .border_1()
-                                .border_color(if active { pal.accent } else { pal.border })
-                                .bg(if active { pal.accent_soft } else { pal.code_bg })
-                                .hover(move |s| s.border_color(pal.accent.opacity(0.7)))
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.switch_profile(&pid, window, cx);
-                                }))
-                                .child(
-                                    div()
-                                        .size(px(7.))
-                                        .rounded_full()
-                                        .bg(if active { pal.accent } else { pal.text_dimmed.opacity(0.4) }),
-                                )
-                                .child(
-                                    v_flex()
-                                        .child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .font_medium()
-                                                .text_color(pal.text)
-                                                .child(p.name.clone()),
-                                        )
-                                        .child(
-                                            div()
-                                                .font(theme::mono_font())
-                                                .text_size(px(11.5))
-                                                .text_color(pal.text_dimmed)
-                                                .child(format!("{}:{}", p.db_host, p.db_port)),
-                                        ),
-                                )
-                        }),
-                    )),
-            )
-            // Main Connection Card
-            .child(
-                theme::surface_card(pal, cx)
-                    .overflow_hidden()
-                    .child(
-                        h_flex()
-                            .px(px(18.))
-                            .py(px(12.))
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(8.))
-                                    .child(
-                                        Icon::new(LucideIcon::Database)
-                                            .size(px(15.5))
-                                            .text_color(pal.accent),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child("主机与 SQL Server"),
-                                    ),
-                            )
-                            .child(
-                                h_flex()
-                                    .items_center()
-                                    .gap(px(6.))
-                                    .px(px(10.))
-                                    .py(px(4.))
-                                    .rounded_full()
-                                    .bg(pal.muted_surface)
-                                    .child(div().size(px(7.)).rounded_full().bg(conn_dot))
-                                    .child(
-                                        div()
-                                            .text_size(px(12.))
-                                            .font_medium()
-                                            .text_color(pal.text)
-                                            .child(conn_badge),
-                                    ),
-                            ),
-                    )
-                    .child(Separator::horizontal())
-                    .child(
-                        v_flex()
-                            .p(px(18.))
-                            .gap(px(12.))
-                            .child(
-                                h_flex()
-                                    .gap(px(12.))
-                                    .child(field_col(
-                                        "方案名",
-                                        Input::new(&self.cfg_profile_name_input).into_any_element(),
-                                        pal,
-                                    ))
-                                    .child(field_col(
-                                        "游戏服 IP (留空同数据库 IP)",
-                                        Input::new(&self.cfg_server_host_input).into_any_element(),
-                                        pal,
-                                    )),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap(px(12.))
-                                    .child(field_col(
-                                        "数据库 IP / 域名",
-                                        Input::new(&self.cfg_db_host_input).into_any_element(),
-                                        pal,
-                                    ))
-                                    .child(
-                                        v_flex()
-                                            .w(px(130.))
-                                            .gap(px(6.))
-                                            .child(
-                                                div()
-                                                    .text_size(px(12.))
-                                                    .font_medium()
-                                                    .text_color(pal.text_muted)
-                                                    .child("SQL 端口"),
-                                            )
-                                            .child(Input::new(&self.cfg_db_port_input)),
-                                    )
-                                    .child(field_col(
-                                        "账号",
-                                        Input::new(&self.cfg_db_user_input).into_any_element(),
-                                        pal,
-                                    ))
-                                    .child(field_col(
-                                        "密码",
-                                        Input::new(&self.cfg_db_pass_input)
-                                            .mask_toggle()
-                                            .into_any_element(),
-                                        pal,
-                                    )),
-                            ),
-                    )
-                    .child(Separator::horizontal())
-                    .child(settings_row(
-                        "信任自签名证书 (TrustServerCertificate)",
-                        Switch::new("sw-trust-cert")
-                            .checked(self.cfg_trust_cert)
-                            .on_change(cx.listener(|this, checked: &bool, _, cx| {
-                                this.cfg_trust_cert = *checked;
-                                cx.notify();
-                            }))
-                            .into_any_element(),
+                    .child(kit::field("名称", Input::new(&self.ep_name_input), pal))
+                    .child(kit::field(
+                        "地址（留空用服务器地址）",
+                        Input::new(&self.ep_host_input),
                         pal,
                     ))
-                    .child(Separator::horizontal())
                     .child(
-                        h_flex()
-                            .px(px(18.))
-                            .py(px(13.))
-                            .gap(px(8.))
-                            .items_center()
-                            .child(
-                                theme::action_button("btn-save-test-conn")
-                                    .primary()
-                                    .icon(LucideIcon::PlugZap)
-                                    .label("保存并连接")
-                                    .loading(self.busy_task.is_some())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.apply_profile_inputs(cx);
-                                        let _ = this.config.save();
-                                        this.sync_profile_select(window, cx);
-                                        this.probe_ports(cx);
-                                        this.connect_and_refresh_all(window, cx);
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("btn-clip-docker-ps")
-                                    .outline()
-                                    .icon(LucideIcon::ClipboardPaste)
-                                    .label("粘贴 docker compose ps")
-                                    .tooltip("复制终端里的 docker compose ps 输出后点此自动识别暴露端口")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.import_docker_ps_from_clipboard(window, cx);
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("btn-fill-docker-defaults")
-                                    .outline()
-                                    .label("Docker 默认凭据")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.cfg_db_port_input
-                                            .update(cx, |s, cx| s.set_value("1433", window, cx));
-                                        this.cfg_db_user_input
-                                            .update(cx, |s, cx| s.set_value("sa", window, cx));
-                                        this.cfg_db_pass_input
-                                            .update(cx, |s, cx| s.set_value("DnCap60!Local2026", window, cx));
-                                        this.cfg_trust_cert = true;
-                                        Self::notify_info(window, cx, "已填入", "sa / DnCap60!Local2026");
-                                        cx.notify();
-                                    })),
-                            ),
+                        div()
+                            .w(px(104.))
+                            .flex_none()
+                            .child(kit::field("端口", Input::new(&self.ep_port_input), pal)),
                     ),
             )
-            // Compact 5 DB names card
             .child(
-                theme::surface_card(pal, cx)
-                    .p(px(16.))
+                h_flex()
+                    .w_full()
                     .gap(px(10.))
                     .child(
-                        div()
-                            .text_size(px(13.5))
-                            .font_semibold()
-                            .text_color(pal.text)
-                            .child("数据库名"),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .child(field_col(
-                                "账号库",
-                                Input::new(&self.cfg_db_membership_input).into_any_element(),
-                                pal,
-                            ))
-                            .child(field_col(
-                                "世界库",
-                                Input::new(&self.cfg_db_world_input).into_any_element(),
-                                pal,
-                            ))
-                            .child(field_col(
-                                "日志库",
-                                Input::new(&self.cfg_db_serverlog_input).into_any_element(),
-                                pal,
-                            ))
-                            .child(field_col(
-                                "管理库",
-                                Input::new(&self.cfg_db_gsm_input).into_any_element(),
-                                pal,
-                            ))
-                            .child(field_col(
-                                "中转库",
-                                Input::new(&self.cfg_db_staging_input).into_any_element(),
-                                pal,
-                            )),
-                    ),
-            )
-    }
-
-    fn render_settings_endpoints(&self, pal: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let prof = self.config.active_profile();
-        let selected_ep = self
-            .selected_endpoint_id
-            .as_ref()
-            .and_then(|id| prof.endpoints.iter().find(|e| &e.id == id))
-            .cloned();
-
-        v_flex()
-            .w_full()
-            .gap(px(12.))
-            // Quick toolbar: LAN Docker vs Local vs Paste docker compose ps
-            .child(
-                h_flex()
-                    .w_full()
-                    .items_center()
-                    .justify_between()
-                    .gap(px(8.))
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                theme::tool_button("ep-preset-docker")
-                                    .outline()
-                                    .icon(LucideIcon::Server)
-                                    .label("Docker 局域网 (5端口)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.config.active_profile_mut().apply_docker_lan_preset();
-                                        let _ = this.config.save();
-                                        this.sync_settings_from_active_profile(window, cx);
-                                        this.probe_ports(cx);
-                                        Self::notify_ok(window, cx, "已切换 Docker 局域网模式", "仅探测对外暴露的 5 个端口");
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("ep-preset-local")
-                                    .outline()
-                                    .label("本机全进程 (10端口)")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.config.active_profile_mut().apply_local_full_preset();
-                                        let _ = this.config.save();
-                                        this.sync_settings_from_active_profile(window, cx);
-                                        this.probe_ports(cx);
-                                        Self::notify_info(window, cx, "已启用全部 10 端口", "");
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("ep-paste-docker-ps")
-                                    .outline()
-                                    .icon(LucideIcon::ClipboardPaste)
-                                    .label("粘贴 docker compose ps")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.import_docker_ps_from_clipboard(window, cx);
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("ep-import-env")
-                                    .outline()
-                                    .icon(LucideIcon::FolderOpen)
-                                    .label("读 .env/INI")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.import_workspace_ports(window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                theme::tool_button("ep-probe-all")
-                                    .outline()
-                                    .icon(LucideIcon::Radio)
-                                    .label("全部测速")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.probe_ports(cx);
-                                    })),
-                            )
-                            .child(
-                                theme::action_button("ep-add")
-                                    .primary()
-                                    .icon(LucideIcon::Plus)
-                                    .label("新增端口")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.add_custom_endpoint(window, cx);
-                                    })),
-                            ),
-                    ),
-            )
-            // Split list + editor
-            .child(
-                h_flex()
-                    .w_full()
-                    .gap(px(14.))
-                    .items_start()
-                    // Left: Endpoints list with inline enable switch
-                    .child(
-                        theme::surface_card(pal, cx)
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .children(prof.endpoints.iter().enumerate().map(|(ix, ep)| {
-                                let is_sel =
-                                    self.selected_endpoint_id.as_deref() == Some(ep.id.as_str());
-                                let eff_host = prof.resolve_endpoint_host(ep).to_string();
-                                let eff_port = prof.resolve_endpoint_port(ep);
-                                let status = self.port_statuses.iter().find(|s| s.id == ep.id);
-                                let ep_clone = ep.clone();
-                                let ep_id_toggle = ep.id.clone();
-                                let dot_color = if !ep.enabled {
-                                    pal.text_dimmed.opacity(0.3)
-                                } else if status.is_some_and(|s| s.online) {
-                                    pal.status_ok
-                                } else {
-                                    pal.status_err.opacity(0.75)
-                                };
-
-                                h_flex()
-                                    .id(("ep-row", ix))
-                                    .w_full()
-                                    .h(px(46.))
-                                    .px(px(16.))
-                                    .items_center()
-                                    .justify_between()
-                                    .gap(px(10.))
-                                    .cursor_pointer()
-                                    .border_b_1()
-                                    .border_color(pal.subtle_border)
-                                    .bg(if is_sel { pal.accent_soft } else { transparent_black() })
-                                    .hover(move |s| if is_sel { s } else { s.bg(pal.hover_bg) })
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.load_endpoint_into_editor(&ep_clone, window, cx);
-                                        cx.notify();
-                                    }))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .gap(px(10.))
-                                            .min_w_0()
-                                            .child(
-                                                div()
-                                                    .size(px(8.))
-                                                    .rounded_full()
-                                                    .flex_shrink_0()
-                                                    .bg(dot_color),
-                                            )
-                                            .child(
-                                                div()
-                                                    .text_size(px(13.))
-                                                    .font_medium()
-                                                    .text_color(if ep.enabled {
-                                                        pal.text
-                                                    } else {
-                                                        pal.text_dimmed
-                                                    })
-                                                    .truncate()
-                                                    .child(ep.name.clone()),
-                                            )
-                                            .when(!ep.enabled, |d| {
-                                                d.child(
-                                                    Tag::custom(
-                                                        pal.muted_surface,
-                                                        pal.text_dimmed,
-                                                        transparent_black(),
-                                                    )
-                                                    .xsmall()
-                                                    .child("内网/停用"),
-                                                )
-                                            }),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .flex_shrink_0()
-                                            .items_center()
-                                            .gap(px(12.))
-                                            .child(
-                                                div()
-                                                    .font(theme::mono_font())
-                                                    .text_size(px(12.5))
-                                                    .text_color(pal.text_muted)
-                                                    .child(format!("{}:{}", eff_host, eff_port)),
-                                            )
-                                            .child(
-                                                div().w(px(46.)).text_right().child(
-                                                    if !ep.enabled {
-                                                        div()
-                                                            .text_size(px(11.5))
-                                                            .text_color(pal.text_dimmed)
-                                                            .child("—")
-                                                    } else if let Some(ms) =
-                                                        status.and_then(|s| s.latency_ms)
-                                                    {
-                                                        div()
-                                                            .font(theme::mono_font())
-                                                            .text_size(px(11.5))
-                                                            .text_color(pal.status_ok)
-                                                            .child(format!("{}ms", ms))
-                                                    } else {
-                                                        div()
-                                                            .text_size(px(11.5))
-                                                            .text_color(pal.text_dimmed)
-                                                            .child("离线")
-                                                    },
-                                                ),
-                                            )
-                                            .child(
-                                                Switch::new(("sw-ep-row", ix))
-                                                    .checked(ep.enabled)
-                                                    .on_change(cx.listener(
-                                                        move |this, v: &bool, _, cx| {
-                                                            this.toggle_endpoint_enabled(
-                                                                ep_id_toggle.clone(),
-                                                                *v,
-                                                                cx,
-                                                            );
-                                                        },
-                                                    )),
-                                            ),
-                                    )
+                        theme::tool_button("btn-ep-save")
+                            .primary()
+                            .label("保存")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save_selected_endpoint(window, cx);
                             })),
                     )
-                    // Right: Selected endpoint editor
                     .child(
-                        theme::surface_card(pal, cx)
-                            .w(px(340.))
-                            .flex_none()
-                            .p(px(18.))
-                            .gap(px(12.))
-                            .child(
-                                div()
-                                    .text_size(px(14.))
-                                    .font_semibold()
-                                    .text_color(pal.text)
-                                    .child("编辑端口"),
-                            )
-                            .when_some(selected_ep, |d, ep| {
-                                let is_mssql = ep.id == "mssql";
-                                d.child(field_col(
-                                    "名称",
-                                    Input::new(&self.ep_name_input).into_any_element(),
-                                    pal,
-                                ))
-                                .child(
-                                    h_flex()
-                                        .gap(px(10.))
-                                        .child(field_col(
-                                            "独立 IP (留空继承)",
-                                            Input::new(&self.ep_host_input).into_any_element(),
-                                            pal,
-                                        ))
-                                        .child(
-                                            v_flex()
-                                                .w(px(108.))
-                                                .gap(px(6.))
-                                                .child(
-                                                    div()
-                                                        .text_size(px(12.))
-                                                        .font_medium()
-                                                        .text_color(pal.text_muted)
-                                                        .child("端口"),
-                                                )
-                                                .child(Input::new(&self.ep_port_input)),
-                                        ),
-                                )
-                                .child(
-                                    h_flex()
-                                        .items_center()
-                                        .justify_between()
-                                        .py(px(2.))
-                                        .child(div().text_size(px(13.)).text_color(pal.text).child("启用探测"))
-                                        .child(
-                                            Switch::new("sw-ep-enabled")
-                                                .checked(self.ep_enabled)
-                                                .on_change(cx.listener(|this, v: &bool, _, cx| {
-                                                    this.ep_enabled = *v;
-                                                    cx.notify();
-                                                })),
-                                        ),
-                                )
-                                .child(Separator::horizontal())
-                                .child(
-                                    v_flex()
-                                        .gap(px(8.))
-                                        .child(
-                                            theme::action_button("btn-ep-save")
-                                                .primary()
-                                                .w_full()
-                                                .icon(LucideIcon::Save)
-                                                .label("保存")
-                                                .on_click(cx.listener(|this, _, window, cx| {
-                                                    this.save_selected_endpoint(window, cx);
-                                                })),
-                                        )
-                                        .child(
-                                            h_flex()
-                                                .gap(px(8.))
-                                                .child({
-                                                    let ep_test = ep.clone();
-                                                    theme::tool_button("btn-ep-test")
-                                                        .outline()
-                                                        .flex_1()
-                                                        .icon(LucideIcon::Radio)
-                                                        .label("测速")
-                                                        .on_click(cx.listener(
-                                                            move |this, _, window, cx| {
-                                                                let mut test_ep = ep_test.clone();
-                                                                test_ep.host = this
-                                                                    .ep_host_input
-                                                                    .read(cx)
-                                                                    .value()
-                                                                    .trim()
-                                                                    .to_string();
-                                                                if let Ok(p) = this
-                                                                    .ep_port_input
-                                                                    .read(cx)
-                                                                    .value()
-                                                                    .trim()
-                                                                    .parse::<u16>()
-                                                                {
-                                                                    if p > 0 {
-                                                                        test_ep.port = p;
-                                                                    }
-                                                                }
-                                                                this.probe_single_port(
-                                                                    test_ep, window, cx,
-                                                                );
-                                                            },
-                                                        ))
-                                                })
-                                                .child(
-                                                    theme::tool_button("btn-ep-del")
-                                                        .danger()
-                                                        .icon(LucideIcon::Trash)
-                                                        .label("删除")
-                                                        .disabled(is_mssql)
-                                                        .on_click(cx.listener(
-                                                            |this, _, window, cx| {
-                                                                this.delete_selected_endpoint(
-                                                                    window, cx,
-                                                                );
-                                                            },
-                                                        )),
-                                                ),
-                                        ),
-                                )
-                            }),
-                    ),
+                        theme::tool_button("btn-ep-test")
+                            .outline()
+                            .label("测试")
+                            .on_click(cx.listener(move |this, _, window, cx| {
+                                let mut test_ep = ep_test.clone();
+                                test_ep.host =
+                                    this.ep_host_input.read(cx).value().trim().to_string();
+                                if let Ok(p) =
+                                    this.ep_port_input.read(cx).value().trim().parse::<u16>()
+                                    && p > 0
+                                {
+                                    test_ep.port = p;
+                                }
+                                this.probe_single_port(test_ep, window, cx);
+                            })),
+                    )
+                    .child(div().flex_1())
+                    // The database port is part of the connection and cannot be removed.
+                    .when(!is_mssql, |d| {
+                        d.child(
+                            theme::tool_button("btn-ep-del")
+                                .ghost()
+                                .text_color(pal.status_err)
+                                .label("删除")
+                                .on_click(cx.listener(move |_, _, window, cx| {
+                                    let app = cx.entity();
+                                    kit::confirm(
+                                        "删除这个端口？",
+                                        format!("「{del_name}」会从检查列表里移除。"),
+                                        "删除",
+                                        true,
+                                        window,
+                                        cx,
+                                        move |_, cx| {
+                                            app.update(cx, |this, cx| {
+                                                this.delete_selected_endpoint(cx)
+                                            });
+                                        },
+                                    );
+                                })),
+                        )
+                    }),
             )
     }
 
-    fn render_settings_resources(&self, pal: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        v_flex()
-            .w_full()
-            .max_w(px(680.))
-            .gap(px(16.))
-            .child(
-                theme::surface_card(pal, cx)
-                    .p(px(18.))
-                    .gap(px(12.))
-                    .child(field_col(
-                        "GameRes 路径",
-                        Input::new(&self.cfg_gameres_input).into_any_element(),
-                        pal,
-                    ))
-                    .child(field_col(
-                        "游戏客户端目录（物品图标）",
-                        v_flex()
-                            .gap(px(5.))
-                            .child(Input::new(&self.cfg_client_input))
-                            .child(
-                                div()
-                                    .text_size(px(11.5))
-                                    .text_color(pal.text_dimmed)
-                                    .child(self.icon_meta.clone()),
-                            )
-                            .into_any_element(),
-                        pal,
-                    ))
-                    .child(field_col(
-                        "默认发件人",
-                        Input::new(&self.cfg_sender_input).into_any_element(),
-                        pal,
-                    ))
-                    .child(
-                        h_flex().pt(px(4.)).child(
-                            theme::action_button("btn-save-reload-dnt")
-                                .primary()
-                                .icon(LucideIcon::RefreshCw)
-                                .label("保存并重载")
-                                .loading(self.catalog_loading)
-                                .on_click(cx.listener(|this, _, window, cx| {
-                                    this.apply_profile_inputs(cx);
-                                    let _ = this.config.save();
-                                    this.reload_gameres_catalog(window, cx);
-                                })),
-                        ),
-                    ),
-            )
-            .child(
-                theme::surface_card(pal, cx)
-                    .overflow_hidden()
-                    .child(settings_row(
-                        "深色外观",
-                        Switch::new("sw-dark-mode")
-                            .checked(self.dark_mode)
-                            .on_change(cx.listener(|this, _, window, cx| {
-                                this.toggle_theme(window, cx);
-                            }))
-                            .into_any_element(),
-                        pal,
-                    ))
-                    .child(Separator::horizontal())
-                    .child(settings_row(
-                        "Windows 11 MicaAlt 毛玻璃",
-                        Switch::new("sw-glass-mode")
-                            .checked(self.glass_mode)
-                            .disabled(!platform::supports_glass())
-                            .on_change(cx.listener(|this, _, window, cx| {
-                                this.toggle_glass(window, cx);
-                            }))
-                            .into_any_element(),
-                        pal,
-                    )),
-            )
+    fn render_settings_resources(&self, pal: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        // Paths are long, so their inputs get the full width below the label.
+        let path_row = |title: &'static str, desc: String, input: &Entity<_>| {
+            v_flex()
+                .w_full()
+                .px(px(20.))
+                .py(px(14.))
+                .gap(px(10.))
+                .child(kit::row_text(title, pal.text, desc, pal).flex_none())
+                .child(Input::new(input))
+                .into_any_element()
+        };
+        let files = vec![
+            path_row("GameRes 目录", self.catalog_meta.clone(), &self.cfg_gameres_input),
+            path_row(
+                "游戏客户端目录",
+                format!("用来显示物品图标。{}", self.icon_meta),
+                &self.cfg_client_input,
+            ),
+            kit::input_row(
+                "邮件默认发件人",
+                "",
+                &self.cfg_sender_input,
+                280.,
+                pal,
+            ),
+        ];
+        let looks = vec![
+            kit::row(
+                "深色外观",
+                "",
+                Switch::new("sw-dark-mode")
+                    .checked(self.dark_mode)
+                    .on_change(cx.listener(|this, _, window, cx| {
+                        this.toggle_theme(window, cx);
+                    })),
+                pal,
+            ),
+            kit::row(
+                "毛玻璃背景",
+                "需要 Windows 11 22H2 或更新的系统",
+                Switch::new("sw-glass-mode")
+                    .checked(self.glass_mode)
+                    .disabled(!platform::supports_glass())
+                    .on_change(cx.listener(|this, _, window, cx| {
+                        this.toggle_glass(window, cx);
+                    })),
+                pal,
+            ),
+        ];
+
+        vec![
+            kit::group("文件", files, pal, cx).into_any_element(),
+            h_flex()
+                .w_full()
+                .justify_end()
+                .child(
+                    theme::action_button("btn-save-reload-dnt")
+                        .primary()
+                        .label("保存并重新读取")
+                        .loading(self.catalog_loading)
+                        .on_click(cx.listener(|this, _, window, cx| {
+                            if !this.apply_profile_inputs(window, cx) {
+                                return;
+                            }
+                            let _ = this.config.save();
+                            this.reload_gameres_catalog(window, cx);
+                        })),
+                )
+                .into_any_element(),
+            kit::group("外观", looks, pal, cx).into_any_element(),
+        ]
     }
 }

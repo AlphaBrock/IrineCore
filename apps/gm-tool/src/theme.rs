@@ -51,7 +51,7 @@ const GLASS_BAR_ALPHA: (f32, f32) = (0.42, 0.04);
 pub const GAP: f32 = 10.;
 pub const PANEL_RADIUS: f32 = 16.;
 pub const TOP_BAR_HEIGHT: f32 = 38.;
-pub const NAV_RAIL_W: f32 = 224.;
+pub const NAV_RAIL_W: f32 = 196.;
 
 /// Spring physics tokens aligned with Plume's `motion.rs`.
 const FADE_FAST: Duration = Duration::from_millis(120);
@@ -336,8 +336,6 @@ pub struct Palette {
     pub accent_soft: Hsla,
     pub active_bg: Hsla,
     pub hover_bg: Hsla,
-    pub code_bg: Hsla,
-    pub code_border: Hsla,
     pub status_ok: Hsla,
     pub status_warn: Hsla,
     pub status_err: Hsla,
@@ -367,8 +365,6 @@ pub fn palette(cx: &App) -> Palette {
             accent_soft: accent.opacity(0.16),
             active_bg: nav_selected(cx),
             hover_bg: white_alpha(0.06),
-            code_bg: rgb(0x26282d).into(),
-            code_border: white_alpha(0.09),
             status_ok: rgb(0x30d158).into(),
             status_warn: rgb(0xff9f0a).into(),
             status_err: rgb(0xff453a).into(),
@@ -394,8 +390,6 @@ pub fn palette(cx: &App) -> Palette {
             accent_soft: accent.opacity(0.10),
             active_bg: nav_selected(cx),
             hover_bg: rgba(0x0f172a08).into(),
-            code_bg: rgb(0xf8f8fa).into(),
-            code_border: rgb(0xe6e7ec).into(),
             status_ok: rgb(0x34c759).into(),
             status_warn: rgb(0xd97706).into(),
             status_err: rgb(0xff3b30).into(),

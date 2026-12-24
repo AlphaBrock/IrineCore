@@ -1,17 +1,17 @@
-//! Plume-styled Character Manager & Safe Offline Editor (`CharacterStatus` direct write).
+//! Characters: search, edit stored attributes while offline, delete and restore.
 
-use super::{FontWeightExt, GmStudioApp, NavPage};
+use super::{FontWeightExt, GmStudioApp, NavPage, kit};
 use crate::db;
-use crate::models::{class_name, format_copper};
+use crate::models::{CharacterRow, class_name, format_copper};
 use crate::theme::{self, Palette};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    Icon, Sizable,
+    Icon,
     button::ButtonVariants,
     h_flex,
-    input::Input,
+    input::{Input, InputState, NumberInput},
+    separator::Separator,
     switch::Switch,
-    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -39,27 +39,19 @@ impl GmStudioApp {
                 return;
             }
         };
-        let ftg = self
-            .edit_char_ftg_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i16>()
-            .unwrap_or(700);
-        let rebirth = self
-            .edit_char_rebirth_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<u8>()
-            .unwrap_or(5);
-        let sp = self
-            .edit_char_sp_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i16>()
-            .unwrap_or(0);
+        // A typo must not quietly overwrite the stored value with a default.
+        let Ok(ftg) = self.edit_char_ftg_input.read(cx).value().trim().parse::<i16>() else {
+            Self::notify_err(window, cx, "疲劳无效", "请输入 0 到 32767 的整数");
+            return;
+        };
+        let Ok(rebirth) = self.edit_char_rebirth_input.read(cx).value().trim().parse::<u8>() else {
+            Self::notify_err(window, cx, "复活币无效", "请输入 0 到 255 的整数");
+            return;
+        };
+        let Ok(sp) = self.edit_char_sp_input.read(cx).value().trim().parse::<i16>() else {
+            Self::notify_err(window, cx, "技能点无效", "请输入 0 到 32767 的整数");
+            return;
+        };
 
         let prof = self.config.active_profile().clone();
         let copper = gold.saturating_mul(10_000);
@@ -152,417 +144,297 @@ impl GmStudioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        let rows: Vec<AnyElement> = self
+            .characters
+            .iter()
+            .map(|ch| self.render_character_row(ch, pal, cx))
+            .collect();
+
+        let list = v_flex()
+            .size_full()
+            .min_h_0()
+            .gap(px(16.))
+            .child(kit::page_header(
+                "角色",
+                Switch::new("sw-show-del-chars")
+                    .checked(self.show_deleted_chars)
+                    .label("显示已删除")
+                    .on_change(cx.listener(|this, checked: &bool, window, cx| {
+                        this.show_deleted_chars = *checked;
+                        this.fetch_characters(window, cx);
+                    })),
+                pal,
+            ))
+            .child(
+                Input::new(&self.char_search_input).cleanable(true).prefix(
+                    Icon::new(LucideIcon::Search)
+                        .size(px(15.))
+                        .text_color(pal.text_dimmed),
+                ),
+            )
+            .child(kit::list_card(pal, cx).child(if rows.is_empty() {
+                kit::empty_state(LucideIcon::UserCheck, self.no_rows_text("角色"), None, pal)
+                    .into_any_element()
+            } else {
+                div()
+                    .id("chars-list-scroll")
+                    .flex()
+                    .flex_col()
+                    .size_full()
+                    .overflow_y_scroll()
+                    .children(rows)
+                    .into_any_element()
+            }));
+
         let selected = self
             .selected_character_id
             .and_then(|id| self.characters.iter().find(|c| c.character_id == id))
             .cloned();
+        let detail = match selected {
+            Some(ch) => self.render_character_detail(ch, pal, cx),
+            None => kit::empty_state(
+                LucideIcon::MousePointerClick,
+                "选中一个角色，可以改属性或发邮件",
+                None,
+                pal,
+            )
+            .into_any_element(),
+        };
 
-        h_flex()
-            .size_full()
-            .gap(px(16.))
-            .px(px(24.))
-            .py(px(20.))
-            // Left: Character list
-            .child(
-                v_flex()
-                    .flex_1()
-                    .h_full()
-                    .min_w_0()
-                    .gap(px(12.))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(22.))
-                                    .font_semibold()
-                                    .text_color(pal.text)
-                                    .child("角色"),
-                            )
-                            .child(
-                                theme::tool_button("char-refresh")
-                                    .outline()
-                                    .icon(LucideIcon::RefreshCw)
-                                    .label("刷新")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.fetch_characters(window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(10.))
-                            .items_center()
-                            .child(
-                                div().flex_1().child(
-                                    Input::new(&self.char_search_input).cleanable(true).prefix(
-                                        Icon::new(LucideIcon::Search)
-                                            .size(px(14.))
-                                            .text_color(pal.text_dimmed),
-                                    ),
-                                ),
-                            )
-                            .child(
-                                theme::tool_button("char-search-btn")
-                                    .outline()
-                                    .label("查询")
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.fetch_characters(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Switch::new("sw-show-del-chars")
-                                    .checked(self.show_deleted_chars)
-                                    .label("含已删")
-                                    .on_change(cx.listener(|this, checked: &bool, window, cx| {
-                                        this.show_deleted_chars = *checked;
-                                        this.fetch_characters(window, cx);
-                                    })),
-                            ),
-                    )
-                    .child(
-                        theme::surface_card(pal, cx)
-                            .flex_1()
-                            .min_h_0()
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .h(px(32.))
-                                    .px(px(14.))
-                                    .border_b_1()
-                                    .border_color(pal.border)
-                                    .bg(pal.muted_surface)
-                                    .items_center()
-                                    .text_size(px(11.5))
-                                    .font_semibold()
-                                    .text_color(pal.text_muted)
-                                    .child(div().flex_1().child("角色名"))
-                                    .child(div().w(px(76.)).child("职业"))
-                                    .child(div().w(px(58.)).child("等级"))
-                                    .child(div().w(px(124.)).child("身上金币"))
-                                    .child(div().w(px(112.)).child("所属账号"))
-                                    .child(div().w(px(62.)).child("状态")),
-                            )
-                            .child(
-                                v_flex()
-                                    .id("chars-list-scroll")
-                                    .flex_1()
-                                    .overflow_y_scroll()
-                                    .when(self.characters.is_empty(), |s| {
-                                        s.items_center().justify_center().p_8().child(
-                                            div()
-                                                .text_size(px(13.))
-                                                .text_color(pal.text_muted)
-                                                .child("暂无角色数据（连接数据库后点击“刷新角色”）"),
-                                        )
-                                    })
-                                    .children(self.characters.iter().map(|ch| {
-                                        let ch_clone = ch.clone();
-                                        let cid = ch.character_id;
-                                        let is_sel = self.selected_character_id == Some(cid);
-                                        h_flex()
-                                            .id(("char-row", cid as usize))
-                                            .cursor_pointer()
-                                            .h(px(40.))
-                                            .px(px(14.))
-                                            .items_center()
-                                            .border_b_1()
-                                            .border_color(pal.subtle_border)
-                                            .bg(if is_sel { pal.accent_soft } else { transparent_black() })
-                                            .hover(move |s| if is_sel { s } else { s.bg(pal.hover_bg) })
-                                            .on_click(cx.listener(move |this, _, window, cx| {
-                                                this.selected_character_id = Some(cid);
-                                                this.sync_char_editor_inputs(&ch_clone, window, cx);
-                                                cx.notify();
-                                            }))
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .text_size(px(13.))
-                                                    .font_medium()
-                                                    .text_color(pal.text)
-                                                    .child(ch.character_name.clone()),
-                                            )
-                                            .child(
-                                                div().w(px(76.)).child(
-                                                    Tag::custom(pal.muted_surface, pal.text_muted, transparent_black())
-                                                        .xsmall()
-                                                        .child(class_name(ch.class_code)),
-                                                ),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w(px(58.))
-                                                    .font(theme::mono_font())
-                                                    .text_size(px(12.))
-                                                    .font_semibold()
-                                                    .text_color(pal.text)
-                                                    .child(format!("Lv.{}", ch.level)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w(px(124.))
-                                                    .font(theme::mono_font())
-                                                    .text_size(px(12.))
-                                                    .text_color(pal.text_muted)
-                                                    .child(format_copper(ch.coin)),
-                                            )
-                                            .child(
-                                                div()
-                                                    .w(px(112.))
-                                                    .text_size(px(12.))
-                                                    .text_color(pal.text_dimmed)
-                                                    .truncate()
-                                                    .child(ch.account_name.clone()),
-                                            )
-                                            .child(div().w(px(62.)).child(if ch.delete_flag {
-                                                Tag::custom(pal.status_err.opacity(0.14), pal.status_err, transparent_black())
-                                                    .xsmall()
-                                                    .child("已删")
-                                            } else {
-                                                Tag::custom(pal.status_ok.opacity(0.14), pal.status_ok, transparent_black())
-                                                    .xsmall()
-                                                    .child("正常")
-                                            }))
-                                    })),
-                            ),
-                    ),
-            )
-            // Right: Character editor
-            .child(
-                v_flex()
-                    .id("char-inspector-scroll")
-                    .w(px(364.))
-                    .flex_none()
-                    .h_full()
-                    .overflow_y_scroll()
-                    .gap(px(12.))
-                    .child(if let Some(ch) = selected {
-                        self.render_character_inspector(ch, pal, cx).into_any_element()
-                    } else {
-                        theme::surface_card(pal, cx)
-                            .items_center()
-                            .justify_center()
-                            .p(px(28.))
-                            .gap(px(10.))
-                            .child(
-                                Icon::new(LucideIcon::UserCheck)
-                                    .size(px(28.))
-                                    .text_color(pal.text_dimmed),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .text_color(pal.text_muted)
-                                    .child("点击左侧角色进行安全离线属性编辑或发送邮件"),
-                            )
-                            .into_any_element()
-                    }),
-            )
+        kit::split_page(list, detail, pal)
     }
 
-    fn render_character_inspector(
+    fn render_character_row(
         &self,
-        ch: crate::models::CharacterRow,
+        ch: &CharacterRow,
         pal: Palette,
         cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    ) -> AnyElement {
         let cid = ch.character_id;
-        let cname = ch.character_name.clone();
-        let deleted = ch.delete_flag;
+        let row = ch.clone();
+        kit::list_row(
+            ("char-row", cid as usize),
+            ch.character_name.clone(),
+            self.selected_character_id == Some(cid),
+            pal,
+        )
+        .on_click(cx.listener(move |this, _, window, cx| {
+            this.selected_character_id = Some(cid);
+            this.sync_char_editor_inputs(&row, window, cx);
+            cx.notify();
+        }))
+        .child(kit::row_text(
+            ch.character_name.clone(),
+            pal.text,
+            format!(
+                "Lv.{} {} · 账号 {}",
+                ch.level,
+                class_name(ch.class_code),
+                ch.account_name
+            ),
+            pal,
+        ))
+        .when(ch.delete_flag, |d| d.child(kit::pill("已删除", pal.status_err)))
+        .child(
+            div()
+                .flex_none()
+                .text_size(px(13.))
+                .text_color(pal.text_muted)
+                .child(format!("{} 金", ch.coin / 10_000)),
+        )
+        .into_any_element()
+    }
 
-        v_flex()
-            .gap(px(12.))
+    fn render_character_detail(
+        &self,
+        ch: CharacterRow,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let cid = ch.character_id;
+        let deleted = ch.delete_flag;
+        let mail_name = ch.character_name.clone();
+        let save_name = ch.character_name.clone();
+        let del_name = ch.character_name.clone();
+
+        let preset = |id: &'static str,
+                      label: &'static str,
+                      input: &Entity<InputState>,
+                      value: &'static str,
+                      cx: &mut Context<Self>| {
+            let input = input.clone();
+            theme::row_button(id)
+                .outline()
+                .label(label)
+                .on_click(cx.listener(move |_, _, window, cx| {
+                    input.update(cx, |s, cx| s.set_value(value, window, cx));
+                }))
+        };
+
+        kit::detail_body("char-detail-scroll")
             .child(
-                theme::surface_card(pal, cx)
-                    .p(px(16.))
-                    .gap(px(12.))
+                v_flex()
+                    .w_full()
+                    .gap(px(4.))
                     .child(
                         h_flex()
+                            .w_full()
                             .items_center()
-                            .justify_between()
+                            .gap(px(8.))
                             .child(
-                                v_flex()
-                                    .child(
-                                        div()
-                                            .text_size(px(15.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child(ch.character_name.clone()),
-                                    )
-                                    .child(
-                                        div()
-                                            .font(theme::mono_font())
-                                            .text_size(px(11.5))
-                                            .text_color(pal.text_dimmed)
-                                            .child(format!(
-                                                "CharID #{} · 账号 #{} ({}) · Map {}",
-                                                ch.character_id, ch.account_id, ch.account_name, ch.last_map_id
-                                            )),
-                                    ),
+                                div()
+                                    .min_w_0()
+                                    .truncate()
+                                    .text_size(px(16.))
+                                    .line_height(px(23.))
+                                    .font_semibold()
+                                    .text_color(pal.text)
+                                    .child(ch.character_name.clone()),
                             )
-                            .child(
-                                Tag::custom(pal.accent_soft, pal.accent, transparent_black())
-                                    .small()
-                                    .child(class_name(ch.class_code)),
-                            ),
+                            .when(deleted, |d| d.child(kit::pill("已删除", pal.status_err))),
                     )
                     .child(
                         div()
-                            .font(theme::mono_font())
-                            .text_size(px(11.5))
-                            .text_color(pal.text_dimmed)
+                            .text_size(px(12.5))
+                            .text_color(pal.text_muted)
                             .child(format!(
-                                "仓库 {} · 上次登录 {}",
-                                format_copper(ch.warehouse_coin),
-                                ch.last_login_date
+                                "Lv.{} {} · 编号 {cid}",
+                                ch.level,
+                                class_name(ch.class_code)
+                            )),
+                    ),
+            )
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(10.))
+                    .child(kit::fact(
+                        "账号",
+                        format!("{}（{}）", ch.account_name, ch.account_id),
+                        pal,
+                    ))
+                    .child(kit::fact("身上", format_copper(ch.coin), pal))
+                    .child(kit::fact("仓库", format_copper(ch.warehouse_coin), pal))
+                    .child(kit::fact("所在地图", ch.last_map_id.to_string(), pal))
+                    .child(kit::fact("上次登录", ch.last_login_date.clone(), pal)),
+            )
+            .child(
+                theme::action_button("char-send-mail")
+                    .outline()
+                    .w_full()
+                    .icon(LucideIcon::Mail)
+                    .label("给这个角色发邮件")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.mail_broadcast_mode = false;
+                        this.mail_receiver_input
+                            .update(cx, |s, cx| s.set_value(mail_name.clone(), window, cx));
+                        this.active_page = NavPage::Mail;
+                        cx.notify();
+                    })),
+            )
+            .child(Separator::horizontal())
+            .child(
+                v_flex()
+                    .w_full()
+                    .gap(px(14.))
+                    .child(kit::section_title("修改属性", pal))
+                    .child(
+                        div()
+                            .text_size(px(12.5))
+                            .line_height(px(19.))
+                            .text_color(pal.text_muted)
+                            .child("请先让角色下线，否则修改会被游戏里的数据覆盖。"),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(px(12.))
+                            .child(kit::field(
+                                "等级（1–60）",
+                                NumberInput::new(&self.edit_char_level_input),
+                                pal,
+                            ))
+                            .child(kit::field(
+                                "疲劳",
+                                NumberInput::new(&self.edit_char_ftg_input),
+                                pal,
+                            )),
+                    )
+                    .child(
+                        kit::field(
+                            "金币（单位：金）",
+                            NumberInput::new(&self.edit_char_gold_input),
+                            pal,
+                        )
+                        .flex_none(),
+                    )
+                    .child(
+                        h_flex()
+                            .w_full()
+                            .gap(px(12.))
+                            .child(kit::field(
+                                "复活币",
+                                NumberInput::new(&self.edit_char_rebirth_input),
+                                pal,
+                            ))
+                            .child(kit::field(
+                                "技能点",
+                                NumberInput::new(&self.edit_char_sp_input),
+                                pal,
                             )),
                     )
                     .child(
                         h_flex()
+                            .w_full()
                             .gap(px(8.))
-                            .child({
-                                let nm = cname.clone();
-                                theme::action_button("char-send-mail")
-                                    .primary()
-                                    .flex_1()
-                                    .icon(LucideIcon::Mail)
-                                    .label("发邮件")
-                                    .on_click(cx.listener(move |this, _, window, cx| {
-                                        this.mail_broadcast_mode = false;
-                                        this.right_panel_open = true;
-                                        this.right_panel_mode = super::CatalogRightPanel::Mail;
-                                        this.mail_receiver_input
-                                            .update(cx, |s, cx| s.set_value(nm.clone(), window, cx));
-                                        this.active_page = NavPage::ItemsMail;
-                                        cx.notify();
-                                    }))
-                            })
-                            .child({
-                                let nm = cname.clone();
-                                if deleted {
-                                    theme::tool_button("char-restore")
-                                        .outline()
-                                        .icon(LucideIcon::RotateCcw)
-                                        .label("恢复")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.toggle_character_delete(cid, nm.clone(), false, window, cx);
-                                        }))
-                                } else {
-                                    theme::tool_button("char-soft-del")
-                                        .danger()
-                                        .icon(LucideIcon::Trash)
-                                        .label("软删")
-                                        .on_click(cx.listener(move |this, _, window, cx| {
-                                            this.toggle_character_delete(cid, nm.clone(), true, window, cx);
-                                        }))
-                                }
-                            }),
-                    ),
-            )
-            .child(
-                theme::surface_card(pal, cx)
-                    .p(px(16.))
-                    .gap(px(12.))
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .justify_between()
-                            .child(
-                                div()
-                                    .text_size(px(13.5))
-                                    .font_semibold()
-                                    .text_color(pal.text)
-                                    .child("离线编辑"),
-                            )
-                            .child(
-                                h_flex()
-                                    .gap(px(5.))
-                                    .child(
-                                        theme::row_button("cp-lv60")
-                                            .outline()
-                                            .label("60级")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.edit_char_level_input
-                                                    .update(cx, |s, cx| s.set_value("60", window, cx));
-                                            })),
-                                    )
-                                    .child(
-                                        theme::row_button("cp-ftg")
-                                            .outline()
-                                            .label("满疲劳")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.edit_char_ftg_input
-                                                    .update(cx, |s, cx| s.set_value("700", window, cx));
-                                            })),
-                                    )
-                                    .child(
-                                        theme::row_button("cp-gold")
-                                            .outline()
-                                            .label("1万金")
-                                            .on_click(cx.listener(|this, _, window, cx| {
-                                                this.edit_char_gold_input
-                                                    .update(cx, |s, cx| s.set_value("10000", window, cx));
-                                            })),
-                                    ),
-                            ),
+                            .child(preset("cp-lv60", "60 级", &self.edit_char_level_input, "60", cx))
+                            .child(preset("cp-ftg", "满疲劳", &self.edit_char_ftg_input, "700", cx))
+                            .child(preset("cp-gold", "1 万金", &self.edit_char_gold_input, "10000", cx)),
                     )
                     .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(5.))
-                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("等级 (1~60)"))
-                                    .child(Input::new(&self.edit_char_level_input)),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(5.))
-                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("金币 (金)"))
-                                    .child(Input::new(&self.edit_char_gold_input)),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(5.))
-                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("疲劳"))
-                                    .child(Input::new(&self.edit_char_ftg_input)),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(5.))
-                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("复活币"))
-                                    .child(Input::new(&self.edit_char_rebirth_input)),
-                            )
-                            .child(
-                                v_flex()
-                                    .flex_1()
-                                    .gap(px(5.))
-                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("技能点"))
-                                    .child(Input::new(&self.edit_char_sp_input)),
-                            ),
-                    )
-                    .child({
-                        let nm = cname.clone();
                         theme::action_button("btn-save-char")
                             .primary()
                             .w_full()
-                            .icon(LucideIcon::Save)
                             .label("保存修改")
                             .loading(self.busy_task.is_some())
                             .on_click(cx.listener(move |this, _, window, cx| {
-                                this.save_selected_character(cid, nm.clone(), window, cx);
-                            }))
-                    }),
+                                this.save_selected_character(cid, save_name.clone(), window, cx);
+                            })),
+                    ),
             )
+            .child(Separator::horizontal())
+            .child(if deleted {
+                theme::tool_button("char-restore")
+                    .outline()
+                    .w_full()
+                    .label("恢复角色")
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.toggle_character_delete(cid, del_name.clone(), false, window, cx);
+                    }))
+            } else {
+                theme::tool_button("char-soft-del")
+                    .outline()
+                    .w_full()
+                    .text_color(pal.status_err)
+                    .label("删除角色")
+                    .on_click(cx.listener(move |_, _, window, cx| {
+                        let name = del_name.clone();
+                        let app = cx.entity();
+                        kit::confirm(
+                            "删除这个角色？",
+                            format!("角色「{name}」会从选人界面消失。打开“显示已删除”后可以恢复。"),
+                            "删除",
+                            true,
+                            window,
+                            cx,
+                            move |window, cx| {
+                                app.update(cx, |this, cx| {
+                                    this.toggle_character_delete(cid, name.clone(), true, window, cx)
+                                });
+                            },
+                        );
+                    }))
+            })
+            .into_any_element()
     }
 }

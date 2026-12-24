@@ -1,69 +1,43 @@
-//! Minimal, Plume-styled Operations Dashboard: clean KPIs, exposed cluster port monitor, and audit feed.
+//! Overview: connection problems first, then four figures, services and recent actions.
 
-use super::{DbStatus, FontWeightExt, GmStudioApp, NavPage, SettingsTab};
+use super::{DbStatus, FontWeightExt, GmStudioApp, NavPage, SettingsTab, kit};
 use crate::theme::{self, Palette};
-use gpui_kit::assets::IconName as LucideIcon;
-use gpui_kit::component::{
-    Icon, Sizable,
-    button::ButtonVariants,
-    h_flex,
-    separator::Separator,
-    tag::Tag,
-    v_flex,
-};
+use gpui_kit::component::{button::ButtonVariants, h_flex, v_flex};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
-impl GmStudioApp {
-    fn kpi_card(
-        &self,
-        title: &'static str,
-        value: String,
-        subtitle: String,
-        icon: LucideIcon,
-        pal: Palette,
-        cx: &App,
-    ) -> impl IntoElement {
-        theme::surface_card(pal, cx)
-            .flex_1()
-            .min_w(px(180.))
-            .p(px(16.))
-            .gap(px(6.))
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(12.5))
-                            .font_medium()
-                            .text_color(pal.text_muted)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .p(px(6.))
-                            .rounded(px(8.))
-                            .bg(pal.accent_soft)
-                            .child(Icon::new(icon).size(px(14.5)).text_color(pal.accent)),
-                    ),
-            )
-            .child(
-                div()
-                    .font(theme::mono_font())
-                    .text_size(px(24.))
-                    .font_semibold()
-                    .text_color(pal.text)
-                    .child(value),
-            )
-            .child(
-                div()
-                    .text_size(px(12.))
-                    .text_color(pal.text_dimmed)
-                    .truncate()
-                    .child(subtitle),
-            )
-    }
+fn figure(label: &'static str, value: String, sub: String, pal: Palette) -> Div {
+    v_flex()
+        .flex_1()
+        .min_w_0()
+        .px(px(20.))
+        .py(px(18.))
+        .gap(px(5.))
+        .child(
+            div()
+                .text_size(px(12.5))
+                .text_color(pal.text_muted)
+                .child(label),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(24.))
+                .line_height(px(31.))
+                .font_semibold()
+                .text_color(pal.text)
+                .child(value),
+        )
+        .child(
+            div()
+                .truncate()
+                .text_size(px(12.))
+                .text_color(pal.text_dimmed)
+                .child(sub),
+        )
+}
 
+impl GmStudioApp {
     pub fn render_dashboard(
         &self,
         pal: Palette,
@@ -72,349 +46,203 @@ impl GmStudioApp {
     ) -> impl IntoElement {
         let stats = &self.dashboard_stats;
         let prof = self.config.active_profile();
-        let online_ports = self.port_statuses.iter().filter(|p| p.online).count();
-        let total_ports = self.port_statuses.len();
-        let db_disconnected = matches!(self.db_status, DbStatus::Disconnected(_));
+        let connected = matches!(self.db_status, DbStatus::Connected { .. });
+        let online = self.port_statuses.iter().filter(|p| p.online).count();
+        let total = self.port_statuses.len();
 
-        v_flex()
-            .id("dashboard-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(28.))
-            .py(px(22.))
-            .gap(px(18.))
-            // Header
-            .child(
-                h_flex()
-                    .items_center()
-                    .justify_between()
-                    .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(10.))
-                            .child(
-                                div()
-                                    .text_size(px(22.))
-                                    .font_semibold()
-                                    .text_color(pal.text)
-                                    .child("仪表盘"),
-                            )
-                            .child(
-                                Tag::custom(pal.muted_surface, pal.text_muted, transparent_black())
-                                    .small()
-                                    .rounded_full()
-                                    .child(format!("{} · {}", prof.name, prof.effective_server_host())),
-                            ),
-                    )
-                    .child(
-                        h_flex()
-                            .gap(px(8.))
-                            .child(
-                                theme::tool_button("dash-edit-ports")
-                                    .outline()
-                                    .icon(LucideIcon::SlidersHorizontal)
-                                    .label("端口设置")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.active_page = NavPage::Settings;
-                                        this.settings_tab = SettingsTab::Endpoints;
-                                        cx.notify();
-                                    })),
-                            )
-                            .child(
-                                theme::tool_button("dash-probe")
-                                    .outline()
-                                    .icon(LucideIcon::Radio)
-                                    .label("测速")
-                                    .on_click(cx.listener(|this, _, _, cx| {
-                                        this.probe_ports(cx);
-                                    })),
-                            )
-                            .child(
-                                theme::action_button("dash-refresh")
-                                    .primary()
-                                    .icon(LucideIcon::RefreshCw)
-                                    .label("刷新")
-                                    .loading(self.busy_task.is_some())
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.probe_ports(cx);
-                                        this.connect_and_refresh_all(window, cx);
-                                    })),
-                            ),
-                    ),
+        // Without a connection a zero would read as real data.
+        let show = |v: i64| if connected { v.to_string() } else { "–".to_string() };
+        let sub = |text: String| if connected { text } else { "未连接".to_string() };
+
+        let mut blocks = vec![
+            kit::page_header(
+                "概览",
+                div()
+                    .text_size(px(13.))
+                    .text_color(pal.text_muted)
+                    .child(format!("{} · {}", prof.name, prof.effective_server_host())),
+                pal,
             )
-            // Compact 1-line offline strip
-            .children(db_disconnected.then(|| {
+            .into_any_element(),
+        ];
+
+        if matches!(self.db_status, DbStatus::Disconnected(_)) {
+            blocks.push(
                 h_flex()
-                    .px(px(14.))
-                    .py(px(9.))
-                    .gap(px(10.))
+                    .w_full()
                     .items_center()
                     .justify_between()
-                    .rounded(px(10.))
-                    .border_1()
-                    .border_color(pal.status_warn.opacity(0.35))
-                    .bg(pal.status_warn.opacity(0.08))
+                    .gap(px(16.))
+                    .px(px(18.))
+                    .py(px(14.))
+                    .rounded(px(12.))
+                    .bg(pal.status_warn.opacity(0.10))
+                    .child(kit::row_text(
+                        "数据库没有连上",
+                        pal.text,
+                        "账号、角色、邮件和点券暂时不能用；查物品和指令不受影响",
+                        pal,
+                    ))
                     .child(
-                        h_flex()
-                            .items_center()
-                            .gap(px(8.))
-                            .child(
-                                Icon::new(LucideIcon::TriangleAlert)
-                                    .size(px(15.))
-                                    .text_color(pal.status_warn),
-                            )
-                            .child(
-                                div()
-                                    .text_size(px(13.))
-                                    .font_medium()
-                                    .text_color(pal.text)
-                                    .child(format!(
-                                        "SQL Server ({}:{}) 未连接 · 离线查表可用",
-                                        prof.db_host, prof.db_port
-                                    )),
-                            ),
-                    )
-                    .child(
-                        theme::row_button("dash-goto-settings")
-                            .outline()
-                            .label("配置连接")
+                        theme::tool_button("dash-goto-settings")
+                            .primary()
+                            .label("检查连接")
                             .on_click(cx.listener(|this, _, _, cx| {
                                 this.active_page = NavPage::Settings;
                                 this.settings_tab = SettingsTab::Connection;
                                 cx.notify();
                             })),
                     )
-            }))
-            // KPI Row
-            .child(
+                    .into_any_element(),
+            );
+        }
+
+        blocks.push(
+            theme::surface_card(pal, cx)
+                .w_full()
+                .overflow_hidden()
+                .child(
+                    h_flex()
+                        .w_full()
+                        .child(figure(
+                            "账号",
+                            show(stats.total_accounts),
+                            sub(format!(
+                                "GM {} · 封禁 {}",
+                                stats.gm_accounts, stats.locked_accounts
+                            )),
+                            pal,
+                        ))
+                        .child(figure(
+                            "角色",
+                            show(stats.active_characters),
+                            sub(format!("已删除 {}", stats.deleted_characters)),
+                            pal,
+                        ))
+                        .child(figure(
+                            "点券总量",
+                            show(stats.total_cash_circulation),
+                            sub("所有账号合计".to_string()),
+                            pal,
+                        ))
+                        .child(figure(
+                            "近 7 天邮件",
+                            show(stats.recent_mails_7d),
+                            sub("系统邮件".to_string()),
+                            pal,
+                        )),
+                )
+                .into_any_element(),
+        );
+
+        let services: Vec<AnyElement> = self
+            .port_statuses
+            .iter()
+            .map(|p| {
                 h_flex()
-                    .flex_wrap()
+                    .w_full()
+                    .px(px(20.))
+                    .py(px(12.))
                     .gap(px(12.))
-                    .w_full()
-                    .child(self.kpi_card(
-                        "账号",
-                        stats.total_accounts.to_string(),
-                        format!("GM {} · 封禁 {}", stats.gm_accounts, stats.locked_accounts),
-                        LucideIcon::Users,
-                        pal,
-                        cx,
-                    ))
-                    .child(self.kpi_card(
-                        "角色",
-                        stats.active_characters.to_string(),
-                        format!("已删 {}", stats.deleted_characters),
-                        LucideIcon::UserCheck,
-                        pal,
-                        cx,
-                    ))
-                    .child(self.kpi_card(
-                        "点券流通",
-                        format!("{}", stats.total_cash_circulation),
-                        format!("7日邮件 {}", stats.recent_mails_7d),
-                        LucideIcon::Coins,
-                        pal,
-                        cx,
-                    ))
-                    .child(self.kpi_card(
-                        "在线端口",
-                        format!("{} / {}", online_ports, total_ports),
-                        format!("道具 {} 项", self.catalog.items.len()),
-                        LucideIcon::Server,
-                        pal,
-                        cx,
-                    )),
-            )
-            // Main 2-column grid
-            .child(
-                h_flex()
-                    .gap(px(14.))
-                    .w_full()
-                    .items_start()
-                    // Left: Active Cluster Endpoints
+                    .items_center()
                     .child(
-                        theme::surface_card(pal, cx)
+                        div()
+                            .size(px(8.))
+                            .flex_shrink_0()
+                            .rounded_full()
+                            .bg(if p.online { pal.status_ok } else { pal.status_err }),
+                    )
+                    .child(
+                        div()
                             .flex_1()
                             .min_w_0()
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .px(px(16.))
-                                    .py(px(12.))
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child("服务端口状态"),
-                                    )
-                                    .child(if online_ports == total_ports && total_ports > 0 {
-                                        Tag::custom(
-                                            pal.status_ok.opacity(0.14),
-                                            pal.status_ok,
-                                            transparent_black(),
-                                        )
-                                        .small()
-                                        .rounded_full()
-                                        .child("全部在线")
-                                    } else {
-                                        Tag::custom(
-                                            pal.muted_surface,
-                                            pal.text_muted,
-                                            transparent_black(),
-                                        )
-                                        .small()
-                                        .rounded_full()
-                                        .child(format!("{}/{} 在线", online_ports, total_ports))
-                                    }),
-                            )
-                            .child(Separator::horizontal())
-                            .child(
-                                v_flex()
-                                    .p(px(12.))
-                                    .gap(px(8.))
-                                    .children(self.port_statuses.chunks(2).map(|pair| {
-                                        h_flex().w_full().gap(px(8.)).children(pair.iter().map(|p| {
-                                            h_flex()
-                                                .flex_1()
-                                                .min_w_0()
-                                                .px(px(12.))
-                                                .py(px(10.))
-                                                .rounded(px(9.))
-                                                .border_1()
-                                                .border_color(pal.subtle_border)
-                                                .bg(pal.code_bg)
-                                                .items_center()
-                                                .justify_between()
-                                                .gap(px(8.))
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap(px(9.))
-                                                        .min_w_0()
-                                                        .child(
-                                                            div()
-                                                                .size(px(8.))
-                                                                .flex_shrink_0()
-                                                                .rounded_full()
-                                                                .bg(if p.online {
-                                                                    pal.status_ok
-                                                                } else {
-                                                                    pal.text_dimmed.opacity(0.35)
-                                                                }),
-                                                        )
-                                                        .child(
-                                                            div()
-                                                                .text_size(px(13.))
-                                                                .font_medium()
-                                                                .text_color(pal.text)
-                                                                .truncate()
-                                                                .child(p.name.clone()),
-                                                        ),
-                                                )
-                                                .child(
-                                                    h_flex()
-                                                        .items_center()
-                                                        .gap(px(8.))
-                                                        .flex_shrink_0()
-                                                        .child(
-                                                            div()
-                                                                .font(theme::mono_font())
-                                                                .text_size(px(12.))
-                                                                .text_color(pal.text_muted)
-                                                                .child(format!("{}:{}", p.host, p.port)),
-                                                        )
-                                                        .child(if let Some(ms) = p.latency_ms {
-                                                            div()
-                                                                .font(theme::mono_font())
-                                                                .text_size(px(11.5))
-                                                                .text_color(pal.status_ok)
-                                                                .child(format!("{}ms", ms))
-                                                        } else {
-                                                            div()
-                                                                .text_size(px(11.5))
-                                                                .text_color(pal.text_dimmed)
-                                                                .child("离线")
-                                                        }),
-                                                )
-                                        }))
-                                    })),
-                            ),
+                            .truncate()
+                            .text_size(px(14.))
+                            .text_color(pal.text)
+                            .child(p.name.clone()),
                     )
-                    // Right: Clean Audit Log
                     .child(
-                        theme::surface_card(pal, cx)
-                            .w(px(360.))
-                            .flex_shrink_0()
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .px(px(16.))
-                                    .py(px(12.))
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child("操作日志"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(pal.text_dimmed)
-                                            .child(format!("{}", self.audit_logs.len())),
-                                    ),
-                            )
-                            .child(Separator::horizontal())
-                            .child(
-                                v_flex()
-                                    .p(px(10.))
-                                    .gap(px(4.))
-                                    .max_h(px(360.))
-                                    .overflow_hidden()
-                                    .children(self.audit_logs.iter().take(12).map(|log| {
-                                        h_flex()
-                                            .w_full()
-                                            .px(px(8.))
-                                            .py(px(6.))
-                                            .gap(px(8.))
-                                            .rounded(px(7.))
-                                            .items_start()
-                                            .child(
-                                                div()
-                                                    .size(px(6.))
-                                                    .mt(px(5.))
-                                                    .flex_shrink_0()
-                                                    .rounded_full()
-                                                    .bg(if log.success {
-                                                        pal.status_ok
-                                                    } else {
-                                                        pal.status_err
-                                                    }),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_shrink_0()
-                                                    .font(theme::mono_font())
-                                                    .text_size(px(11.5))
-                                                    .text_color(pal.text_dimmed)
-                                                    .child(log.timestamp.clone()),
-                                            )
-                                            .child(
-                                                div()
-                                                    .flex_1()
-                                                    .min_w_0()
-                                                    .text_size(px(12.))
-                                                    .text_color(pal.text_muted)
-                                                    .truncate()
-                                                    .child(log.summary.clone()),
-                                            )
-                                    })),
-                            ),
-                    ),
-            )
+                        div()
+                            .text_size(px(12.5))
+                            .text_color(pal.text_dimmed)
+                            .child(format!("{}:{}", p.host, p.port)),
+                    )
+                    .child(
+                        div()
+                            .w(px(56.))
+                            .text_right()
+                            .text_size(px(12.5))
+                            .text_color(if p.online { pal.text_muted } else { pal.status_err })
+                            .child(match p.latency_ms {
+                                Some(ms) if p.online => format!("{ms} ms"),
+                                _ => "离线".to_string(),
+                            }),
+                    )
+                    .into_any_element()
+            })
+            .collect();
+        blocks.push(
+            v_flex()
+                .w_full()
+                .gap(px(8.))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .items_center()
+                        .justify_between()
+                        .child(kit::group_title(format!("服务（{online} / {total} 在线）"), pal))
+                        .child(
+                            theme::row_button("dash-edit-ports")
+                                .link()
+                                .h(px(22.))
+                                .px(px(4.))
+                                .label("管理服务端口")
+                                .on_click(cx.listener(|this, _, _, cx| {
+                                    this.active_page = NavPage::Settings;
+                                    this.settings_tab = SettingsTab::Endpoints;
+                                    cx.notify();
+                                })),
+                        ),
+                )
+                .child(kit::group("", services, pal, cx))
+                .into_any_element(),
+        );
+
+        if !self.audit_logs.is_empty() {
+            let logs: Vec<AnyElement> = self
+                .audit_logs
+                .iter()
+                .take(8)
+                .map(|log| {
+                    h_flex()
+                        .w_full()
+                        .px(px(20.))
+                        .py(px(11.))
+                        .gap(px(14.))
+                        .items_start()
+                        .text_size(px(13.))
+                        .child(
+                            div()
+                                .flex_1()
+                                .min_w_0()
+                                .line_height(px(20.))
+                                .text_color(pal.text)
+                                .child(log.summary.clone()),
+                        )
+                        .when(!log.success, |d| d.child(kit::pill("失败", pal.status_err)))
+                        .child(
+                            div()
+                                .flex_none()
+                                .line_height(px(20.))
+                                .text_color(pal.text_dimmed)
+                                .child(log.timestamp.clone()),
+                        )
+                        .into_any_element()
+                })
+                .collect();
+            blocks.push(kit::group("最近操作", logs, pal, cx).into_any_element());
+        }
+
+        kit::column_page("dashboard-scroll", blocks)
     }
 }

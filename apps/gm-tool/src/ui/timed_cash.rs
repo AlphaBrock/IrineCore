@@ -1,20 +1,11 @@
-//! Plume-styled Timed Cash Reward Controller (`TimedCashRewardConfig` & `TimedCashRewardLog`).
+//! Timed cash: the automatic payout rule, a manual payout, and the recent log.
 
-use super::{FontWeightExt, GmStudioApp};
+use super::{DbStatus, FontWeightExt, GmStudioApp, kit};
 use crate::db;
 use crate::theme::{self, Palette};
-use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    Sizable,
-    button::ButtonVariants,
-    h_flex,
-    input::Input,
-    separator::Separator,
-    switch::Switch,
-    tag::Tag,
-    v_flex,
+    button::ButtonVariants, h_flex, input::NumberInput, switch::Switch,
 };
-use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
 impl GmStudioApp {
@@ -45,30 +36,21 @@ impl GmStudioApp {
     }
 
     fn save_timed_cash_config(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let hours = self
-            .tc_hours_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(0)
-            .max(0);
-        let secs = self
-            .tc_seconds_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(0)
-            .max(0);
-        let amount = self
-            .tc_amount_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(1000)
-            .max(0);
+        let parsed = [
+            &self.tc_hours_input,
+            &self.tc_seconds_input,
+            &self.tc_amount_input,
+        ]
+        .map(|input| input.read(cx).value().trim().parse::<i32>().ok().filter(|v| *v >= 0));
+        let [Some(hours), Some(secs), Some(amount)] = parsed else {
+            Self::notify_err(window, cx, "数值无效", "小时、秒和点券都要填不小于 0 的整数");
+            return;
+        };
+        // The table rejects anything shorter than ten seconds.
+        if i64::from(hours) * 3600 + i64::from(secs) < 10 {
+            Self::notify_err(window, cx, "间隔太短", "两次发放至少要隔 10 秒");
+            return;
+        }
         let enabled = self.tc_enabled;
         let online_only = self.tc_online_only;
         let prof = self.config.active_profile().clone();
@@ -103,8 +85,8 @@ impl GmStudioApp {
                         Self::notify_ok(
                             window,
                             cx,
-                            "定时点券配置已保存",
-                            "SQL Server Agent 将按最新间隔自动执行",
+                            "已保存",
+                            "从下一次发放开始按新设置执行",
                         );
                         app.refresh_timed_cash(window, cx);
                     }
@@ -149,320 +131,196 @@ impl GmStudioApp {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        v_flex()
-            .id("timed-cash-scroll")
-            .size_full()
-            .overflow_y_scroll()
-            .px(px(28.))
-            .py(px(22.))
-            .gap(px(18.))
-            .child(
+        let cfg = &self.timed_cash_cfg;
+        let connected = matches!(self.db_status, DbStatus::Connected { .. });
+        let state = if !connected {
+            kit::pill("未连接", pal.text_muted)
+        } else if !cfg.table_exists {
+            kit::pill("数据库缺少配置表", pal.status_warn)
+        } else if cfg.enabled {
+            kit::pill("运行中", pal.status_ok)
+        } else {
+            kit::pill("已暂停", pal.text_muted)
+        };
+
+        let preset = |id: &'static str,
+                      label: &'static str,
+                      values: [&'static str; 3],
+                      cx: &mut Context<Self>| {
+            theme::row_button(id)
+                .outline()
+                .label(label)
+                .on_click(cx.listener(move |this, _, window, cx| {
+                    let inputs = [
+                        this.tc_hours_input.clone(),
+                        this.tc_seconds_input.clone(),
+                        this.tc_amount_input.clone(),
+                    ];
+                    for (input, value) in inputs.iter().zip(values) {
+                        input.update(cx, |s, cx| s.set_value(value, window, cx));
+                    }
+                }))
+        };
+        let unit = |text: &'static str| {
+            div()
+                .text_size(px(13.))
+                .text_color(pal.text_muted)
+                .child(text)
+        };
+
+        let rules = vec![
+            kit::row(
+                "自动发放",
+                format!("上次发放：{}", cfg.last_run_at),
+                h_flex().items_center().gap(px(12.)).child(state).child(
+                    Switch::new("sw-tc-enabled")
+                        .checked(self.tc_enabled)
+                        .on_change(cx.listener(|this, v: &bool, _, cx| {
+                            this.tc_enabled = *v;
+                            cx.notify();
+                        })),
+                ),
+                pal,
+            ),
+            kit::row(
+                "只发给在线账号",
+                "关闭后，所有注册账号都会收到",
+                Switch::new("sw-tc-online")
+                    .checked(self.tc_online_only)
+                    .on_change(cx.listener(|this, v: &bool, _, cx| {
+                        this.tc_online_only = *v;
+                        cx.notify();
+                    })),
+                pal,
+            ),
+            kit::row(
+                "每隔多久",
+                "",
                 h_flex()
                     .items_center()
-                    .justify_between()
-                    .child(
-                        div()
-                            .text_size(px(22.))
-                            .font_semibold()
-                            .text_color(pal.text)
-                            .child("定时点券"),
-                    )
-                    .child(
-                        theme::tool_button("tc-refresh")
-                            .outline()
-                            .icon(LucideIcon::RefreshCw)
-                            .label("刷新")
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.refresh_timed_cash(window, cx);
-                            })),
-                    ),
-            )
-            .child(
+                    .gap(px(8.))
+                    .child(div().w(px(116.)).child(NumberInput::new(&self.tc_hours_input)))
+                    .child(unit("小时"))
+                    .child(div().w(px(116.)).child(NumberInput::new(&self.tc_seconds_input)))
+                    .child(unit("秒")),
+                pal,
+            ),
+            kit::row(
+                "每次发多少点券",
+                "",
+                div()
+                    .w(px(160.))
+                    .child(NumberInput::new(&self.tc_amount_input)),
+                pal,
+            ),
+            kit::row(
+                "常用设置",
+                "点一下填入上面的数值，保存后才生效",
                 h_flex()
-                    .gap(px(16.))
-                    .items_start()
-                    // Left: Policy card
-                    .child(
-                        theme::surface_card(pal, cx)
-                            .w(px(396.))
-                            .flex_none()
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .px(px(18.))
-                                    .py(px(13.))
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child("发放策略配置"),
-                                    )
-                                    .child(if !self.timed_cash_cfg.table_exists {
-                                        Tag::custom(pal.status_warn.opacity(0.14), pal.status_warn, transparent_black())
-                                            .small()
-                                            .child("未检测到配置表")
-                                    } else if self.timed_cash_cfg.enabled {
-                                        Tag::custom(pal.status_ok.opacity(0.14), pal.status_ok, transparent_black())
-                                            .small()
-                                            .child("运行中")
-                                    } else {
-                                        Tag::custom(pal.muted_surface, pal.text_muted, transparent_black())
-                                            .small()
-                                            .child("已暂停")
-                                    }),
-                            )
-                            .child(Separator::horizontal())
-                            .child(
-                                v_flex()
-                                    .p(px(18.))
-                                    .gap(px(12.))
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(div().text_size(px(13.5)).text_color(pal.text).child("启用定时自动发放"))
-                                            .child(
-                                                Switch::new("sw-tc-enabled")
-                                                    .checked(self.tc_enabled)
-                                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
-                                                        this.tc_enabled = *v;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                v_flex()
-                                                    .child(div().text_size(px(13.5)).text_color(pal.text).child("仅发放在线账号"))
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(11.5))
-                                                            .text_color(pal.text_dimmed)
-                                                            .child("关闭则向全服所有注册账号发放"),
-                                                    ),
-                                            )
-                                            .child(
-                                                Switch::new("sw-tc-online")
-                                                    .checked(self.tc_online_only)
-                                                    .on_change(cx.listener(|this, v: &bool, _, cx| {
-                                                        this.tc_online_only = *v;
-                                                        cx.notify();
-                                                    })),
-                                            ),
-                                    )
-                                    .child(Separator::horizontal())
-                                    .child(
-                                        h_flex()
-                                            .gap(px(6.))
-                                            .child(
-                                                theme::row_button("tc-p1")
-                                                    .outline()
-                                                    .label("1小时/1000")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.tc_hours_input.update(cx, |s, cx| s.set_value("1", window, cx));
-                                                        this.tc_seconds_input.update(cx, |s, cx| s.set_value("0", window, cx));
-                                                        this.tc_amount_input.update(cx, |s, cx| s.set_value("1000", window, cx));
-                                                    })),
-                                            )
-                                            .child(
-                                                theme::row_button("tc-p2")
-                                                    .outline()
-                                                    .label("15分/500")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.tc_hours_input.update(cx, |s, cx| s.set_value("0", window, cx));
-                                                        this.tc_seconds_input.update(cx, |s, cx| s.set_value("900", window, cx));
-                                                        this.tc_amount_input.update(cx, |s, cx| s.set_value("500", window, cx));
-                                                    })),
-                                            )
-                                            .child(
-                                                theme::row_button("tc-p3")
-                                                    .outline()
-                                                    .label("30秒/250")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.tc_hours_input.update(cx, |s, cx| s.set_value("0", window, cx));
-                                                        this.tc_seconds_input.update(cx, |s, cx| s.set_value("30", window, cx));
-                                                        this.tc_amount_input.update(cx, |s, cx| s.set_value("250", window, cx));
-                                                    })),
-                                            ),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .gap(px(8.))
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .gap(px(5.))
-                                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("小时"))
-                                                    .child(Input::new(&self.tc_hours_input)),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .gap(px(5.))
-                                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("秒"))
-                                                    .child(Input::new(&self.tc_seconds_input)),
-                                            )
-                                            .child(
-                                                v_flex()
-                                                    .flex_1()
-                                                    .gap(px(5.))
-                                                    .child(div().text_size(px(12.)).font_medium().text_color(pal.text_muted).child("点券"))
-                                                    .child(Input::new(&self.tc_amount_input)),
-                                            ),
-                                    )
-                                    .child(
-                                        div()
-                                            .font(theme::mono_font())
-                                            .text_size(px(11.5))
-                                            .text_color(pal.text_dimmed)
-                                            .child(format!(
-                                                "上次执行 {}",
-                                                self.timed_cash_cfg.last_run_at
-                                            )),
-                                    )
-                                    .child(
-                                        h_flex()
-                                            .gap(px(8.))
-                                            .pt(px(4.))
-                                            .child(
-                                                theme::action_button("btn-tc-save")
-                                                    .primary()
-                                                    .flex_1()
-                                                    .icon(LucideIcon::Save)
-                                                    .label("保存")
-                                                    .loading(self.busy_task.is_some())
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.save_timed_cash_config(window, cx);
-                                                    })),
-                                            )
-                                            .child(
-                                                theme::action_button("btn-tc-force")
-                                                    .outline()
-                                                    .icon(LucideIcon::Zap)
-                                                    .label("立即发放")
-                                                    .on_click(cx.listener(|this, _, window, cx| {
-                                                        this.trigger_timed_cash_payout(window, cx);
-                                                    })),
-                                            ),
-                                    ),
-                            ),
+                    .gap(px(8.))
+                    .child(preset("tc-p1", "1 小时 1000", ["1", "0", "1000"], cx))
+                    .child(preset("tc-p2", "15 分钟 500", ["0", "900", "500"], cx))
+                    .child(preset("tc-p3", "30 秒 250", ["0", "30", "250"], cx)),
+                pal,
+            ),
+        ];
+
+        let logs: Vec<AnyElement> = if self.timed_cash_logs.is_empty() {
+            vec![
+                div()
+                    .w_full()
+                    .py(px(28.))
+                    .text_center()
+                    .text_size(px(13.))
+                    .text_color(pal.text_muted)
+                    .child(if connected {
+                        "还没有发放记录"
+                    } else {
+                        "连接数据库后才能看到发放记录"
+                    })
+                    .into_any_element(),
+            ]
+        } else {
+            self.timed_cash_logs
+                .iter()
+                .take(20)
+                .map(|log| {
+                    let who = if log.online_only { "在线账号" } else { "所有账号" };
+                    let mut desc = format!(
+                        "{who} · {} 个 × {} 点券",
+                        log.accounts_rewarded, log.cash_amount
+                    );
+                    if !log.note.is_empty() {
+                        desc.push_str(" · ");
+                        desc.push_str(&log.note);
+                    }
+                    kit::row(
+                        log.run_at.clone(),
+                        desc,
+                        div()
+                            .text_size(px(14.))
+                            .font_medium()
+                            .text_color(pal.text)
+                            .child(format!("+{}", log.total_cash_distributed)),
+                        pal,
                     )
-                    // Right: Execution logs
+                })
+                .collect()
+        };
+
+        kit::column_page(
+            "timed-cash-scroll",
+            vec![
+                kit::page_header("定时点券", div(), pal).into_any_element(),
+                kit::group("发放规则", rules, pal, cx).into_any_element(),
+                h_flex()
+                    .w_full()
+                    .justify_end()
+                    .gap(px(10.))
                     .child(
-                        theme::surface_card(pal, cx)
-                            .flex_1()
-                            .min_w_0()
-                            .overflow_hidden()
-                            .child(
-                                h_flex()
-                                    .px(px(18.))
-                                    .py(px(13.))
-                                    .items_center()
-                                    .justify_between()
-                                    .child(
-                                        div()
-                                            .text_size(px(14.))
-                                            .font_semibold()
-                                            .text_color(pal.text)
-                                            .child("最近发放记录 (TimedCashRewardLog)"),
-                                    )
-                                    .child(
-                                        div()
-                                            .text_size(px(11.5))
-                                            .text_color(pal.text_dimmed)
-                                            .child(format!("共 {} 条", self.timed_cash_logs.len())),
-                                    ),
-                            )
-                            .child(Separator::horizontal())
-                            .child(
-                                v_flex()
-                                    .p(px(10.))
-                                    .gap(px(4.))
-                                    .when(self.timed_cash_logs.is_empty(), |s| {
-                                        s.py(px(36.)).items_center().child(
-                                            div()
-                                                .text_size(px(12.5))
-                                                .text_color(pal.text_muted)
-                                                .child("暂无定时点券发放日志（或尚未连接数据库）"),
-                                        )
-                                    })
-                                    .children(self.timed_cash_logs.iter().take(25).map(|row| {
-                                        h_flex()
-                                            .px(px(12.))
-                                            .py(px(8.))
-                                            .rounded(px(8.))
-                                            .border_b_1()
-                                            .border_color(pal.subtle_border)
-                                            .items_center()
-                                            .justify_between()
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(8.))
-                                                    .items_center()
-                                                    .child(
-                                                        div()
-                                                            .font(theme::mono_font())
-                                                            .text_size(px(11.5))
-                                                            .text_color(pal.text_dimmed)
-                                                            .child(format!("#{}", row.log_id)),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font(theme::mono_font())
-                                                            .text_size(px(12.))
-                                                            .text_color(pal.text)
-                                                            .child(row.run_at.clone()),
-                                                    )
-                                                    .child(
-                                                        Tag::custom(
-                                                            pal.muted_surface,
-                                                            pal.text_muted,
-                                                            transparent_black(),
-                                                        )
-                                                        .xsmall()
-                                                        .child(if row.online_only { "仅在线" } else { "全服" }),
-                                                    ),
-                                            )
-                                            .child(
-                                                h_flex()
-                                                    .gap(px(10.))
-                                                    .items_center()
-                                                    .child(
-                                                        div()
-                                                            .text_size(px(12.))
-                                                            .text_color(pal.text_muted)
-                                                            .child(if row.note.is_empty() {
-                                                                format!(
-                                                                    "{} 账号 × {} 点券",
-                                                                    row.accounts_rewarded, row.cash_amount
-                                                                )
-                                                            } else {
-                                                                format!(
-                                                                    "{} 账号 × {} 点券 · {}",
-                                                                    row.accounts_rewarded,
-                                                                    row.cash_amount,
-                                                                    row.note
-                                                                )
-                                                            }),
-                                                    )
-                                                    .child(
-                                                        div()
-                                                            .font(theme::mono_font())
-                                                            .text_size(px(12.))
-                                                            .font_semibold()
-                                                            .text_color(pal.accent)
-                                                            .child(format!("+{}", row.total_cash_distributed)),
-                                                    ),
-                                            )
-                                    })),
-                            ),
-                    ),
-            )
+                        theme::action_button("btn-tc-force")
+                            .outline()
+                            .label("立即发放一次")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                let cfg = &this.timed_cash_cfg;
+                                let who = if cfg.online_only {
+                                    "当前在线的账号"
+                                } else {
+                                    "所有注册账号"
+                                };
+                                let message = format!(
+                                    "按已保存的规则，给{who}各发 {} 点券。发出后无法撤回。",
+                                    cfg.cash_amount
+                                );
+                                let app = cx.entity();
+                                kit::confirm(
+                                    "立即发放一次？",
+                                    message,
+                                    "发放",
+                                    true,
+                                    window,
+                                    cx,
+                                    move |window, cx| {
+                                        app.update(cx, |this, cx| {
+                                            this.trigger_timed_cash_payout(window, cx)
+                                        });
+                                    },
+                                );
+                            })),
+                    )
+                    .child(
+                        theme::action_button("btn-tc-save")
+                            .primary()
+                            .px(px(24.))
+                            .label("保存")
+                            .loading(self.busy_task.is_some())
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.save_timed_cash_config(window, cx);
+                            })),
+                    )
+                    .into_any_element(),
+                kit::group("最近发放", logs, pal, cx).into_any_element(),
+            ],
+        )
     }
 }

@@ -1,8 +1,10 @@
 mod accounts;
+mod catalog;
 mod characters;
 mod cmd_studio;
 mod dashboard;
-mod items_mail;
+mod kit;
+mod mail;
 mod settings;
 mod timed_cash;
 
@@ -20,14 +22,13 @@ use crate::theme::{self, Palette};
 use crate::RefreshAll;
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    ActiveTheme, Icon, IndexPath, Sizable, VirtualListScrollHandle, WindowExt,
+    ActiveTheme, Icon, IndexPath, VirtualListScrollHandle, WindowExt,
     button::{Button, ButtonVariants},
     h_flex,
-    input::{InputEvent, InputState},
+    input::{InputEvent, InputState, TextareaState},
     notification::Notification,
     select::{SearchableVec, Select, SelectEvent, SelectItem, SelectState},
     separator::Separator,
-    tag::Tag,
     v_flex,
 };
 use gpui_kit::prelude::FluentBuilder as _;
@@ -80,7 +81,8 @@ impl SelectItem for FilterOption {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NavPage {
     Dashboard,
-    ItemsMail,
+    Catalog,
+    Mail,
     Accounts,
     Characters,
     TimedCash,
@@ -164,12 +166,6 @@ pub enum DbStatus {
     Disconnected(String),
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CatalogRightPanel {
-    Detail,
-    Mail,
-}
-
 pub struct GmStudioApp {
     pub config: AppConfig,
     pub active_page: NavPage,
@@ -179,7 +175,6 @@ pub struct GmStudioApp {
     // Connection & global state
     pub db_status: DbStatus,
     pub busy_task: Option<String>,
-    pub status_message: String,
     pub audit_logs: Vec<AuditLogEntry>,
     pub profile_select: Entity<SelectState<SearchableVec<FilterOption>>>,
 
@@ -190,7 +185,6 @@ pub struct GmStudioApp {
     // Accounts
     pub accounts: Vec<AccountRow>,
     pub selected_account_id: Option<i32>,
-    pub confirm_delete_account_id: Option<i32>,
     pub account_filter: AccountFilter,
     pub show_create_account: bool,
     pub acc_search_input: Entity<InputState>,
@@ -228,7 +222,6 @@ pub struct GmStudioApp {
     pub zoom_sharp: bool,
 
     // Multi-facet filter controls
-    pub q_id_input: Entity<InputState>,
     pub q_name_input: Entity<InputState>,
     pub q_lv_min_input: Entity<InputState>,
     pub q_lv_max_input: Entity<InputState>,
@@ -253,23 +246,32 @@ pub struct GmStudioApp {
     pub f_sort: i32,                 // 0=id, 1=date desc, 2=date asc, 3=lv desc, 4=price desc
     pub f_map_type: Option<i32>,
 
-    // Quick `/makeitem` command builder bar
+    pub show_filters: bool,
+    /// Tooltip-only guild perk items stay out of the list unless this is on.
+    pub show_guild_placeholders: bool,
+    /// How many of them match the current filters but are left out.
+    pub hidden_placeholders: usize,
+
+    // Fields of the "give" block in the item detail panel
     pub mk_count_input: Entity<InputState>,
     pub mk_enchant_input: Entity<InputState>,
     pub mk_pot_input: Entity<InputState>,
     pub mk_opt_input: Entity<InputState>,
     pub mk_days_input: Entity<InputState>,
+    pub mk_mob_count_input: Entity<InputState>,
+    pub show_more_params: bool,
+    pub show_item_more: bool,
 
-    // Right-Side Inspector / System Mail Panel
-    pub right_panel_open: bool,
-    pub right_panel_mode: CatalogRightPanel,
+    // System mail
     pub mail_broadcast_mode: bool,
     pub mail_receiver_input: Entity<InputState>,
     pub mail_sender_input: Entity<InputState>,
     pub mail_subject_input: Entity<InputState>,
-    pub mail_content_input: Entity<InputState>,
+    pub mail_content_input: Entity<TextareaState>,
     pub mail_gold_input: Entity<InputState>,
     pub mail_attachments: Vec<MailAttachment>,
+    pub mail_item_input: Entity<InputState>,
+    pub mail_item_hits: Vec<usize>,
 
     // Timed Cash Reward
     pub timed_cash_cfg: TimedCashConfig,
@@ -284,7 +286,7 @@ pub struct GmStudioApp {
     pub cmd_search_input: Entity<InputState>,
     pub cmd_category_filter: Option<&'static str>,
     pub selected_cmd_id: &'static str,
-    pub cmd_args_input: Entity<InputState>,
+    pub cmd_arg_inputs: Vec<Entity<InputState>>,
 
     // Settings & Custom Server Port Manager
     pub settings_tab: SettingsTab,
@@ -303,6 +305,7 @@ pub struct GmStudioApp {
     pub cfg_client_input: Entity<InputState>,
     pub cfg_sender_input: Entity<InputState>,
     pub cfg_trust_cert: bool,
+    pub show_db_names: bool,
 
     // Endpoint inline editor
     pub selected_endpoint_id: Option<String>,
@@ -310,7 +313,6 @@ pub struct GmStudioApp {
     pub ep_role_input: Entity<InputState>,
     pub ep_host_input: Entity<InputState>,
     pub ep_port_input: Entity<InputState>,
-    pub ep_enabled: bool,
 
     _subscriptions: Vec<Subscription>,
 }
@@ -423,43 +425,22 @@ impl GmStudioApp {
         });
 
         let acc_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索账号名或 AccountID...")
+            InputState::new(window, cx).placeholder("输入账号名或编号，按回车搜索")
         });
         let new_acc_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("例如: player01 (1~50字符)")
+            InputState::new(window, cx).placeholder("例如 player01")
         });
         let new_acc_pass_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("最多 12 位 ASCII 密码")
+                .placeholder("最多 12 位英文或数字")
                 .masked(true)
         });
-        let cash_amount_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("充值点券数量")
-                .default_value("10000")
-        });
-        let petal_amount_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("充值龙币数量")
-                .default_value("5000")
-        });
-
         let char_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索角色名、账号名或 CharacterID...")
+            InputState::new(window, cx).placeholder("输入角色名、账号名或编号，按回车搜索")
         });
-        let edit_char_level_input = cx.new(|cx| InputState::new(window, cx).placeholder("1 - 60"));
-        let edit_char_gold_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("单位: 金 (1金 = 10000铜)")
-        });
-        let edit_char_ftg_input = cx.new(|cx| InputState::new(window, cx).placeholder("疲劳值"));
-        let edit_char_rebirth_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("复活币"));
-        let edit_char_sp_input = cx.new(|cx| InputState::new(window, cx).placeholder("技能点"));
-
         // Catalog filter inputs & selects
-        let q_id_input = cx.new(|cx| InputState::new(window, cx).placeholder("ID 精确或前缀..."));
         let q_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("搜索中文名称、描述、脚本或关键词...")
+            InputState::new(window, cx).placeholder("输入名称或 ID")
         });
         let q_lv_min_input = cx.new(|cx| InputState::new(window, cx).placeholder("最低"));
         let q_lv_max_input = cx.new(|cx| InputState::new(window, cx).placeholder("最高"));
@@ -541,14 +522,31 @@ impl GmStudioApp {
             )
         });
 
-        let mk_count_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
-        let mk_enchant_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
-        let mk_pot_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
-        let mk_opt_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
-        let mk_days_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+        let number_input = |value: i64, min: f64, max: f64, step: f64, window: &mut Window, cx: &mut Context<Self>| {
+            cx.new(|cx| {
+                InputState::new(window, cx)
+                    .default_value(value.to_string())
+                    .min(min)
+                    .max(max)
+                    .step(step)
+            })
+        };
+        let mk_count_input = number_input(1, 1., 9_999., 1., window, cx);
+        let mk_enchant_input = number_input(0, 0., 15., 1., window, cx);
+        let mk_pot_input = number_input(0, 0., 255., 1., window, cx);
+        let mk_opt_input = number_input(0, 0., 255., 1., window, cx);
+        let mk_days_input = number_input(0, 0., 3_650., 1., window, cx);
+        let mk_mob_count_input = number_input(1, 1., 100., 1., window, cx);
+        let cash_amount_input = number_input(10_000, 1., 100_000_000., 1_000., window, cx);
+        let petal_amount_input = number_input(5_000, 1., 100_000_000., 1_000., window, cx);
+        let edit_char_level_input = number_input(1, 1., 60., 1., window, cx);
+        let edit_char_gold_input = number_input(0, 0., 10_000_000., 1_000., window, cx);
+        let edit_char_ftg_input = number_input(0, 0., 32_767., 100., window, cx);
+        let edit_char_rebirth_input = number_input(0, 0., 255., 1., window, cx);
+        let edit_char_sp_input = number_input(0, 0., 32_767., 10., window, cx);
 
         let mail_receiver_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("精确角色名（收件人）"));
+            cx.new(|cx| InputState::new(window, cx).placeholder("角色名"));
         let mail_sender_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("发件人名称")
@@ -560,27 +558,24 @@ impl GmStudioApp {
                 .default_value("GM 福利发放")
         });
         let mail_content_input = cx.new(|cx| {
-            InputState::new(window, cx)
+            TextareaState::new(window, cx)
                 .placeholder("邮件正文内容")
                 .default_value("请查收 GM 发放的附件道具与金币，祝游戏愉快！")
         });
-        let mail_gold_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("附加金币")
-                .default_value("0")
+        let mail_gold_input = number_input(0, 0., 1_000_000., 100., window, cx);
+        let mail_item_input = cx.new(|cx| {
+            InputState::new(window, cx).placeholder("输入物品名称或 ID，添加附件")
         });
 
-        let tc_hours_input = cx.new(|cx| InputState::new(window, cx).default_value("1"));
-        let tc_seconds_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
-        let tc_amount_input = cx.new(|cx| InputState::new(window, cx).default_value("1000"));
+        let tc_hours_input = number_input(1, 0., 720., 1., window, cx);
+        let tc_seconds_input = number_input(0, 0., 3_599., 1., window, cx);
+        let tc_amount_input = number_input(1_000, 1., 10_000_000., 100., window, cx);
 
         let cmd_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("按中文描述或 /命令 过滤..."));
-        let cmd_args_input = cx.new(|cx| {
-            InputState::new(window, cx)
-                .placeholder("命令参数")
-                .default_value(GM_COMMANDS[0].default_args)
-        });
+            cx.new(|cx| InputState::new(window, cx).placeholder("想做什么？例如：等级、传送、公告"));
+        let cmd_arg_inputs: Vec<Entity<InputState>> = (0..cmd_studio::MAX_ARGS)
+            .map(|_| cx.new(|cx| InputState::new(window, cx)))
+            .collect();
 
         // Settings inputs
         let cfg_profile_name_input =
@@ -625,7 +620,7 @@ impl GmStudioApp {
             cx.new(|cx| InputState::new(window, cx).default_value(&prof.mail_sender));
 
         let first_ep = prof.endpoints.first().cloned();
-        let selected_endpoint_id = first_ep.as_ref().map(|e| e.id.clone());
+        let selected_endpoint_id = None;
         let ep_name_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("服务名称，如 DNLoginServer64")
@@ -651,7 +646,6 @@ impl GmStudioApp {
                         .unwrap_or_else(|| "14300".to_string()),
                 )
         });
-        let ep_enabled = first_ep.as_ref().map(|e| e.enabled).unwrap_or(true);
 
         let mut subscriptions = Vec::new();
 
@@ -667,7 +661,7 @@ impl GmStudioApp {
         ));
 
         // Live catalog filter inputs
-        for input in [&q_id_input, &q_name_input, &q_lv_min_input, &q_lv_max_input] {
+        for input in [&q_name_input, &q_lv_min_input, &q_lv_max_input] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -686,6 +680,7 @@ impl GmStudioApp {
             &mk_pot_input,
             &mk_opt_input,
             &mk_days_input,
+            &mk_mob_count_input,
         ] {
             subscriptions.push(cx.subscribe_in(
                 input,
@@ -809,20 +804,33 @@ impl GmStudioApp {
                 }
             },
         ));
+        for input in &cmd_arg_inputs {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |_, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
+        }
         subscriptions.push(cx.subscribe_in(
-            &cmd_args_input,
+            &mail_item_input,
             window,
-            |_, _, ev: &InputEvent, _, cx| {
+            |this, _, ev: &InputEvent, _, cx| {
                 if matches!(ev, InputEvent::Change) {
-                    cx.notify();
+                    this.update_mail_hits(cx);
                 }
             },
         ));
         subscriptions.push(cx.subscribe_in(
             &acc_search_input,
             window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+            |this, input, ev: &InputEvent, window, cx| {
+                let cleared =
+                    matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
+                if cleared || matches!(ev, InputEvent::PressEnter { .. }) {
                     this.fetch_accounts(window, cx);
                 }
             },
@@ -830,8 +838,10 @@ impl GmStudioApp {
         subscriptions.push(cx.subscribe_in(
             &char_search_input,
             window,
-            |this, _, ev: &InputEvent, window, cx| {
-                if matches!(ev, InputEvent::PressEnter { .. }) {
+            |this, input, ev: &InputEvent, window, cx| {
+                let cleared =
+                    matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
+                if cleared || matches!(ev, InputEvent::PressEnter { .. }) {
                     this.fetch_characters(window, cx);
                 }
             },
@@ -849,7 +859,6 @@ impl GmStudioApp {
 
             db_status: DbStatus::Connecting,
             busy_task: None,
-            status_message: "正在初始化 IrineCore GM Studio...".to_string(),
             audit_logs: vec![AuditLogEntry::new(
                 "系统",
                 "GM Studio 已启动，正在加载 GameRes 全量数据表并探测集群端口",
@@ -862,7 +871,6 @@ impl GmStudioApp {
 
             accounts: Vec::new(),
             selected_account_id: None,
-            confirm_delete_account_id: None,
             account_filter: AccountFilter::All,
             show_create_account: false,
             acc_search_input,
@@ -895,7 +903,6 @@ impl GmStudioApp {
             zoomed_icon: Vec::new(),
             zoom_sharp: false,
 
-            q_id_input,
             q_name_input,
             q_lv_min_input,
             q_lv_max_input,
@@ -918,15 +925,19 @@ impl GmStudioApp {
             f_date_filter: String::new(),
             f_sort: 0,
             f_map_type: None,
+            show_filters: false,
+            show_guild_placeholders: false,
+            hidden_placeholders: 0,
 
             mk_count_input,
             mk_enchant_input,
             mk_pot_input,
             mk_opt_input,
             mk_days_input,
+            mk_mob_count_input,
+            show_more_params: false,
+            show_item_more: false,
 
-            right_panel_open: true,
-            right_panel_mode: CatalogRightPanel::Detail,
             mail_broadcast_mode: false,
             mail_receiver_input,
             mail_sender_input,
@@ -934,6 +945,8 @@ impl GmStudioApp {
             mail_content_input,
             mail_gold_input,
             mail_attachments: Vec::new(),
+            mail_item_input,
+            mail_item_hits: Vec::new(),
 
             timed_cash_cfg: TimedCashConfig::default(),
             timed_cash_logs: Vec::new(),
@@ -946,7 +959,7 @@ impl GmStudioApp {
             cmd_search_input,
             cmd_category_filter: None,
             selected_cmd_id: GM_COMMANDS[0].id,
-            cmd_args_input,
+            cmd_arg_inputs,
 
             settings_tab: SettingsTab::Connection,
             cfg_profile_name_input,
@@ -964,17 +977,18 @@ impl GmStudioApp {
             cfg_client_input,
             cfg_sender_input,
             cfg_trust_cert: trust_cert,
+            show_db_names: false,
 
             selected_endpoint_id,
             ep_name_input,
             ep_role_input,
             ep_host_input,
             ep_port_input,
-            ep_enabled,
 
             _subscriptions: subscriptions,
         };
 
+        app.fill_command_defaults(&GM_COMMANDS[0], window, cx);
         app.reload_gameres_catalog(window, cx);
         app.probe_ports(cx);
         app.connect_and_refresh_all(window, cx);
@@ -983,7 +997,6 @@ impl GmStudioApp {
 
     pub fn push_audit(&mut self, category: &str, msg: impl Into<String>, ok: bool) {
         let s = msg.into();
-        self.status_message = s.clone();
         self.audit_logs.insert(0, AuditLogEntry::new(category, s, ok));
         if self.audit_logs.len() > 80 {
             self.audit_logs.truncate(80);
@@ -1102,10 +1115,10 @@ impl GmStudioApp {
             .selected_endpoint_id
             .as_ref()
             .and_then(|id| prof.endpoints.iter().find(|e| &e.id == id))
-            .or_else(|| prof.endpoints.first())
             .cloned();
-        if let Some(ep) = next_ep {
-            self.load_endpoint_into_editor(&ep, window, cx);
+        match next_ep {
+            Some(ep) => self.load_endpoint_into_editor(&ep, window, cx),
+            None => self.selected_endpoint_id = None,
         }
     }
 
@@ -1124,7 +1137,6 @@ impl GmStudioApp {
             .update(cx, |s, cx| s.set_value(ep.host.clone(), window, cx));
         self.ep_port_input
             .update(cx, |s, cx| s.set_value(ep.port.to_string(), window, cx));
-        self.ep_enabled = ep.enabled;
     }
 
     pub fn switch_profile(&mut self, prof_id: &str, window: &mut Window, cx: &mut Context<Self>) {
@@ -1263,7 +1275,6 @@ impl GmStudioApp {
     }
 
     pub fn reset_catalog_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.q_id_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.q_name_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.q_lv_min_input.update(cx, |s, cx| s.set_value("", window, cx));
         self.q_lv_max_input.update(cx, |s, cx| s.set_value("", window, cx));
@@ -1291,12 +1302,20 @@ impl GmStudioApp {
     }
 
     pub fn rebuild_catalog_filter(&mut self, cx: &mut Context<Self>) {
-        let id_q = self.q_id_input.read(cx).value().trim().to_string();
         let name_q = self.q_name_input.read(cx).value().trim().to_lowercase();
         let lv_min = self.q_lv_min_input.read(cx).value().trim().parse::<i32>().ok();
         let lv_max = self.q_lv_max_input.read(cx).value().trim().parse::<i32>().ok();
 
+        // One search box serves names and IDs.
+        let id_query = (!name_q.is_empty() && name_q.bytes().all(|b| b.is_ascii_digit()))
+            .then(|| name_q.clone());
+        let id_matches = |id: i32| {
+            id_query
+                .as_deref()
+                .is_some_and(|q| id.to_string().contains(q))
+        };
         let mut indices = Vec::with_capacity(2048);
+        let mut hidden_placeholders = 0;
 
         match self.catalog_tab {
             CatalogTab::Items => {
@@ -1364,10 +1383,8 @@ impl GmStudioApp {
                             continue;
                         }
                     }
-                    if !id_q.is_empty() && !it.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(it.id)
                         && !it.name_lower.contains(&name_q)
                         && !it.desc_lower.contains(&name_q)
                         && !it.source_table.to_lowercase().contains(&name_q)
@@ -1375,9 +1392,28 @@ impl GmStudioApp {
                     {
                         continue;
                     }
+                    if it.guild_placeholder && !self.show_guild_placeholders {
+                        hidden_placeholders += 1;
+                        continue;
+                    }
                     indices.push(i);
                 }
                 match self.f_sort {
+                    0 if !name_q.is_empty() => {
+                        // Exact ID first, then names, then hits in descriptions.
+                        indices.sort_by_key(|&i| {
+                            let it = &self.catalog.items[i];
+                            if id_query.as_deref() == Some(it.id.to_string().as_str()) {
+                                0
+                            } else if it.name_lower == name_q {
+                                1
+                            } else if it.name_lower.contains(&name_q) {
+                                2
+                            } else {
+                                3
+                            }
+                        });
+                    }
                     1 => {
                         // Latest release date first (items with dates before undated)
                         indices.sort_by(|&a, &b| {
@@ -1443,10 +1479,8 @@ impl GmStudioApp {
                             continue;
                         }
                     }
-                    if !id_q.is_empty() && !m.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(m.id)
                         && !m.name_lower.contains(&name_q)
                         && !m.custom_ai.to_lowercase().contains(&name_q)
                         && !m.source_table.to_lowercase().contains(&name_q)
@@ -1463,10 +1497,8 @@ impl GmStudioApp {
                             continue;
                         }
                     }
-                    if !id_q.is_empty() && !m.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(m.id)
                         && !m.name_lower.contains(&name_q)
                         && !m.tool_name.to_lowercase().contains(&name_q)
                     {
@@ -1477,10 +1509,8 @@ impl GmStudioApp {
             }
             CatalogTab::Skills => {
                 for (i, s) in self.catalog.skills.iter().enumerate() {
-                    if !id_q.is_empty() && !s.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(s.id)
                         && !s.name_lower.contains(&name_q)
                         && !s.static_name.to_lowercase().contains(&name_q)
                         && !s.job_display.to_lowercase().contains(&name_q)
@@ -1492,10 +1522,8 @@ impl GmStudioApp {
             }
             CatalogTab::Npcs => {
                 for (i, n) in self.catalog.npcs.iter().enumerate() {
-                    if !id_q.is_empty() && !n.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(n.id)
                         && !n.name_lower.contains(&name_q)
                         && !n.function_desc.to_lowercase().contains(&name_q)
                         && !n.talk_file.to_lowercase().contains(&name_q)
@@ -1507,10 +1535,8 @@ impl GmStudioApp {
             }
             CatalogTab::Jobs => {
                 for (i, j) in self.catalog.jobs.iter().enumerate() {
-                    if !id_q.is_empty() && !j.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(j.id)
                         && !j.name_lower.contains(&name_q)
                         && !j.english_name.to_lowercase().contains(&name_q)
                     {
@@ -1531,10 +1557,8 @@ impl GmStudioApp {
                             continue;
                         }
                     }
-                    if !id_q.is_empty() && !t.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(t.id)
                         && !t.name_lower.contains(&name_q)
                         && !t.description.to_lowercase().contains(&name_q)
                         && !t.stats_summary.to_lowercase().contains(&name_q)
@@ -1556,10 +1580,8 @@ impl GmStudioApp {
                             continue;
                         }
                     }
-                    if !id_q.is_empty() && !q.id.to_string().contains(&id_q) {
-                        continue;
-                    }
                     if !name_q.is_empty()
+                        && !id_matches(q.id)
                         && !q.name_lower.contains(&name_q)
                         && !q.talk_file.to_lowercase().contains(&name_q)
                     {
@@ -1570,12 +1592,8 @@ impl GmStudioApp {
             }
         }
 
-        let row_h = if self.catalog_tab == CatalogTab::Items {
-            px(46.)
-        } else {
-            px(40.)
-        };
-        let sizes = vec![size(px(1200.), row_h); indices.len()];
+        self.hidden_placeholders = hidden_placeholders;
+        let sizes = vec![size(px(1200.), px(kit::ROW_H)); indices.len()];
         self.filtered_indices = indices;
         self.catalog_row_sizes = Rc::new(sizes);
         self.selected_entity_idx = self.filtered_indices.first().copied();
@@ -1647,14 +1665,20 @@ impl GmStudioApp {
         cx.notify();
 
         let prof = self.config.active_profile().clone();
+        // Refreshing must not silently drop the search and filters the lists show.
+        let acc_kw = self.acc_search_input.read(cx).value().to_string();
+        let only_gm = self.account_filter == AccountFilter::GmOnly;
+        let only_locked = self.account_filter == AccountFilter::LockedOnly;
+        let char_kw = self.char_search_input.read(cx).value().to_string();
+        let inc_del = self.show_deleted_chars;
         let task = cx.background_executor().spawn(async move {
             db::runtime().block_on(async move {
                 let conn = db::test_connection(&prof).await?;
                 let stats = db::fetch_dashboard_stats(&prof).await.unwrap_or_default();
-                let accounts = db::list_accounts(&prof, "", false, false)
+                let accounts = db::list_accounts(&prof, &acc_kw, only_gm, only_locked)
                     .await
                     .unwrap_or_default();
-                let chars = db::list_characters(&prof, "", false)
+                let chars = db::list_characters(&prof, &char_kw, inc_del)
                     .await
                     .unwrap_or_default();
                 let timed = db::fetch_timed_cash(&prof).await.unwrap_or_default();
@@ -1821,7 +1845,6 @@ impl GmStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.right_panel_open = true;
         let add_cnt = count.clamp(1, 999);
         if let Some(existing) = self
             .mail_attachments
@@ -1838,12 +1861,12 @@ impl GmStudioApp {
             cx.notify();
             return;
         }
-        if self.mail_attachments.len() >= 5 {
+        if self.mail_attachments.len() >= mail::MAX_ATTACHMENTS {
             Self::notify_err(
                 window,
                 cx,
-                "附件槽已满 (5/5)",
-                "龙之谷单封系统邮件最多附加 5 件道具，请先发送或移除后再添加。",
+                "附件已满",
+                "一封邮件最多带 5 件，请先发送或移除一件。",
             );
             return;
         }
@@ -1867,18 +1890,15 @@ impl GmStudioApp {
     // ---- Plume-style Shell Chrome ----
 
     fn render_top_bar(&self, pal: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let prof = self.config.active_profile();
-        let (db_dot, db_hint) = match &self.db_status {
-            DbStatus::Connecting => (pal.status_warn, "连接中".to_string()),
-            DbStatus::Connected { latency_ms, .. } => (
-                pal.status_ok,
-                format!("{}:{} · {}ms", prof.db_host, prof.db_port, latency_ms),
-            ),
-            DbStatus::Disconnected(_) => (
-                pal.status_err,
-                format!("{}:{} · 离线", prof.db_host, prof.db_port),
-            ),
+        let (db_dot, db_state) = match &self.db_status {
+            DbStatus::Connecting => (pal.status_warn, "连接中"),
+            DbStatus::Connected { .. } => (pal.status_ok, "已连接"),
+            DbStatus::Disconnected(_) => (pal.status_err, "未连接"),
         };
+        let db_hint = self
+            .busy_task
+            .clone()
+            .unwrap_or_else(|| db_state.to_string());
 
         let is_maximized = window.is_maximized();
         let hover_bg = cx.theme().secondary_hover;
@@ -2013,8 +2033,7 @@ impl GmStudioApp {
                                     .child(div().size(px(7.)).rounded_full().bg(db_dot))
                                     .child(
                                         div()
-                                            .font(theme::mono_font())
-                                            .text_size(px(11.5))
+                                            .text_size(px(12.5))
                                             .text_color(pal.text_muted)
                                             .child(db_hint),
                                     ),
@@ -2039,25 +2058,6 @@ impl GmStudioApp {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.probe_ports(cx);
                                         this.connect_and_refresh_all(window, cx);
-                                    })),
-                            )
-                            .child(
-                                Button::new("btn-top-glass")
-                                    .ghost()
-                                    .w(px(32.))
-                                    .h(px(30.))
-                                    .p_0()
-                                    .tooltip(if self.glass_mode {
-                                        "当前：MicaAlt 毛玻璃（点击切换纯色）"
-                                    } else {
-                                        "当前：纯色面板（点击切换 MicaAlt 毛玻璃）"
-                                    })
-                                    .child(top_icon(
-                                        LucideIcon::Layers,
-                                        if self.glass_mode { pal.accent } else { pal.text_muted },
-                                    ))
-                                    .on_click(cx.listener(|this, _, window, cx| {
-                                        this.toggle_glass(window, cx);
                                     })),
                             )
                             .child(
@@ -2086,55 +2086,27 @@ impl GmStudioApp {
     }
 
     fn render_nav_rail(&self, pal: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let online_ports = self.port_statuses.iter().filter(|p| p.online).count();
-        let total_ports = self.port_statuses.len();
-        let ports_badge = if total_ports > 0 {
-            Some(format!("{}/{}", online_ports, total_ports))
-        } else {
-            None
-        };
-        let items_badge = if !self.catalog.items.is_empty() {
-            Some(format!("{}", self.catalog.items.len()))
-        } else {
-            None
-        };
-        let acc_badge = if !self.accounts.is_empty() {
-            Some(format!("{}", self.accounts.len()))
-        } else {
-            None
-        };
-        let char_badge = if !self.characters.is_empty() {
-            Some(format!("{}", self.characters.len()))
-        } else {
-            None
-        };
         let mail_count = self.mail_attachments.len();
-
         let nav_row = |id: &'static str,
                        icon: LucideIcon,
                        label: &'static str,
                        page: NavPage,
-                       badge: Option<String>,
                        cx: &mut Context<Self>| {
             let active = self.active_page == page;
             h_flex()
                 .id(id)
+                .role(Role::Button)
+                .aria_label(label)
                 .w_full()
-                .h(px(34.))
-                .px(px(10.))
+                .h(px(36.))
+                .px(px(11.))
                 .rounded(px(8.))
                 .items_center()
-                .justify_between()
-                .gap(px(8.))
+                .gap(px(10.))
                 .cursor_pointer()
-                .text_size(px(13.))
-                .font_weight(if active {
-                    FontWeight::SEMIBOLD
-                } else {
-                    FontWeight::NORMAL
-                })
+                .text_size(px(13.5))
                 .text_color(if active { pal.text } else { pal.text_muted })
-                .when(active, |d| d.bg(pal.active_bg))
+                .when(active, |d| d.bg(pal.active_bg).font_medium())
                 .when(!active, |d| {
                     d.hover(move |s| s.bg(pal.hover_bg).text_color(pal.text))
                 })
@@ -2143,27 +2115,14 @@ impl GmStudioApp {
                     cx.notify();
                 }))
                 .child(
-                    h_flex()
-                        .items_center()
-                        .gap(px(9.))
-                        .min_w_0()
-                        .child(
-                            Icon::new(icon)
-                                .size(px(15.5))
-                                .flex_shrink_0()
-                                .text_color(if active { pal.accent } else { pal.text_muted }),
-                        )
-                        .child(div().truncate().child(label)),
+                    Icon::new(icon)
+                        .size(px(16.))
+                        .flex_shrink_0()
+                        .text_color(if active { pal.accent } else { pal.text_muted }),
                 )
-                .when_some(badge, |d, b| {
-                    d.child(
-                        Tag::custom(pal.muted_surface, pal.text_dimmed, transparent_black())
-                            .xsmall()
-                            .rounded_full()
-                            .flex_shrink_0()
-                            .text_size(px(11.))
-                            .child(b),
-                    )
+                .child(div().flex_1().truncate().child(label))
+                .when(page == NavPage::Mail && mail_count > 0, |d| {
+                    d.child(kit::pill(mail_count.to_string(), pal.accent))
                 })
         };
 
@@ -2178,137 +2137,21 @@ impl GmStudioApp {
             .bg(pal.sidebar_bg)
             .border_1()
             .border_color(pal.panel_border)
-            .child(
-                v_flex().p(px(12.)).pb(px(8.)).child(
-                    theme::action_button("rail-quick-mail")
-                        .primary()
-                        .w_full()
-                        .icon(LucideIcon::Send)
-                        .label(if mail_count > 0 {
-                            format!("发邮件 ({}/5)", mail_count)
-                        } else {
-                            "发邮件".to_string()
-                        })
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            this.active_page = NavPage::ItemsMail;
-                            this.right_panel_open = true;
-                            this.right_panel_mode = CatalogRightPanel::Mail;
-                            cx.notify();
-                        })),
-                ),
-            )
+            .p(px(10.))
             .child(
                 v_flex()
                     .flex_1()
                     .min_h_0()
-                    .px(px(10.))
                     .gap(px(3.))
-                    .child(nav_row(
-                        "nav-dashboard",
-                        LucideIcon::LayoutDashboard,
-                        "仪表盘",
-                        NavPage::Dashboard,
-                        ports_badge,
-                        cx,
-                    ))
-                    .child(nav_row(
-                        "nav-catalog",
-                        LucideIcon::Database,
-                        "数据查询",
-                        NavPage::ItemsMail,
-                        items_badge,
-                        cx,
-                    ))
-                    .child(div().py(px(4.)).child(Separator::horizontal()))
-                    .child(nav_row(
-                        "nav-accounts",
-                        LucideIcon::Users,
-                        "账号",
-                        NavPage::Accounts,
-                        acc_badge,
-                        cx,
-                    ))
-                    .child(nav_row(
-                        "nav-characters",
-                        LucideIcon::UserCheck,
-                        "角色",
-                        NavPage::Characters,
-                        char_badge,
-                        cx,
-                    ))
-                    .child(div().py(px(4.)).child(Separator::horizontal()))
-                    .child(nav_row(
-                        "nav-timed-cash",
-                        LucideIcon::Clock,
-                        "定时点券",
-                        NavPage::TimedCash,
-                        None,
-                        cx,
-                    ))
-                    .child(nav_row(
-                        "nav-cmd",
-                        LucideIcon::Terminal,
-                        "GM 指令",
-                        NavPage::CommandStudio,
-                        None,
-                        cx,
-                    )),
+                    .child(nav_row("nav-dashboard", LucideIcon::House, "概览", NavPage::Dashboard, cx))
+                    .child(nav_row("nav-catalog", LucideIcon::Package, "物品与资料", NavPage::Catalog, cx))
+                    .child(nav_row("nav-mail", LucideIcon::Mail, "发邮件", NavPage::Mail, cx))
+                    .child(nav_row("nav-accounts", LucideIcon::Users, "账号", NavPage::Accounts, cx))
+                    .child(nav_row("nav-characters", LucideIcon::UserCheck, "角色", NavPage::Characters, cx))
+                    .child(nav_row("nav-timed-cash", LucideIcon::Clock, "定时点券", NavPage::TimedCash, cx))
+                    .child(nav_row("nav-cmd", LucideIcon::Terminal, "GM 指令", NavPage::CommandStudio, cx)),
             )
-            .child(
-                v_flex()
-                    .p(px(10.))
-                    .border_t_1()
-                    .border_color(pal.subtle_border)
-                    .child(nav_row(
-                        "nav-settings",
-                        LucideIcon::Settings,
-                        "连接设置",
-                        NavPage::Settings,
-                        None,
-                        cx,
-                    )),
-            )
-    }
-
-    fn render_bottom_strip(&self, pal: Palette) -> impl IntoElement {
-        h_flex()
-            .h(px(28.))
-            .flex_none()
-            .px(px(16.))
-            .items_center()
-            .justify_between()
-            .border_t_1()
-            .border_color(pal.subtle_border)
-            .text_size(px(11.5))
-            .text_color(pal.text_dimmed)
-            .child(
-                h_flex()
-                    .items_center()
-                    .gap(px(6.))
-                    .min_w_0()
-                    .child(
-                        Icon::new(if self.busy_task.is_some() {
-                            LucideIcon::LoaderCircle
-                        } else {
-                            LucideIcon::Activity
-                        })
-                        .size(px(12.5))
-                        .text_color(pal.text_dimmed),
-                    )
-                    .child(
-                        div()
-                            .truncate()
-                            .child(self.busy_task.clone().unwrap_or_else(|| self.status_message.clone())),
-                    ),
-            )
-            .child(
-                h_flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap(px(12.))
-                    .child(self.catalog_meta.clone())
-                    .child("Ctrl+R 刷新"),
-            )
+            .child(nav_row("nav-settings", LucideIcon::Settings, "设置", NavPage::Settings, cx))
     }
 }
 
@@ -2318,7 +2161,8 @@ impl Render for GmStudioApp {
 
         let content: AnyElement = match self.active_page {
             NavPage::Dashboard => self.render_dashboard(pal, window, cx).into_any_element(),
-            NavPage::ItemsMail => self.render_items_mail(pal, window, cx).into_any_element(),
+            NavPage::Catalog => self.render_catalog(pal, window, cx).into_any_element(),
+            NavPage::Mail => self.render_mail(pal, window, cx).into_any_element(),
             NavPage::Accounts => self.render_accounts(pal, window, cx).into_any_element(),
             NavPage::Characters => self.render_characters(pal, window, cx).into_any_element(),
             NavPage::TimedCash => self.render_timed_cash(pal, window, cx).into_any_element(),
@@ -2365,8 +2209,7 @@ impl Render for GmStudioApp {
                                     .min_w_0()
                                     .overflow_hidden()
                                     .child(content),
-                            )
-                            .child(self.render_bottom_strip(pal)),
+                            ),
                     ),
             )
     }
