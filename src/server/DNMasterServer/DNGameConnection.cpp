@@ -263,7 +263,7 @@ int CDNGameConnection::MessageProcess(int iMainCmd, int iSubCmd, char * pData, i
 	case GAMA_SETTUTORIALROOMID:
 		{
 			GAMASetTutorialRoomID *pRoomID = (GAMASetTutorialRoomID*)pData;
-			if (g_pDivisionManager->SetTutorialGameRoom(m_wGameID, pRoomID->nAccountDBID, pRoomID->cGameID, pRoomID->cServerIdx, pRoomID->nRoomID, pRoomID->nLoginServerID) == false) {
+			if (g_pDivisionManager->SetTutorialGameRoom(m_wGameID, pRoomID->nAccountDBID, pRoomID->cServerIdx, pRoomID->nRoomID, pRoomID->nLoginServerID) == false) {
 				_DANGER_POINT();
 			}
 			return ERROR_NONE;
@@ -1150,7 +1150,7 @@ void CDNGameConnection::SendRegistWorldID()
 	MARegist Regist = { 0, };
 
 	Regist.cWorldSetID = g_Config.nWorldSetID;
-	Regist.cGameID = (BYTE)m_wGameID;
+	Regist.cGameID = (BYTE)m_wGameID;	// Truncated above 255. Never use the echoed value to look up a connection.
 
 	AddSendData(MAGA_REGISTWORLDINFO, 0, (char*)&Regist, sizeof(MARegist));
 }
