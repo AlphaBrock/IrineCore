@@ -5,7 +5,7 @@ use super::{CatalogRightPanel, CatalogTab, FontWeightExt, GmStudioApp};
 use crate::db;
 use crate::icons;
 use crate::models::{
-    class_name, element_name, job_tier_name, map_type_name, quest_type_name, rank_short,
+    MakeItemArgs, class_name, element_name, job_tier_name, makeitem_command, map_type_name, quest_type_name, rank_short,
 };
 use crate::theme::{self, Palette};
 use gpui_kit::assets::IconName as LucideIcon;
@@ -13,7 +13,7 @@ use gpui_kit::component::{
     Disableable, Icon, Sizable, WindowExt,
     button::ButtonVariants,
     h_flex,
-    input::Input,
+    input::{Input, InputState},
     scroll::{ScrollableElement, ScrollbarAxis},
     select::Select,
     separator::Separator,
@@ -135,47 +135,33 @@ impl GmStudioApp {
         }
     }
 
+    fn makeitem_args(&self, cx: &App) -> MakeItemArgs {
+        let num = |input: &Entity<InputState>, default: i32| {
+            input.read(cx).value().trim().parse::<i32>().unwrap_or(default)
+        };
+        MakeItemArgs {
+            count: num(&self.mk_count_input, 1),
+            enchant: num(&self.mk_enchant_input, 0),
+            potential: num(&self.mk_pot_input, 0),
+            option: num(&self.mk_opt_input, 0),
+            cash_days: num(&self.mk_days_input, 0),
+        }
+    }
+
     fn build_makeitem_cmd(&self, item_id: i32, cx: &App) -> String {
-        let cnt = self
-            .mk_count_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(1)
-            .max(1);
-        let enh = self
-            .mk_enchant_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(0)
-            .clamp(0, 15);
-        let pot = self
-            .mk_pot_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(0)
-            .max(0);
-        let opt = self
-            .mk_opt_input
-            .read(cx)
-            .value()
-            .trim()
-            .parse::<i32>()
-            .unwrap_or(0)
-            .max(0);
-        format!("/makeitem {} {} {} {} {}", item_id, cnt, enh, pot, opt)
+        self.catalog
+            .items
+            .iter()
+            .find(|it| it.id == item_id)
+            .map(|it| makeitem_command(it, self.makeitem_args(cx)))
+            .unwrap_or_else(|| format!("/makeitem {item_id} 1"))
     }
 
     fn selected_command_preview(&self, cx: &App) -> (String, Option<i32>) {
         let Some(idx) = self.selected_entity_idx else {
             return (
                 match self.catalog_tab {
-                    CatalogTab::Items => "/makeitem <ItemID> 数量 强化 潜能 天数".to_string(),
+                    CatalogTab::Items => "/makeitem <ItemID> 数量 强化 潜能 选项 天数".to_string(),
                     CatalogTab::Monsters => "/summonmob <MonsterID> 1".to_string(),
                     CatalogTab::Maps => "/go <MapID> 0".to_string(),
                     CatalogTab::Jobs => "/changejob <JobID>".to_string(),
@@ -190,7 +176,7 @@ impl GmStudioApp {
                 if let Some(it) = self.catalog.items.get(idx) {
                     (self.build_makeitem_cmd(it.id, cx), Some(it.id))
                 } else {
-                    ("/makeitem <ItemID> 1 0 0 0".to_string(), None)
+                    ("/makeitem <ItemID> 1".to_string(), None)
                 }
             }
             CatalogTab::Monsters => self
@@ -631,7 +617,7 @@ impl GmStudioApp {
                                                 .child(
                                                     div()
                                                         .w(px(48.))
-                                                        .child(Input::new(&self.mk_opt_input).h(px(28.))),
+                                                        .child(Input::new(&self.mk_days_input).h(px(28.))),
                                                 ),
                                         )
                                     })
@@ -1964,6 +1950,12 @@ impl GmStudioApp {
                                             .child("上架时间与基础信息"),
                                     ),
                             )
+                            .child(Self::render_kv_row(
+                                "发放后进入",
+                                it.bag_tab.label().to_string(),
+                                false,
+                                pal,
+                            ))
                             .child(Self::render_kv_row(
                                 "上架日期",
                                 release_text,

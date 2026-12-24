@@ -258,6 +258,7 @@ pub struct GmStudioApp {
     pub mk_enchant_input: Entity<InputState>,
     pub mk_pot_input: Entity<InputState>,
     pub mk_opt_input: Entity<InputState>,
+    pub mk_days_input: Entity<InputState>,
 
     // Right-Side Inspector / System Mail Panel
     pub right_panel_open: bool,
@@ -544,6 +545,7 @@ impl GmStudioApp {
         let mk_enchant_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
         let mk_pot_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
         let mk_opt_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
+        let mk_days_input = cx.new(|cx| InputState::new(window, cx).default_value("0"));
 
         let mail_receiver_input =
             cx.new(|cx| InputState::new(window, cx).placeholder("精确角色名（收件人）"));
@@ -678,7 +680,13 @@ impl GmStudioApp {
         }
 
         // `/makeitem` builder inputs trigger live preview refresh
-        for input in [&mk_count_input, &mk_enchant_input, &mk_pot_input, &mk_opt_input] {
+        for input in [
+            &mk_count_input,
+            &mk_enchant_input,
+            &mk_pot_input,
+            &mk_opt_input,
+            &mk_days_input,
+        ] {
             subscriptions.push(cx.subscribe_in(
                 input,
                 window,
@@ -915,6 +923,7 @@ impl GmStudioApp {
             mk_enchant_input,
             mk_pot_input,
             mk_opt_input,
+            mk_days_input,
 
             right_panel_open: true,
             right_panel_mode: CatalogRightPanel::Detail,

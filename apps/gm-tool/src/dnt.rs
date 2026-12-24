@@ -3,7 +3,7 @@
 //! Monsters, Maps, Skills, NPCs, Jobs, Titles (`appellationtable.dnt`), and Quests (`questtable.dnt`).
 
 use crate::models::{
-    GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
+    BagTab, GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
     ItemSubSlot, class_name, classify_item,
 };
 use anyhow::{Context, Result, bail};
@@ -537,7 +537,8 @@ fn load_int_lookup(
                 }
             }
         }
-        if key > 0 {
+        // Keys may be item types, where 0 (weapon) is a real one.
+        if key >= 0 {
             out.entry(key).or_insert(val);
         }
     }
@@ -895,6 +896,17 @@ struct ItemColIndices {
     states: [(Option<usize>, Option<usize>, Option<usize>); 10],
 }
 
+/// Tables that decide where a delivered item goes and whether it is of any use.
+#[derive(Default)]
+struct DeliveryLookups {
+    /// Item `_Type` -> `_Tab_Type` of the client's cash inventory (`cashinventab.dnt`).
+    cash_tabs: HashMap<i32, i32>,
+    /// Tooltip-only guild perk items keyed by item ID (`guildrewardtable.dnt`).
+    guild_placeholders: HashMap<i32, i32>,
+    /// Items the server deletes at login, keyed by item ID (`instantitemtable.dnt`).
+    instant_items: HashMap<i32, i32>,
+}
+
 #[allow(clippy::too_many_arguments)]
 fn parse_item_dnt(
     path: &Path,
@@ -906,6 +918,7 @@ fn parse_item_dnt(
     cash_meta: &HashMap<i32, CashItemMeta>,
     cash_goods_info: &HashMap<i32, i32>,
     item_periods: &HashMap<i32, i32>,
+    delivery: &DeliveryLookups,
     seen_ids: &mut HashSet<i32>,
     out: &mut Vec<GameItem>,
 ) -> Result<()> {
@@ -1127,6 +1140,13 @@ fn parse_item_dnt(
             rank,
             level_limit,
             is_cash,
+            bag_tab: BagTab::resolve(
+                item_type,
+                is_cash,
+                delivery.cash_tabs.get(&item_type).copied(),
+            ),
+            guild_placeholder: delivery.guild_placeholders.contains_key(&row_id),
+            removed_at_login: delivery.instant_items.contains_key(&row_id),
             overlap_count,
             icon_index,
             need_job_class,
@@ -1700,6 +1720,26 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
         let _ = load_int_lookup(&p, None, "_Period", &mut item_periods);
     }
 
+    // 2c. Load where delivered items end up, guild tooltip placeholders, and login-removed items
+    let mut delivery = DeliveryLookups::default();
+    if let Some(p) = find_file_ci(&ext_dir, "cashinventab.dnt") {
+        dnt_count += 1;
+        let _ = load_int_lookup(&p, Some("_Item_Type"), "_Tab_Type", &mut delivery.cash_tabs);
+    }
+    if let Some(p) = find_file_ci(&ext_dir, "guildrewardtable.dnt") {
+        dnt_count += 1;
+        let _ = load_int_lookup(
+            &p,
+            Some("_TooltipItemID"),
+            "_Type",
+            &mut delivery.guild_placeholders,
+        );
+    }
+    if let Some(p) = find_file_ci(&ext_dir, "instantitemtable.dnt") {
+        dnt_count += 1;
+        let _ = load_int_lookup(&p, Some("_ItemID"), "_ItemID", &mut delivery.instant_items);
+    }
+
     // 3. Load all itemtable*.dnt files with joined classification & cash listing metadata
     let item_files = list_dnt_by_prefix(&ext_dir, "itemtable");
     let mut items = Vec::with_capacity(50_000);
@@ -1720,6 +1760,7 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
             &cash_meta,
             &cash_goods_info,
             &item_periods,
+            &delivery,
             &mut seen_items,
             &mut items,
         );
@@ -1804,7 +1845,7 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::ItemFineCategory;
+    use crate::models::{CashTab, ItemFineCategory};
 
     #[test]
     fn strips_dn_color_tags_and_interpolates_params() {
@@ -1826,7 +1867,10 @@ mod tests {
 
     #[test]
     fn loads_full_cap60_gameres_when_present() {
-        let gameres = Path::new("../../env/GameRes");
+        let gameres = std::env::var_os("IRINE_GAMERES")
+            .map(PathBuf::from)
+            .unwrap_or_else(|| PathBuf::from("../../env/GameRes"));
+        let gameres = gameres.as_path();
         if !gameres.is_dir() {
             return;
         }
@@ -1888,6 +1932,37 @@ mod tests {
                 .iter()
                 .any(|it| it.sub_slot == Some(ItemSubSlot::Sword)),
             "expected swords classified via weapontable.dnt"
+        );
+
+        // Delivery page and guild tooltip placeholders.
+        let guild_gem = cat
+            .items
+            .iter()
+            .find(|it| it.id == 536_871_251)
+            .expect("guild perk tooltip item missing");
+        assert_eq!(guild_gem.bag_tab, BagTab::Cash(CashTab::Consumable));
+        assert!(guild_gem.guild_placeholder);
+        let placeholders = cat.items.iter().filter(|it| it.guild_placeholder).count();
+        assert!(
+            (100..500).contains(&placeholders),
+            "unexpected number of guild placeholders: {placeholders}"
+        );
+        for tab in [
+            BagTab::Normal,
+            BagTab::Quest,
+            BagTab::Companion,
+            BagTab::Cash(CashTab::Costume),
+            BagTab::Cash(CashTab::Consumable),
+            BagTab::Cash(CashTab::Functional),
+            BagTab::Cash(CashTab::Etc),
+        ] {
+            let n = cat.items.iter().filter(|it| it.bag_tab == tab).count();
+            println!("{}: {}", tab.label(), n);
+            assert!(n > 0, "no item goes to {}", tab.label());
+        }
+        println!(
+            "guild placeholders: {placeholders}, removed at login: {}",
+            cat.items.iter().filter(|it| it.removed_at_login).count()
         );
 
         // Imported v739 split tables must join exactly like the native ones.

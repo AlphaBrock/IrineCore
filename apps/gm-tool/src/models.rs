@@ -341,6 +341,112 @@ impl ItemSubSlot {
     }
 }
 
+/// Sub-tab of the client's cash inventory, numbered as `_Tab_Type` in `cashinventab.dnt`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CashTab {
+    Costume,
+    Consumable,
+    Functional,
+    Etc,
+}
+
+impl CashTab {
+    /// The client puts item types that are missing from the table into the last tab.
+    pub fn from_tab_type(tab_type: Option<i32>) -> Self {
+        match tab_type {
+            Some(1) => Self::Costume,
+            Some(2) => Self::Consumable,
+            Some(3) => Self::Functional,
+            _ => Self::Etc,
+        }
+    }
+}
+
+/// Bag page in which an item shows up once a character receives it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BagTab {
+    Normal,
+    Quest,
+    Cash(CashTab),
+    Companion,
+}
+
+pub const ITEM_TYPE_QUEST: i32 = 7;
+pub const ITEM_TYPE_PET: i32 = 35;
+pub const ITEM_TYPE_VEHICLE: i32 = 44;
+
+impl BagTab {
+    /// Same order as `CDNGMCommand::CmdMakeItem`: quest type first, then `_IsCash`, then the normal bag.
+    pub fn resolve(item_type: i32, is_cash: bool, cash_tab_type: Option<i32>) -> Self {
+        if item_type == ITEM_TYPE_QUEST {
+            Self::Quest
+        } else if !is_cash {
+            Self::Normal
+        } else if matches!(item_type, ITEM_TYPE_PET | ITEM_TYPE_VEHICLE) {
+            Self::Companion
+        } else {
+            Self::Cash(CashTab::from_tab_type(cash_tab_type))
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Normal => "一般",
+            Self::Quest => "任务",
+            Self::Cash(CashTab::Costume) => "点券 → 服装",
+            Self::Cash(CashTab::Consumable) => "点券 → 消耗品",
+            Self::Cash(CashTab::Functional) => "点券 → 功能性",
+            Self::Cash(CashTab::Etc) => "点券 → 其他",
+            Self::Companion => "宠物&挚友",
+        }
+    }
+}
+
+/// Values for `/makeitem`. The server ignores the ones that do not apply to the item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct MakeItemArgs {
+    pub count: i32,
+    pub enchant: i32,
+    pub potential: i32,
+    pub option: i32,
+    /// Lifetime of a cash item in days; 0 means permanent.
+    pub cash_days: i32,
+}
+
+impl Default for MakeItemArgs {
+    fn default() -> Self {
+        Self {
+            count: 1,
+            enchant: 0,
+            potential: 0,
+            option: 0,
+            cash_days: 0,
+        }
+    }
+}
+
+/// Builds `/makeitem <ID> <count> <enchant> <potential> <option> <cash days>`.
+///
+/// Only values that `CDNGMCommand::CmdMakeItem` reads for this kind of item are sent:
+/// the days sit in the sixth position and only cash items use them.
+pub fn makeitem_command(item: &GameItem, args: MakeItemArgs) -> String {
+    let count = args.count.max(1);
+    match item.bag_tab {
+        BagTab::Quest => format!("/makeitem {} {}", item.id, count),
+        BagTab::Cash(_) | BagTab::Companion => {
+            format!("/makeitem {} {} 0 0 0 {}", item.id, count, args.cash_days.max(0))
+        }
+        BagTab::Normal => format!(
+            "/makeitem {} {} {} {} {}",
+            item.id,
+            count,
+            args.enchant.clamp(0, 15),
+            args.potential.max(0),
+            args.option.max(0)
+        ),
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct GameItem {
@@ -355,6 +461,11 @@ pub struct GameItem {
     pub rank: i32,
     pub level_limit: i32,
     pub is_cash: bool,
+    pub bag_tab: BagTab,
+    /// Only names a guild perk in its tooltip (`_TooltipItemID` in `guildrewardtable.dnt`); does nothing in a bag.
+    pub guild_placeholder: bool,
+    /// Listed in `instantitemtable.dnt`; the server removes it when the character logs in.
+    pub removed_at_login: bool,
     pub overlap_count: i32,
     pub icon_index: i32,
     pub need_job_class: String,
@@ -714,6 +825,86 @@ pub fn format_copper(copper: i64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn bag_tab_follows_server_order() {
+        assert_eq!(BagTab::resolve(7, false, None), BagTab::Quest);
+        assert_eq!(BagTab::resolve(7, true, Some(1)), BagTab::Quest);
+        assert_eq!(BagTab::resolve(2, false, Some(2)), BagTab::Normal);
+        assert_eq!(
+            BagTab::resolve(2, true, Some(2)),
+            BagTab::Cash(CashTab::Consumable)
+        );
+        assert_eq!(BagTab::resolve(999, true, None), BagTab::Cash(CashTab::Etc));
+        assert_eq!(BagTab::resolve(35, true, None), BagTab::Companion);
+        assert_eq!(BagTab::resolve(44, true, Some(4)), BagTab::Companion);
+        // Vehicle and pet parts are ordinary cash items.
+        assert_eq!(BagTab::resolve(45, true, None), BagTab::Cash(CashTab::Etc));
+    }
+
+    fn item(id: i32, bag_tab: BagTab) -> GameItem {
+        GameItem {
+            id,
+            name: String::new(),
+            name_lower: String::new(),
+            description: String::new(),
+            desc_lower: String::new(),
+            item_type: 0,
+            fine_category: ItemFineCategory::MaterialEtc,
+            sub_slot: None,
+            rank: 0,
+            level_limit: 1,
+            is_cash: matches!(bag_tab, BagTab::Cash(_) | BagTab::Companion),
+            bag_tab,
+            guild_placeholder: false,
+            removed_at_login: false,
+            overlap_count: 1,
+            icon_index: 0,
+            need_job_class: String::new(),
+            base_class_mask: 0,
+            job_display: String::new(),
+            stats: Vec::new(),
+            stats_summary: String::new(),
+            source_table: String::new(),
+            release_date: String::new(),
+            limit_sale_window: String::new(),
+            cash_sn: 0,
+            cash_price: 0,
+            cash_on_sale: false,
+            cash_period: 0,
+            cash_tag: String::new(),
+            cash_info: String::new(),
+        }
+    }
+
+    #[test]
+    fn makeitem_puts_days_in_the_sixth_position() {
+        let args = MakeItemArgs {
+            count: 1,
+            enchant: 6,
+            potential: 2,
+            option: 3,
+            cash_days: 7,
+        };
+        let cash = item(100, BagTab::Cash(CashTab::Costume));
+        assert_eq!(makeitem_command(&cash, args), "/makeitem 100 1 0 0 0 7");
+        assert_eq!(
+            makeitem_command(&item(101, BagTab::Companion), args),
+            "/makeitem 101 1 0 0 0 7"
+        );
+        assert_eq!(
+            makeitem_command(&item(102, BagTab::Normal), args),
+            "/makeitem 102 1 6 2 3"
+        );
+        assert_eq!(
+            makeitem_command(&item(103, BagTab::Quest), args),
+            "/makeitem 103 1"
+        );
+        assert_eq!(
+            makeitem_command(&cash, MakeItemArgs { count: 0, cash_days: -5, ..args }),
+            "/makeitem 100 1 0 0 0 0"
+        );
+    }
 
     #[test]
     fn formats_copper_correctly() {
