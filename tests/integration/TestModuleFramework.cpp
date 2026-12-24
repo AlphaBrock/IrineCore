@@ -83,6 +83,158 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             check(cfg.applyInstanceStrategies && cfg.allowBotChatCommands && cfg.assistHumanLeader && cfg.smartDodgeAllFoes,
                   "Player-Bots [Strategies] & [CombatAI] config loaded (SmartDodgeAllFoes enabled)");
 
+            // PvP bots: config template, start rule, team filling, difficulty and fairness
+            check(cfg.enablePvPBots && cfg.pvpDifficulty == PVP_BOT_NORMAL && cfg.pvpReactionMs == -1 &&
+                  cfg.pvpDodgeChancePercent == -1 && cfg.pvpPunishChancePercent == -1 && cfg.pvpBotDamagePercent == -1 &&
+                  cfg.pvpComboMaxHpPercent == -1 && cfg.pvpComboMaxSkills == -1 && !cfg.strictPlayerMatch,
+                  "Player-Bots [PvP] config loaded (Normal difficulty, no overrides)");
+            {
+                PvPBotStartRequest solo;
+                solo.isSupportedMode = solo.isOrdinaryRoom = solo.isWaiting = true;
+                solo.maxUser = 2;
+                solo.readyTeamA = 1;
+                check(BotStrategyUtil::ShouldStartPvPWithBots(solo, cfg), "PvP bots: a solo player may start a 1v1 room");
+
+                PvPBotStartRequest req = solo;
+                req.maxUser = 8;
+                req.readyTeamA = 2;
+                req.readyTeamB = 1;
+                check(BotStrategyUtil::ShouldStartPvPWithBots(req, cfg), "PvP bots: an uneven 4v4 room may start");
+
+                req = solo; req.normalStartAllowed = true;
+                bool refused = !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.isSupportedMode = false;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.isOrdinaryRoom = false;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.isWaiting = false;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.notReadyPlayers = 1;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.maxUser = 16;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.readyTeamA = 0;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                req = solo; req.readyTeamB = 1;
+                refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
+                check(refused, "PvP bots: normal, unsupported, special, running, unready, oversized, empty and full rooms are left alone");
+
+                PlayerBotsConfig off = cfg;
+                off.enablePvPBots = false;
+                PlayerBotsConfig moduleOff = cfg;
+                moduleOff.enabled = false;
+                check(!BotStrategyUtil::ShouldStartPvPWithBots(solo, off) && !BotStrategyUtil::ShouldStartPvPWithBots(solo, moduleOff),
+                      "PvP bots: EnablePvPBots=0 and Enabled=0 restore the original start rule");
+
+                int botsA = -1, botsB = -1;
+                BotStrategyUtil::ComputePvPFillCounts(2, 1, 0, botsA, botsB);
+                bool fill = botsA == 0 && botsB == 1;
+                BotStrategyUtil::ComputePvPFillCounts(2, 0, 1, botsA, botsB);
+                fill = fill && botsA == 1 && botsB == 0;
+                BotStrategyUtil::ComputePvPFillCounts(8, 2, 1, botsA, botsB);
+                fill = fill && botsA == 2 && botsB == 3;
+                BotStrategyUtil::ComputePvPFillCounts(4, 3, 2, botsA, botsB);
+                fill = fill && botsA == 0 && botsB == 0;
+                check(fill, "PvP bots: both teams are filled to half of the room size");
+
+                PlayerBotsConfig diff = cfg;
+                diff.pvpDifficulty = PVP_BOT_EASY;
+                const PvPBotTuning easy = BotStrategyUtil::ResolvePvPTuning(diff);
+                diff.pvpDifficulty = PVP_BOT_NORMAL;
+                const PvPBotTuning normal = BotStrategyUtil::ResolvePvPTuning(diff);
+                diff.pvpDifficulty = PVP_BOT_HARD;
+                const PvPBotTuning hard = BotStrategyUtil::ResolvePvPTuning(diff);
+                check(easy.reactionMs == 700 && easy.dodgeChancePercent == 25 && easy.punishChancePercent == 30 && easy.damagePercent == 70 &&
+                      normal.reactionMs == 450 && normal.dodgeChancePercent == 50 && normal.punishChancePercent == 60 && normal.damagePercent == 85 &&
+                      hard.reactionMs == 280 && hard.dodgeChancePercent == 75 && hard.punishChancePercent == 85 && hard.damagePercent == 100 &&
+                      easy.comboMaxHpPercent == 15 && easy.comboMaxSkills == 2 && normal.comboMaxHpPercent == 25 && normal.comboMaxSkills == 3 &&
+                      hard.comboMaxHpPercent == 35 && hard.comboMaxSkills == 4,
+                      "PvP bots: difficulty presets match the documented table");
+                diff.pvpReactionMs = 10;
+                diff.pvpDodgeChancePercent = 0;
+                diff.pvpBotDamagePercent = 40;
+                diff.pvpComboMaxHpPercent = 1;
+                diff.pvpComboMaxSkills = 6;
+                const PvPBotTuning custom = BotStrategyUtil::ResolvePvPTuning(diff);
+                check(custom.reactionMs == PVP_MIN_REACTION_MS && custom.dodgeChancePercent == 0 && custom.punishChancePercent == 85 && custom.damagePercent == 40 &&
+                      custom.comboMaxHpPercent == 5 && custom.comboMaxSkills == 6,
+                      "PvP bots: single overrides replace the preset and are clamped");
+
+                check(BotStrategyUtil::ComputePvPReactionMs(hard.reactionMs, 0.f, 0.6f) == PVP_MIN_REACTION_MS &&
+                      BotStrategyUtil::ComputePvPReactionMs(easy.reactionMs, 0.f, 1.f) >= 520 &&
+                      BotStrategyUtil::ComputePvPReactionMs(easy.reactionMs, 1.f, 1.f) <= 950,
+                      "PvP bots: no single reaction is faster than a professional player");
+
+                // Combo limit by HP: the opening hit counts, then everybody backs off until the time is over
+                PvPComboBudget combo;
+                BotStrategyUtil::UpdatePvPCombo(combo, 1.0f, false, 1000, 1200, normal);
+                BotStrategyUtil::UpdatePvPCombo(combo, 0.9f, true, 1050, 1200, normal);
+                bool comboOk = combo.active && BotStrategyUtil::CanContinuePvPCombo(combo, 0.9f, normal);
+                BotStrategyUtil::UpdatePvPCombo(combo, 0.74f, true, 1400, 1200, normal);
+                comboOk = comboOk && !BotStrategyUtil::CanContinuePvPCombo(combo, 0.74f, normal);
+                BotStrategyUtil::UpdatePvPCombo(combo, 0.74f, true, 2500, 1200, normal);
+                comboOk = comboOk && !BotStrategyUtil::CanContinuePvPCombo(combo, 0.74f, normal);
+                BotStrategyUtil::UpdatePvPCombo(combo, 0.74f, false, 2650, 1200, normal);
+                comboOk = comboOk && BotStrategyUtil::CanContinuePvPCombo(combo, 0.74f, normal) && combo.worstLoss > 0.25f;
+                check(comboOk, "PvP bots: a combo stops at the HP limit and resumes after the back-off");
+
+                // Combo limit by skills, shared by whoever casts; the tick counter may wrap around
+                PvPComboBudget skills;
+                const uint32_t t0 = 0xFFFFFE00u;
+                BotStrategyUtil::UpdatePvPCombo(skills, 1.0f, false, t0, 1000, normal);
+                BotStrategyUtil::NotePvPComboSkill(skills, false, false, 1.0f, t0);
+                bool skillOk = !skills.active;
+                BotStrategyUtil::NotePvPComboSkill(skills, true, true, 1.0f, t0);
+                BotStrategyUtil::NotePvPComboSkill(skills, true, false, 0.95f, t0 + 300);
+                skillOk = skillOk && skills.bigSkills == 1 && BotStrategyUtil::CanContinuePvPCombo(skills, 0.95f, normal);
+                BotStrategyUtil::NotePvPComboSkill(skills, true, false, 0.9f, t0 + 600);
+                skillOk = skillOk && !BotStrategyUtil::CanContinuePvPCombo(skills, 0.9f, normal) && !skills.backingOff;
+                BotStrategyUtil::UpdatePvPCombo(skills, 0.9f, true, t0 + 1300, 1000, normal);
+                skillOk = skillOk && skills.backingOff;
+                BotStrategyUtil::UpdatePvPCombo(skills, 0.9f, false, t0 + 2400, 1000, normal);
+                PvPComboBudget early;
+                BotStrategyUtil::NotePvPComboSkill(early, false, true, 1.0f, 1000);
+                skillOk = skillOk && early.active && early.bigSkills == 1;
+                skillOk = skillOk && !skills.backingOff && BotStrategyUtil::CanContinuePvPCombo(skills, 0.9f, normal);
+                check(skillOk, "PvP bots: a combo stops at the skill limit, also across a tick wrap-around");
+
+                PvPComboBudget escaped;
+                BotStrategyUtil::UpdatePvPCombo(escaped, 1.0f, false, 1000, 1200, normal);
+                BotStrategyUtil::UpdatePvPCombo(escaped, 0.85f, true, 1100, 1200, normal);
+                BotStrategyUtil::UpdatePvPCombo(escaped, 0.85f, false, 2100, 1200, normal);
+                BotStrategyUtil::UpdatePvPCombo(escaped, 0.70f, true, 2200, 1200, normal);
+                check(BotStrategyUtil::CanContinuePvPCombo(escaped, 0.70f, normal),
+                      "PvP bots: a player who got free starts with a fresh combo limit");
+
+                check(BotStrategyUtil::ComputePvPHabitBonus(1) == 0 && BotStrategyUtil::ComputePvPHabitBonus(3) == 16 &&
+                      BotStrategyUtil::ComputePvPHabitBonus(8) == 25,
+                      "PvP bots: repeated attacks are read better, up to a limit");
+
+                const float hurt = BotStrategyUtil::StepPvPPressure(0.f, 0.3f, 0.7f, 1, 0.016f);
+                float calm = hurt;
+                for (int i = 0; i < 600; ++i)
+                    calm = BotStrategyUtil::StepPvPPressure(calm, 0.f, 1.f, 1, 0.016f);
+                check(hurt > 0.4f && calm < 0.01f && BotStrategyUtil::StepPvPPressure(1.f, 1.f, 0.f, 4, 0.016f) <= 1.f,
+                      "PvP bots: pressure rises with damage, fades in calm moments and stays within range");
+
+                const BotSurvivalRules pvpRules = BotStrategyUtil::ResolveSurvivalRules(cfg, true);
+                const BotSurvivalRules dungeonRules = BotStrategyUtil::ResolveSurvivalRules(cfg, false);
+                check(!pvpRules.immortal && !pvpRules.unlimitedHP && !pvpRules.unlimitedMP &&
+                      dungeonRules.immortal && dungeonRules.unlimitedHP && dungeonRules.unlimitedMP,
+                      "PvP bots: can die and use MP while dungeon bots keep their survivability settings");
+
+                PlayerBotsConfig custom2 = cfg;
+                custom2.levelOffset = 3;
+                const PlayerBotsConfig build = BotStrategyUtil::MakePvPBuildConfig(custom2);
+                check(!build.fullBotGear && !build.fullBotCostume && !build.fullBotCrests && !build.equipBotWellsprings &&
+                      build.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && build.syncLevelToPlayer &&
+                      build.strictPlayerMatch && !build.learnAllClassSkills && build.skillPowerPercent == 0 &&
+                      BotStrategyUtil::ComputeSyncedBotLevel(40, build) == 40 &&
+                      BotStrategyUtil::ComputeSyncedGearRank(60, 1, 1.0f, build) == 1 &&
+                      BotStrategyUtil::ComputeSyncedEnchantLevel(60, 1, 1, 0.f, build) == 0,
+                      "PvP bots: build follows the room master without the dungeon power bonuses");
+            }
+
             // Unit-test job tier unlocking by level (Base Lv 1-14, 1st Job Lv 15-44, 2nd Job Lv 45-60)
             check(BotStrategyUtil::ResolveUnlockedJobTier(1, true) == 0 &&
                   BotStrategyUtil::ResolveUnlockedJobTier(14, true) == 0 &&

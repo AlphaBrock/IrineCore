@@ -7,7 +7,10 @@ irine_register_module(
     LOADER_FUNC "Addmod_Player_BotsScripts"
     COMMON_SOURCES
         "src/PlayerBotsModule.cpp"
+    VILLAGESERVER_SOURCES
+        "src/DnPvPBotStartGate.cpp"
     GAMESERVER_SOURCES
         "src/DnAIBotBuildData.cpp"
         "src/DnAIBotController.cpp"
+        "src/DnAIBotPvP.cpp"
 )

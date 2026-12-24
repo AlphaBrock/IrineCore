@@ -15,6 +15,11 @@ namespace Modules {
 
 namespace {
 
+float ClampFloat(float v, float lo, float hi) noexcept
+{
+    return (v < lo) ? lo : ((v > hi) ? hi : v);
+}
+
 int ClampInt(int v, int lo, int hi) noexcept
 {
     if (v < lo) return lo;
@@ -281,7 +286,7 @@ int ComputeSyncedGearRank(int botLevel, int humanEquippedCount, float humanAvgRa
         return ClampInt(4, minR, maxR); // Unique/Epic endgame
 
     int baseRank = ComputeBaselineGearRankForLevel(botLevel);
-    if (cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && humanEquippedCount >= 3)
+    if (cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && (humanEquippedCount >= 3 || cfg.strictPlayerMatch))
     {
         baseRank = static_cast<int>(std::floor(humanAvgRank + 0.5f));
     }
@@ -301,7 +306,7 @@ int ComputeSyncedEnchantLevel(int botLevel, int targetRank, int humanEquippedCou
         return 0;
 
     int baseEnchant = 0;
-    if (cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && humanEquippedCount >= 3)
+    if (cfg.gearSyncMode == GEAR_SYNC_MATCH_PLAYER && cfg.matchPlayerEnchant && (humanEquippedCount >= 3 || cfg.strictPlayerMatch))
     {
         baseEnchant = static_cast<int>(std::floor(humanAvgEnchant + 0.5f));
     }
@@ -329,6 +334,208 @@ int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcep
     default: break;
     }
     return ClampInt((overridePercent > 0) ? overridePercent : cfg.botDamagePercent, 1, 300);
+}
+
+bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept
+{
+    if (!cfg.enabled || !cfg.enablePvPBots)
+        return false;
+    if (!req.isSupportedMode || !req.isOrdinaryRoom || !req.isWaiting || req.normalStartAllowed)
+        return false;
+    // 1v1 up to 4v4
+    if (req.maxUser < 2 || req.maxUser > 8 || (req.maxUser % 2) != 0)
+        return false;
+    // Everyone who takes part must be ready, exactly as in a normal start
+    if (req.notReadyPlayers > 0)
+        return false;
+
+    const int perTeam = req.maxUser / 2;
+    const int real = req.readyTeamA + req.readyTeamB;
+    return real >= 1 && real < req.maxUser && req.readyTeamA <= perTeam && req.readyTeamB <= perTeam;
+}
+
+void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, int& outBotsA, int& outBotsB) noexcept
+{
+    const int perTeam = ClampInt(maxUser, 0, 8) / 2;
+    outBotsA = ClampInt(perTeam - realTeamA, 0, perTeam);
+    outBotsB = ClampInt(perTeam - realTeamB, 0, perTeam);
+}
+
+PvPBotTuning ResolvePvPTuning(const PlayerBotsConfig& cfg) noexcept
+{
+    PvPBotTuning t;
+    if (cfg.pvpDifficulty <= PVP_BOT_EASY)
+    {
+        t.reactionMs = 700;
+        t.dodgeChancePercent = 25;
+        t.punishChancePercent = 30;
+        t.damagePercent = 70;
+        t.comboMaxHpPercent = 15;
+        t.comboMaxSkills = 2;
+    }
+    else if (cfg.pvpDifficulty >= PVP_BOT_HARD)
+    {
+        t.reactionMs = 280;
+        t.dodgeChancePercent = 75;
+        t.punishChancePercent = 85;
+        t.damagePercent = 100;
+        t.comboMaxHpPercent = 35;
+        t.comboMaxSkills = 4;
+    }
+
+    if (cfg.pvpReactionMs >= 0)          t.reactionMs = ClampInt(cfg.pvpReactionMs, PVP_MIN_REACTION_MS, 2000);
+    if (cfg.pvpDodgeChancePercent >= 0)  t.dodgeChancePercent = ClampInt(cfg.pvpDodgeChancePercent, 0, 100);
+    if (cfg.pvpPunishChancePercent >= 0) t.punishChancePercent = ClampInt(cfg.pvpPunishChancePercent, 0, 100);
+    if (cfg.pvpBotDamagePercent >= 0)    t.damagePercent = ClampInt(cfg.pvpBotDamagePercent, 1, 300);
+    if (cfg.pvpComboMaxHpPercent >= 0)   t.comboMaxHpPercent = ClampInt(cfg.pvpComboMaxHpPercent, 5, 100);
+    if (cfg.pvpComboMaxSkills >= 0)      t.comboMaxSkills = ClampInt(cfg.pvpComboMaxSkills, 1, 20);
+    return t;
+}
+
+int ComputePvPReactionMs(int reactionMs, float roll01, float scale) noexcept
+{
+    const float ms = static_cast<float>(reactionMs) * (0.75f + ClampFloat(roll01, 0.f, 1.f) * 0.6f) * scale;
+    return ClampInt(static_cast<int>(ms), PVP_MIN_REACTION_MS, 3000);
+}
+
+void UpdatePvPCombo(PvPComboBudget& b, float hpRatio, bool helpless, uint32_t nowMs, uint32_t backOffMs, const PvPBotTuning& tuning) noexcept
+{
+    const uint32_t comboGapMs = 900;      // Free for this long: the next hit starts a new combo
+    const uint32_t lastSkillMs = 700;     // Time for the last allowed skill to land
+
+    if (b.backingOff)
+    {
+        if (static_cast<int32_t>(nowMs - b.backOffEndMs) < 0)
+            return;
+        b.backingOff = false;
+        b.freeHp = hpRatio;
+    }
+
+    if (!b.active)
+    {
+        if (!helpless)
+        {
+            b.freeHp = hpRatio;
+            return;
+        }
+        // The hit that started the combo counts as well
+        b.active = true;
+        b.startHp = (b.freeHp > hpRatio) ? b.freeHp : hpRatio;
+        b.skills = 0;
+        b.bigSkills = 0;
+        b.lastActiveMs = nowMs;
+        b.lastSkillMs = nowMs;
+    }
+
+    if (helpless)
+    {
+        b.lastActiveMs = nowMs;
+    }
+    else if (nowMs - b.lastActiveMs > comboGapMs)
+    {
+        b.active = false;
+        b.freeHp = hpRatio;
+        return;
+    }
+
+    const float loss = b.startHp - hpRatio;
+    if (loss > b.worstLoss)
+        b.worstLoss = loss;
+    if (loss * 100.f >= static_cast<float>(tuning.comboMaxHpPercent) ||
+        (b.skills >= tuning.comboMaxSkills && nowMs - b.lastSkillMs >= lastSkillMs))
+    {
+        b.active = false;
+        b.backingOff = true;
+        b.backOffEndMs = nowMs + backOffMs;
+    }
+}
+
+void NotePvPComboSkill(PvPComboBudget& b, bool onOpening, bool bigSkill, float hpRatio, uint32_t nowMs) noexcept
+{
+    if (b.backingOff)
+        return;
+    if (!b.active)
+    {
+        // A big skill always opens a budget, or a second one could follow in the same combo
+        if (!onOpening && !bigSkill)
+            return;
+        b.active = true;
+        b.startHp = hpRatio;
+        b.skills = 0;
+        b.bigSkills = 0;
+    }
+    ++b.skills;
+    if (bigSkill)
+        ++b.bigSkills;
+    b.lastActiveMs = nowMs;
+    b.lastSkillMs = nowMs;
+}
+
+bool CanContinuePvPCombo(const PvPComboBudget& b, float hpRatio, const PvPBotTuning& tuning) noexcept
+{
+    if (b.backingOff)
+        return false;
+    return !b.active || (b.skills < tuning.comboMaxSkills &&
+        (b.startHp - hpRatio) * 100.f < static_cast<float>(tuning.comboMaxHpPercent));
+}
+
+int ComputePvPHabitBonus(int repeats) noexcept
+{
+    return ClampInt((repeats - 1) * 8, 0, 25);
+}
+
+float StepPvPPressure(float pressure, float hpLostRatio, float hpRatio, int closeEnemies, float deltaSec) noexcept
+{
+    const float crowd = (closeEnemies > 1) ? static_cast<float>(closeEnemies - 1) * 0.12f : 0.f;
+    const float base = ClampFloat((1.f - hpRatio) * 0.35f + crowd, 0.f, 0.6f);
+    float p = pressure + ((hpLostRatio > 0.f) ? hpLostRatio * 1.5f : 0.f);
+    if (p > base)
+        p = (p - 0.15f * deltaSec > base) ? p - 0.15f * deltaSec : base;
+    else
+        p = (p + 0.5f * deltaSec < base) ? p + 0.5f * deltaSec : base;
+    return ClampFloat(p, 0.f, 1.f);
+}
+
+PlayerBotsConfig MakePvPBuildConfig(const PlayerBotsConfig& cfg)
+{
+    PlayerBotsConfig out = cfg;
+    out.syncLevelToPlayer       = true;
+    out.levelOffset             = 0;
+    out.minBotLevel             = 1;
+    out.maxBotLevel             = IRINE_LEVEL_CAP;
+    out.gearSyncMode            = GEAR_SYNC_MATCH_PLAYER;
+    out.gearQualityOffset       = 0;
+    out.minGearRank             = 0;
+    out.maxGearRank             = 5;
+    out.matchPlayerEnchant      = true;
+    out.enchantOffset           = 0;
+    out.maxEnchantLevel         = 15;
+    out.matchPlayerPotentials   = true;
+    out.fullBotGear             = false;
+    out.fullBotCostume          = false;
+    out.fullBotCrests           = false;
+    out.equipBotWellsprings     = false;
+    out.matchPlayerCashCostumes = true;
+    out.matchPlayerGlyphs       = true;
+    // Learn skills at the player's own investment level, with one skill per exclusive pair
+    out.learnAllClassSkills     = false;
+    out.syncSkillsToLevel       = true;
+    out.respectSkillPrerequisites = true;
+    out.skillPowerPercent       = 0;
+    out.strictPlayerMatch       = true;
+    return out;
+}
+
+BotSurvivalRules ResolveSurvivalRules(const PlayerBotsConfig& cfg, bool isPvPRoom) noexcept
+{
+    BotSurvivalRules rules;
+    if (!isPvPRoom)
+    {
+        rules.immortal    = cfg.botImmortal;
+        rules.unlimitedHP = cfg.botUnlimitedHP;
+        rules.unlimitedMP = cfg.botUnlimitedMP;
+    }
+    return rules;
 }
 
 uint32_t ApplyCombatStrategyModifiers(uint32_t currentMask, const std::string& expr, std::string* pOutUnknown)
@@ -447,6 +654,16 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.smartDodgeAllFoes        = (ReadIniInt(L"CombatAI", L"SmartDodgeAllFoes", 1, path) != 0);
     m_config.allowBotChatCommands     = (ReadIniInt(L"CombatAI", L"AllowBotChatCommands", 1, path) != 0);
     m_config.enableTacticalCallouts   = (ReadIniInt(L"CombatAI", L"EnableTacticalCallouts", 1, path) != 0);
+
+    // [PvP]
+    m_config.enablePvPBots          = (ReadIniInt(L"PvP", L"EnablePvPBots", 1, path) != 0);
+    m_config.pvpDifficulty          = ClampInt(ReadIniSignedInt(L"PvP", L"Difficulty", PVP_BOT_NORMAL, path), PVP_BOT_EASY, PVP_BOT_HARD);
+    m_config.pvpReactionMs          = ClampInt(ReadIniSignedInt(L"PvP", L"ReactionMs", -1, path), -1, 2000);
+    m_config.pvpDodgeChancePercent  = ClampInt(ReadIniSignedInt(L"PvP", L"DodgeChancePercent", -1, path), -1, 100);
+    m_config.pvpPunishChancePercent = ClampInt(ReadIniSignedInt(L"PvP", L"PunishChancePercent", -1, path), -1, 100);
+    m_config.pvpBotDamagePercent    = ClampInt(ReadIniSignedInt(L"PvP", L"BotDamagePercent", -1, path), -1, 300);
+    m_config.pvpComboMaxHpPercent   = ClampInt(ReadIniSignedInt(L"PvP", L"ComboMaxHpPercent", -1, path), -1, 100);
+    m_config.pvpComboMaxSkills      = ClampInt(ReadIniSignedInt(L"PvP", L"ComboMaxSkills", -1, path), -1, 20);
 
     return true;
 }

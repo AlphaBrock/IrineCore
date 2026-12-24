@@ -22,6 +22,7 @@
 #include "DnGameTask.h"
 #include "DNUserSession.h"
 #include "DnPartyTask.h"
+#include "PvPGameMode.h"
 #include "DnWorldGateStruct.h"
 #include "EtWorldEventArea.h"
 #include "MAMovementBase.h"
@@ -704,6 +705,15 @@ void CDnAIBotController::OnDamaged( DnActorHandle hHitter, INT64 nDamage )
 	if( m_nPendingCastSkillID > 0 && m_pActor->IsHit() )
 		m_nPendingCastSkillID = 0;
 
+	if( hHitter && hHitter != m_pActor->GetActorHandle() )
+	{
+		m_PvP.hLastAttacker = hHitter;
+		m_PvP.dwLastAttackedTick = timeGetTime();
+		m_PvPMemory.fPendingLoss += fDmgRatio;
+		if( m_PvPMemory.nCastSkillID > 0 && m_pActor->IsHit() )
+			ResolvePvPCast( false, true );
+	}
+
 	if( hHitter && hHitter->IsMonsterActor() )
 		ObserveBossHitOnActor( hHitter.GetPointer(), m_pActor, nDamage );
 }
@@ -711,6 +721,9 @@ void CDnAIBotController::OnDamaged( DnActorHandle hHitter, INT64 nDamage )
 void CDnAIBotController::ObserveBossHitOnActor( CDnActor* pHitter, CDnActor* pVictim, INT64 nDamage )
 {
 	if( !pHitter || !pVictim || !pHitter->IsMonsterActor() || nDamage <= 0 )
+		return;
+	// Player summons in PvP must not teach dungeon bots anything
+	if( pVictim->GetGameRoom() && pVictim->GetGameRoom()->bIsPvPRoom() )
 		return;
 
 	CDnMonsterActor* pMon = static_cast<CDnMonsterActor*>( pHitter );
@@ -780,6 +793,9 @@ float CDnAIBotController::GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* p
 		return 1.f;
 
 	CDNGameRoom* pRoom = static_cast<CDnPlayerActor*>( pOwner )->GetGameRoom();
+	// PvP rooms have their own bot damage percent
+	if( pRoom && pRoom->bIsPvPRoom() )
+		return 1.f;
 	CDnGameTask* pGameTask = pRoom ? pRoom->GetGameTask() : NULL;
 	const int nDifficulty = pGameTask ? (int)pGameTask->GetStageDifficulty() : -1;
 	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
@@ -815,6 +831,10 @@ void CDnAIBotController::OnAttackHitTarget( DnActorHandle hTarget, bool bFromPro
 		m_bPendingCastHit = true;
 		++m_nPendingCastHitCount;
 	}
+	m_PvPMemory.fSinceHitSec = 0.f;
+	m_PvPMemory.dwLastHitUID = hTarget->GetUniqueID();
+	if( m_PvPMemory.nCastSkillID > 0 )
+		ResolvePvPCast( true, false );
 }
 
 void CDnAIBotController::FinalizePendingSkillOutcome( bool bForce )
@@ -872,27 +892,34 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		return;
 
 	const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	const bool bPvPRoom = m_pActor->GetGameRoom()->bIsPvPRoom();
+	const Irine::Modules::BotSurvivalRules botRules = Irine::Modules::BotStrategyUtil::ResolveSurvivalRules( botCfg, bPvPRoom );
 	if( m_pActor->IsDie() )
 	{
-		if( botCfg.botImmortal )
+		m_PvP.bActive = false;
+		if( botRules.immortal )
 		{
-			INT64 nRestoreHP = ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : 1;
-			INT64 nRestoreSP = ( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
+			INT64 nRestoreHP = ( botRules.unlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : 1;
+			INT64 nRestoreSP = ( botRules.unlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
 			m_pActor->CmdRefreshHPSP( nRestoreHP, nRestoreSP );
 		}
 		else
 		{
 			CancelSprintPassiveIfActive( false );
+			// The losing team of a round match is dead when the match ends
+			CPvPGameMode* pPvPMode = bPvPRoom ? m_pActor->GetGameRoom()->GetPvPGameMode() : NULL;
+			if( pPvPMode && pPvPMode->CPvPGameMode::bIsFinishFlag() )
+				LogPvPMatch();
 			return;
 		}
 	}
 
 	// Enforce configurable unlimited HP / MP from Player-Bots.ini
-	if( ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 && m_pActor->GetHP() < m_pActor->GetMaxHP() ) ||
-		( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 && m_pActor->GetSP() < m_pActor->GetMaxSP() ) )
+	if( ( botRules.unlimitedHP && m_pActor->GetMaxHP() > 0 && m_pActor->GetHP() < m_pActor->GetMaxHP() ) ||
+		( botRules.unlimitedMP && m_pActor->GetMaxSP() > 0 && m_pActor->GetSP() < m_pActor->GetMaxSP() ) )
 	{
-		INT64 nTargetHP = ( botCfg.botUnlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : m_pActor->GetHP();
-		INT64 nTargetSP = ( botCfg.botUnlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
+		INT64 nTargetHP = ( botRules.unlimitedHP && m_pActor->GetMaxHP() > 0 ) ? m_pActor->GetMaxHP() : m_pActor->GetHP();
+		INT64 nTargetSP = ( botRules.unlimitedMP && m_pActor->GetMaxSP() > 0 ) ? m_pActor->GetMaxSP() : m_pActor->GetSP();
 		m_pActor->CmdRefreshHPSP( nTargetHP, nTargetSP );
 	}
 
@@ -966,6 +993,13 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	{
 		m_fPendingCastTimer = ( m_fPendingCastTimer > fDelta ) ? ( m_fPendingCastTimer - fDelta ) : 0.f;
 		FinalizePendingSkillOutcome( false );
+	}
+
+	// PvP rooms use their own decision loop; everything below is dungeon party behaviour
+	if( bPvPRoom )
+	{
+		ProcessPvP( LocalTime, fDelta );
+		return;
 	}
 
 	// 1. Human-like Air / Knockdown recovery (Aerial Evasion & Wake-Up) runs immediately even while hit!
@@ -1133,6 +1167,11 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	UpdateMovementAndPositioning( fDelta, bWantsToMove );
 
 	// 11. Real Stuck Detection & Obstacle-Bypass Recovery
+	UpdateStuckDetection( bWantsToMove, fDelta );
+}
+
+void CDnAIBotController::UpdateStuckDetection( bool bWantsToMove, float fDelta )
+{
 	m_fStuckCheckTimer += fDelta;
 	if( m_fStuckCheckTimer >= 0.35f )
 	{
@@ -1936,6 +1975,10 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 				HitStruct* pHit = static_cast<HitStruct*>( itHit->second[i]->GetData() );
 				if( !pHit ) continue;
 
+				if( q == 0 && !prof.bHasHitSignal && !prof.bHasProjectile )
+					prof.fFirstHitSec = (float)itHit->second[i]->GetStartFrame() / fFPS;
+				if( pHit->nStateCondition != 0 )
+					prof.bCanHitDown = true;
 				prof.bHasHitSignal = true;
 				float fOffsetZ = ( pHit->vOffset ) ? pHit->vOffset->z : 0.f;
 				float fReach = fOffsetZ + pHit->fDistanceMax + ( pHit->bIncludeWeaponLength ? fWeaponLen : 0.f ) + fLocalForwardDash;
@@ -1970,6 +2013,8 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 				ProjectileStruct* pProj = static_cast<ProjectileStruct*>( itProj->second[i]->GetData() );
 				if( !pProj ) continue;
 
+				if( q == 0 && !prof.bHasHitSignal && !prof.bHasProjectile )
+					prof.fFirstHitSec = (float)itProj->second[i]->GetStartFrame() / fFPS;
 				prof.bHasProjectile = true;
 				fTotalDmgProb += 1.25f;
 
@@ -2562,6 +2607,8 @@ void CDnAIBotController::MaybeSendTacticalCallout( const WCHAR* wszMsg, float fR
 		return;
 
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	if( pRoom->bIsPvPRoom() )
+		return;		// Would tell the other team what the bots are doing
 	DWORD dwNow = timeGetTime();
 	DWORD dwCooldownMs = (DWORD)( fRoomCooldownSec * 1000.f );
 	if( !CTacticalLearningMemory::Get().TryClaimRoomCalloutSlot( pRoom->GetRoomID(), dwNow, dwCooldownMs ) )

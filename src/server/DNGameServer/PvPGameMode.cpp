@@ -150,6 +150,11 @@ void CPvPGameMode::OnDie( DnActorHandle hActor, DnActorHandle hHitter )
 	// ScoreSystem
 	m_pScoreSystem->OnDie( hActor, hHitter );
 	_OnKillPlayer( hHitter );
+
+	// Bot matches never advance missions
+	if( m_pGameRoom->bIsPvPBotRoom() )
+		return;
+
 	// Mission Event
 	if( hActor && hActor->IsPlayerActor() && hHitter && hHitter->IsPlayerActor() )
 	{
@@ -743,7 +748,8 @@ void CPvPGameMode::_FinishGameMode( CDNUserSession* pGameSession, PvPCommon::Fin
 		if( hActor )
 			hActor->CDnActor::AddStateBlow( STATE_BLOW::BLOW_099, NULL, -1, "-1" );
 
-		if( Reason == PvPCommon::FinishReason::LadderNoGame )
+		// Bot matches show the result screen but give no XP, record, or mission progress.
+		if( Reason == PvPCommon::FinishReason::LadderNoGame || GetGameRoom()->bIsPvPBotRoom() )
 		{
 			static_cast<CPvPScoreSystem*>(m_pScoreSystem)->PushQueryCharacterDBID( pGameSession->GetCharacterDBID() );
 			SendFinishGameMode( pGameSession );

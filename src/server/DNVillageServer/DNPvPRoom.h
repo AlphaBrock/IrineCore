@@ -42,6 +42,9 @@ public:
 	UINT			GetMaxUser(){ return m_uiMaxUser; }
 	UINT			GetCurUser(){ return static_cast<UINT>(m_mUserInfo.size()); }
 	UINT			GetObserverUser();
+	// Counts non-observer members the way the start condition does: ready (or captain) per team, and not ready yet
+	void			GetStartMemberCount( UINT& uiReadyTeamA, UINT& uiReadyTeamB, UINT& uiNotReady ) const;
+	bool			bIsRandomTeam() const { return ( m_unRoomOptionBit&PvPCommon::RoomOption::RandomTeam ) ? true : false; }
 	UINT			GetGameMode(){ return m_uiGameMode; }
 	UINT			GetGameModeTableID(){ return m_uiGameModeTableID; }
 	const WCHAR*	GetRoomName(){ return m_wstrRoomName.c_str(); }

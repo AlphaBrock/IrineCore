@@ -332,6 +332,27 @@ UINT CDNPvPRoom::GetObserverUser()
 	return uiCount;
 }
 
+void CDNPvPRoom::GetStartMemberCount( UINT& uiReadyTeamA, UINT& uiReadyTeamB, UINT& uiNotReady ) const
+{
+	uiReadyTeamA = 0;
+	uiReadyTeamB = 0;
+	uiNotReady = 0;
+
+	for( std::map<UINT,SPvPUserInfo>::const_iterator itor=m_mUserInfo.begin() ; itor!=m_mUserInfo.end() ; ++itor )
+	{
+		const SPvPUserInfo& UserInfo = (*itor).second;
+		if( UserInfo.usTeam == PvPCommon::Team::Observer )
+			continue;
+
+		if( ( UserInfo.uiUserState&( PvPCommon::UserState::Captain|PvPCommon::UserState::Ready ) ) == 0 )
+			++uiNotReady;
+		else if( UserInfo.usTeam == PvPCommon::Team::A )
+			++uiReadyTeamA;
+		else if( UserInfo.usTeam == PvPCommon::Team::B )
+			++uiReadyTeamB;
+	}
+}
+
 WCHAR* CDNPvPRoom::MakeRoomInfoList( CDNUserSendManager* pUserSendManager, PvPCommon::RoomInfoList* pDest, int iCountOffset, WCHAR* pwOffset )
 {
 	pDest->uiPvPIndex[iCountOffset]			= m_uiIndex;

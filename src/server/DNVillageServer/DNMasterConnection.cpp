@@ -43,6 +43,9 @@
 #include "DNPrivateChatChannel.h"
 #endif
 #include "DNMissionSystem.h"
+#ifdef IRINE_MOD_PLAYER_BOTS
+#include "DnPvPBotStartGate.h"
+#endif
 
 extern TVillageConfig g_Config;
 CDNMasterConnection* g_pMasterConnection = NULL;
@@ -5042,6 +5045,13 @@ void CDNMasterConnection::SendPvPStart( const UINT uiAccountDBID, const CSPVP_ST
 
 #if defined( _FINAL_BUILD )
 	TxPacket.sCSPVP_START.unCheck = PvPCommon::Check::AllCheck;
+#endif
+
+#ifdef IRINE_MOD_PLAYER_BOTS
+	// A short-handed room may start when bots will fill it. The cleared start condition bit travels
+	// through the master server and also marks the room as a bot match on the game server.
+	if( Irine::Modules::ShouldStartPvPRoomWithBots( uiAccountDBID ) )
+		TxPacket.sCSPVP_START.unCheck &= ~PvPCommon::Check::CheckStartConditionTable;
 #endif
 
 	AddSendData( VIMA_PVP_START, 0, reinterpret_cast<char*>(&TxPacket), sizeof(TxPacket) );

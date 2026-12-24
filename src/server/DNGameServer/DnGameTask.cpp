@@ -4648,7 +4648,7 @@ int CDnGameTask::OnRecvChatChatMsg( CDNUserSession * pSession, CSChat *pPacket, 
 				pStruct->pSession->SendChat(pPacket->eType, pPacket->nLen, wszSenderDisplay, wszChatMsg);
 			}
 #ifdef IRINE_MOD_PLAYER_BOTS
-			if( !pSession->bIsAIBot() && GetRoom() && GetRoom()->HasAIBots() &&
+			if( !pSession->bIsAIBot() && GetRoom() && GetRoom()->HasAIBots() && !GetRoom()->bIsPvPRoom() &&
 				( pPacket->eType == CHATTYPE_PARTY || pPacket->eType == CHATTYPE_PARTY_GM ||
 				  pPacket->eType == CHATTYPE_NORMAL || pPacket->eType == CHATTYPE_GM ) )
 			{

@@ -91,5 +91,6 @@ Drop `modules/mod-my-feature/` into `modules/` and re-run CMake — no core file
   Smart Zone-Map NPC & Portal warping (`MapWarpModule.{h,cpp}`, `DnMapWarpVillage.{h,cpp}`, `DnMapWarpGame.{h,cpp}`). Lets players Left-Click any NPC or Portal icon on the current Zone Map (`M`) to warp safely in front of that target while preserving Right-Click auto-walk push-pins, with full server-authoritative collision, navmesh/height, gate-trigger exclusion, combat, and anti-cheat checks.
 - **`modules/Player-Bots`** (`IRINE_MODULE_PLAYER_BOTS`, `IRINE_MOD_PLAYER_BOTS`):
   Autonomous AI party companion bots (`DnAIBotBuildData.{h,cpp}`, `DnAIBotController.{h,cpp}`, `PlayerBotsModule.{h,cpp}`). Summons and controls AI party members on Hard, Master, and Abyss dungeons and Nests while excluding Easy and Normal stages.
+  Also fills short-handed player-made PvP rooms (Round and Respawn, 1v1 to 4v4) with bot opponents and teammates (`DnPvPBotStartGate.{h,cpp}` on the Village server, `DnAIBotPvP.cpp` on the Game server). Difficulty is set under `[PvP]` in `Player-Bots.ini`; bot matches are never recorded or rewarded.
 - **`modules/examples`** (`IRINE_MODULE_EXAMPLES`, `IRINE_MOD_EXAMPLES`):
   Reference template demonstrating `Addmod_<Name>Scripts()` registration and standardized module layout.

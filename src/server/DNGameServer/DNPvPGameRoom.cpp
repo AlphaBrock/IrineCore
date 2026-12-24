@@ -295,6 +295,10 @@ void CDNPvPGameRoom::OnSetPlayState()
 #else
 		g_pMasterConnectionManager->SendPvPRoomSyncOK(m_iWorldID, GetPvPIndex());
 #endif
+
+		// Bots already hold every open seat, so nobody may join a running bot match.
+		if( bIsPvPBotRoom() )
+			g_pMasterConnectionManager->SendPvPCommand( m_iWorldID, PvPCommon::GAMA_Command::NoMoreBreakInto, GetPvPIndex(), GetRoomID() );
 	}
 }
 
@@ -379,6 +383,8 @@ void CDNPvPGameRoom::OnLeaveUser( const UINT uiSessionID )
 			DnActorHandle hActor = pStruct->pSession ? pStruct->pSession->GetActorHandle() : CDnActor::Identity();
 			if( hActor && hActor->GetTeam() == PvPCommon::Team::Observer )
 				bQuery = false;
+			if( bIsPvPBotRoom() )		// Bot matches are never recorded
+				bQuery = false;
 			IScoreSystem* pScoreSystem = m_pPvPGameMode->GetScoreSystem();
 			if( bQuery && pScoreSystem )
 				pScoreSystem->QueryUpdatePvPData( PvPCommon::Team::Max, pStruct->pSession, PvPCommon::QueryUpdatePvPDataType::Disconnect );
@@ -446,6 +452,23 @@ bool CDNPvPGameRoom::bIsLevelRegulation()
 	}
 
 	return false;
+}
+
+bool CDNPvPGameRoom::bIsPvPBotRoom()
+{
+#ifdef IRINE_MOD_PLAYER_BOTS
+	// Only the village start gate of the Player-Bots module clears the start condition bit.
+	// Judge by that marker alone, so the match stays unrewarded even if this server's config differs.
+	if( !m_pPvPGameMode || m_bIsLadderRoom || m_nEventRoomIndex > 0 || bIsGuildWarSystem() )
+		return false;
+#if defined( PRE_WORLDCOMBINE_PVP )
+	if( bIsWorldPvPRoom() )
+		return false;
+#endif
+	return ( m_pPvPGameMode->GetGameModeCheck()&PvPCommon::Check::CheckStartConditionTable ) == 0;
+#else
+	return false;
+#endif
 }
 
 bool CDNPvPGameRoom::InitializePvPGameMode( const MAGAPVP_GAMEMODE* pPacket )

@@ -2571,6 +2571,34 @@ CDnState::ElementEnum CDnActor::CalcHitElementType( bool bUseSkillApplyWeaponEle
 
 // Wrap state-effect-related sections with #pragma region so they can be folded
 // Setting a color for "Collapsible Text" in Visual Studio font options improves readability.
+#ifdef IRINE_MOD_PLAYER_BOTS
+namespace
+{
+	Irine::Modules::BotSurvivalRules GetAIBotSurvivalRules( CDnPlayerActor* pBot )
+	{
+		CDNGameRoom* pRoom = pBot ? pBot->GetGameRoom() : NULL;
+		return Irine::Modules::BotStrategyUtil::ResolveSurvivalRules(
+			Irine::Modules::PlayerBotsModule::GetActiveConfig(), pRoom && pRoom->bIsPvPRoom() );
+	}
+
+	// Difficulty damage multiplier for hits made by a PvP bot or its summons. 1 for everything else.
+	float GetPvPBotDamageScale( DnActorHandle hHitter )
+	{
+		if( !hHitter )
+			return 1.f;
+		CDNGameRoom* pRoom = hHitter->GetGameRoom();
+		if( !pRoom || !pRoom->bIsPvPBotRoom() )
+			return 1.f;
+		if( hHitter->IsMonsterActor() )
+			hHitter = static_cast<CDnMonsterActor*>( hHitter.GetPointer() )->GetSummonerPlayerActor();
+		if( !hHitter || !hHitter->IsPlayerActor() || !static_cast<CDnPlayerActor*>( hHitter.GetPointer() )->IsAIBotActor() )
+			return 1.f;
+		return (float)Irine::Modules::BotStrategyUtil::ResolvePvPTuning(
+			Irine::Modules::PlayerBotsModule::GetActiveConfig() ).damagePercent / 100.f;
+	}
+}
+#endif
+
 float CDnActor::PreCalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam, const float fDefenseRate/*=1.f*/, float fStateEffectAttackM /*= -1.0f */ )
 {
 	float fResult = 0.f;
@@ -3491,6 +3519,9 @@ float CDnActor::PreCalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam, cons
 #endif
 #pragma endregion
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	fResult *= GetPvPBotDamageScale( hHitter );
+#endif
 
 	if( fResult < 0.f ) 
 		fResult = 0.f;
@@ -3513,14 +3544,14 @@ float CDnActor::CalcDamage( CDnDamageBase *pHitter, SHitParam &HitParam )
 		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
 		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
 		{
-			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
-			if( botCfg.botUnlimitedHP )
+			const Irine::Modules::BotSurvivalRules botRules = GetAIBotSurvivalRules( pPlayerActor );
+			if( botRules.unlimitedHP )
 			{
 				if( m_nMaxHP > 0 && m_nHP < m_nMaxHP )
 					SetHP( m_nMaxHP );
 				return 0.f;
 			}
-			if( botCfg.botImmortal && (INT64)( m_nHP - fResult ) <= 0 )
+			if( botRules.immortal && (INT64)( m_nHP - fResult ) <= 0 )
 			{
 				float fClamped = ( m_nHP > 1 ) ? (float)( m_nHP - 1 ) : 0.f;
 				SetHP( 1 );
@@ -3583,11 +3614,11 @@ void CDnActor::Die( DnActorHandle hHitter )
 		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
 		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
 		{
-			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
-			if( botCfg.botImmortal )
+			const Irine::Modules::BotSurvivalRules botRules = GetAIBotSurvivalRules( pPlayerActor );
+			if( botRules.immortal )
 			{
-				INT64 nRestoreHP = ( botCfg.botUnlimitedHP && m_nMaxHP > 0 ) ? m_nMaxHP : 1;
-				INT64 nRestoreSP = ( botCfg.botUnlimitedMP && m_nMaxSP > 0 ) ? m_nMaxSP : m_nSP;
+				INT64 nRestoreHP = ( botRules.unlimitedHP && m_nMaxHP > 0 ) ? m_nMaxHP : 1;
+				INT64 nRestoreSP = ( botRules.unlimitedMP && m_nMaxSP > 0 ) ? m_nMaxSP : m_nSP;
 				CmdRefreshHPSP( nRestoreHP, nRestoreSP );
 				return;
 			}
@@ -6906,8 +6937,7 @@ void CDnActor::UseMP( int iMPDelta )
 		CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
 		if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
 		{
-			const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
-			if( botCfg.botUnlimitedMP )
+			if( GetAIBotSurvivalRules( pPlayerActor ).unlimitedMP )
 			{
 				if( m_nMaxSP > 0 && GetSP() < m_nMaxSP )
 					SetSP( m_nMaxSP );
@@ -6936,15 +6966,15 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 			CDnPlayerActor* pPlayerActor = static_cast<CDnPlayerActor*>( this );
 			if( pPlayerActor && pPlayerActor->GetUserSession() && pPlayerActor->GetUserSession()->bIsAIBot() )
 			{
-				const Irine::Modules::PlayerBotsConfig& botCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
-				if( botCfg.botUnlimitedHP )
+				const Irine::Modules::BotSurvivalRules botRules = GetAIBotSurvivalRules( pPlayerActor );
+				if( botRules.unlimitedHP )
 				{
 					if( m_nMaxHP > 0 && GetHP() < m_nMaxHP )
 						SetHP( m_nMaxHP );
 					return;
 				}
-				bAIBotUnlimitedMP = botCfg.botUnlimitedMP;
-				bAIBotImmortal = botCfg.botImmortal;
+				bAIBotUnlimitedMP = botRules.unlimitedMP;
+				bAIBotImmortal = botRules.immortal;
 			}
 		}
 #endif
@@ -6959,6 +6989,17 @@ void CDnActor::RequestDamageFromStateBlow( DnBlowHandle hFromBlow, int iDamage, 
 			hBlowUser = hFromBlow->GetParentSkillInfo()->hSkillUser;
 		if( !bAlreadyScaled && fDamage >= 1.f && hBlowUser )
 			fDamage = max( 1.f, fDamage * CDnAIBotController::GetOutgoingDamageScale( hBlowUser.GetPointer(), this ) );
+
+		// Shock, bleed and curse read the caster's attack power directly. The other damaging effects
+		// derive from PreCalcDamage or the last hit, where the PvP bot scale is already included,
+		// or are small fixed values from the skill table.
+		const int nDamageBlowIndex = hFromBlow->GetBlowIndex();
+		if( nDamageBlowIndex == STATE_BLOW::BLOW_043 || nDamageBlowIndex == STATE_BLOW::BLOW_157 || nDamageBlowIndex == STATE_BLOW::BLOW_244 )
+		{
+			const CDnSkill::SkillInfo* pDamageSkillInfo = hFromBlow->GetParentSkillInfo();
+			if( pDamageSkillInfo )
+				fDamage *= GetPvPBotDamageScale( pDamageSkillInfo->hSkillUser );
+		}
 #endif
 		if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_143 ) )
 		{

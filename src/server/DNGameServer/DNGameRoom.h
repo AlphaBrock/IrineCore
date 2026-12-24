@@ -439,6 +439,7 @@ public:
 	int ResolveTargetMapIndex( int nMapIdx, int nGateIdx, int nGateSelect, bool bDirectConnect );
 	int GetTargetMapAIBotCount( int nTargetMapIdx, bool bContinueStage, int nCurrentBots, TDUNGEONDIFFICULTY StageDifficulty );
 	bool EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TDUNGEONDIFFICULTY StageDifficulty );
+	bool FillPvPRoomWithAIBots( int nMapIdx );
 	void DespawnAndRemoveAIBots( bool bNotifyClients );
 #else
 	bool HasAIBots() { return false; }
@@ -849,6 +850,7 @@ public:
 	virtual void			UpdateCharacterName(MAChangeCharacterName* pPacket) {}
 	virtual bool			bIsDLRoom(){ return false; }
 	virtual bool			bIsLevelRegulation(){ return false; }
+	virtual bool			bIsPvPBotRoom(){ return false; }		// PvP match that was started short-handed and filled with AI bots
 
 	void					SendBreakIntoUser( CDNUserSession* pBreakIntoSession );
 	void					SendHPSP( CDNUserSession* pBreakIntoSession );

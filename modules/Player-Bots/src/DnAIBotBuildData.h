@@ -5,6 +5,14 @@
 class CDNUserSession;
 class CDNGameRoom;
 
+namespace Irine
+{
+	namespace Modules
+	{
+		struct PlayerBotsConfig;
+	}
+}
+
 namespace AIBot
 {
 	enum class RoleType
@@ -47,6 +55,13 @@ namespace AIBot
 		int   nTalismanCount;
 		int   nMaxTalismanRank;
 		float fSkillRankRatio;
+		// Exact build, used when cfg.strictPlayerMatch is set
+		unsigned int uOptionSlotMask;		// EQUIP_* slots whose item has an option / a potential
+		unsigned int uPotentialSlotMask;
+		unsigned int uCashSlotMask;			// CASHEQUIP_* slots in use
+		int   nMaxCashRank;
+		float fAvgGlyphRank;
+		int   nGlyphOptionCount;
 
 		HumanBuildProfile()
 			: nLevel( 1 )
@@ -67,6 +82,12 @@ namespace AIBot
 			, nTalismanCount( 0 )
 			, nMaxTalismanRank( 2 )
 			, fSkillRankRatio( 0.85f )
+			, uOptionSlotMask( 0 )
+			, uPotentialSlotMask( 0 )
+			, uCashSlotMask( 0 )
+			, nMaxCashRank( 0 )
+			, fAvgGlyphRank( 0.f )
+			, nGlyphOptionCount( 0 )
 		{}
 	};
 
@@ -75,6 +96,9 @@ namespace AIBot
 
 	void AnalyzeHumanBuildProfile( CDNUserSession* pHuman, HumanBuildProfile& outProfile );
 	void SelectSquadSpecs( BYTE cHumanJobID, int nBotCount, int nTargetLevel, std::vector<const BotJobSpec*>& outSpecs );
+	// PvP: random distinct classes, at most one healer per team and none in a 1v1
+	void SelectPvPSpecs( int nBotsTeamA, int nBotsTeamB, int nPerTeam, int nJobTier, unsigned int uSeed, std::vector<const BotJobSpec*>& outTeamA, std::vector<const BotJobSpec*>& outTeamB );
 	bool PopulateBotSession( CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, const HumanBuildProfile& humanProfile );
+	bool PopulateBotSession( CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, const HumanBuildProfile& humanProfile, const Irine::Modules::PlayerBotsConfig& cfg );
 	bool PopulateBotSession( CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, int nTargetLevel = 60 );
 }

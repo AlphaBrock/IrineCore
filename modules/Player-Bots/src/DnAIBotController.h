@@ -26,6 +26,7 @@ public:
 	// Live combat & learning feedback hooks from CDnPlayerActor / CDnGameTask
 	void OnDamaged( DnActorHandle hHitter, INT64 nDamage );
 	void OnAttackHitTarget( DnActorHandle hTarget, bool bFromProjectile );
+	void OnPvPDamageDealt( INT64 nDamage ) { m_PvPMemory.nDamageDealt += nDamage; }
 	static void ObserveBossHitOnActor( CDnActor* pHitter, CDnActor* pVictim, INT64 nDamage );
 	static void ObserveHumanAttackTarget( CDNGameRoom* pRoom, DnActorHandle hTarget );
 	static bool HandlePartyChatCommand( CDNGameRoom* pRoom, CDNUserSession* pSender, const WCHAR* wszMsg );
@@ -138,6 +139,8 @@ private:
 		float fMaxVerticalReach;
 		float fDashDistance;
 		float fTotalDamageProb;
+		float fFirstHitSec;
+		bool bCanHitDown;
 		bool bHasHitSignal;
 		bool bHasProjectile;
 		bool bHasIFrame;
@@ -159,6 +162,8 @@ private:
 			, fMaxVerticalReach( 140.f )
 			, fDashDistance( 0.f )
 			, fTotalDamageProb( 1.0f )
+			, fFirstHitSec( 0.40f )
+			, bCanHitDown( false )
 			, bHasHitSignal( false )
 			, bHasProjectile( false )
 			, bHasIFrame( false )
@@ -238,6 +243,99 @@ private:
 			, bSelfInCriticalHp( false )
 		{}
 	};
+
+	// ---- PvP (DnAIBotPvP.cpp) ----
+
+	// What a bot has read about one enemy player. A new action is only acted on after the reaction
+	// delay, and only when the difficulty rolls for that action succeeded.
+	struct PvPEnemyRead
+	{
+		int nActionIndex;
+		float fLastFrame;
+		float fSeenSec;
+		float fReactSec;
+		bool bWillDodge;
+		bool bWillPunish;
+		bool bSpendTumble;
+		bool bAttacking;	// A hit or projectile of the current action is still to come
+		bool bRecovering;	// The attack is over but the animation still locks the player
+		float fRecoverSec;	// Time left in that animation
+		bool bHelpless;		// Staggered, stunned, airborne or on the ground
+		float fHelplessSec;
+		float fHelplessReactSec;
+		float fIdleSec;			// Neither attacking nor helpless for this long
+		float fSinceTumbleSec;	// Its dodge is probably not ready again yet
+		BossThreatInfo Threat;
+
+		PvPEnemyRead()
+			: nActionIndex( -1 ), fLastFrame( 0.f ), fSeenSec( 0.f ), fReactSec( 0.f )
+			, bWillDodge( false ), bWillPunish( false ), bSpendTumble( false )
+			, bAttacking( false ), bRecovering( false ), fRecoverSec( 0.f ), bHelpless( false )
+			, fHelplessSec( 0.f ), fHelplessReactSec( 0.f ), fIdleSec( 0.f ), fSinceTumbleSec( 99.f )
+		{}
+	};
+
+	enum PvPOpportunity
+	{
+		PvPOpp_Neutral = 0,
+		PvPOpp_Danger,		// Target is mid-attack and we noticed: do not trade
+		PvPOpp_Punish,		// Target whiffed or is recovering
+		PvPOpp_Combo,		// Target cannot act
+	};
+
+	struct PvPState
+	{
+		bool bActive;
+		unsigned int uSeed;
+		std::map<DWORD, PvPEnemyRead> mapReads;
+		EtVector3 vEvadeDest;
+		float fEvadeTimer;
+		float fNeutralTimer;	// Footwork pause between neutral attacks
+		float fSupportTimer;
+		float fDisabledSec;
+		bool bWillRecover;
+		DnActorHandle hLastAttacker;
+		DWORD dwLastAttackedTick;
+		DnActorHandle hAlly;	// Nearest living teammate
+		bool bHoldOuter;		// Two teammates already attack this player: circle further out
+		float fFeintTimer;		// > 0 while stepping in to bait an attack
+		float fFeintCooldown;
+
+		PvPState()
+			: bActive( false ), uSeed( 0 ), vEvadeDest( 0.f, 0.f, 0.f ), fEvadeTimer( 0.f ), fNeutralTimer( 0.f )
+			, fSupportTimer( 0.f ), fDisabledSec( 0.f ), bWillRecover( false ), dwLastAttackedTick( 0 )
+			, bHoldOuter( false ), fFeintTimer( 0.f ), fFeintCooldown( 0.f )
+		{}
+	};
+
+	// Learned during one match; unlike PvPState it survives deaths and rounds
+	struct PvPMemory
+	{
+		bool bStyleChosen;
+		float fPauseScale;		// Fighting style: pause between attacks and preferred extra distance
+		float fExtraRange;
+		float fPressure;
+		float fPendingLoss;		// HP share lost since the last pressure update
+		std::map<DWORD, std::vector<int>> mapHabits;	// Latest attack actions of each opponent
+		std::map<int, float> mapSkillTrust;				// -1 .. 1 per own skill
+		int nCastSkillID;
+		float fCastTimer;
+		float fSinceHitSec;		// Time since an own attack landed, and on whom
+		DWORD dwLastHitUID;
+		bool bLogged;
+		INT64 nDamageDealt;
+		int nDodges;
+		int nPunishes;
+
+		PvPMemory()
+			: bStyleChosen( false ), fPauseScale( 1.f ), fExtraRange( 0.f ), fPressure( 0.f ), fPendingLoss( 0.f )
+			, nCastSkillID( 0 ), fCastTimer( 0.f ), fSinceHitSec( 99.f ), dwLastHitUID( 0 )
+			, bLogged( false ), nDamageDealt( 0 ), nDodges( 0 ), nPunishes( 0 )
+		{}
+	};
+
+	PvPState m_PvP;
+	PvPMemory m_PvPMemory;
 
 	CDnPlayerActor* m_pActor;
 	AIBot::RoleType m_Role;
@@ -329,6 +427,26 @@ private:
 	void ScanArenaAndParty( LOCAL_TIME LocalTime );
 	void UpdateMovementAndPositioning( float fDelta, bool& bOutWantsToMove );
 	void UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelta );
+	void UpdateStuckDetection( bool bWantsToMove, float fDelta );
+
+	void ProcessPvP( LOCAL_TIME LocalTime, float fDelta );
+	void ResetPvPState( LOCAL_TIME LocalTime );
+	float PvPRand01();
+	void UpdatePvPMemory( float fDelta );
+	void ResolvePvPCast( bool bHit, bool bCountered );
+	int NotePvPHabit( DWORD dwEnemyUID, int nActionIndex );
+	bool PvPExecutionSlips();
+	void LogPvPMatch();
+	void UpdatePvPReads( float fDelta );
+	void AnalyzePvPThreat( CDnPlayerActor* pEnemy, PvPEnemyRead& read ) const;
+	void ScanPvPArena( LOCAL_TIME LocalTime );
+	const PvPEnemyRead* FindPvPRead( DnActorHandle hEnemy ) const;
+	PvPOpportunity GetPvPOpportunity( const PvPEnemyRead* pRead ) const;
+	bool TryPvPEvade( LOCAL_TIME LocalTime );
+	bool TryPvPEscapeSkill( const EtVector3& vEscapeDir );
+	bool UpdatePvPDecision( LOCAL_TIME LocalTime );
+	bool TryCastPvPSkill( PvPOpportunity eOpp, const PvPEnemyRead* pRead, float fDistToTargetBox, float fVerticalDelta );
+	void UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, bool& bOutWantsToMove );
 
 	void SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe = false, const EtVector3* pCombatFaceTarget = NULL );
 	bool BuildPath( const EtVector3& vStart, const EtVector3& vGoal );

@@ -53,6 +53,16 @@ enum GearSyncModeEnum : int
     GEAR_SYNC_LEVEL_ONLY    = 2,
 };
 
+// Average reaction of professional players; no bot reacts faster, whatever the settings
+constexpr int PVP_MIN_REACTION_MS = 230;
+
+enum PvPBotDifficultyEnum : int
+{
+    PVP_BOT_EASY   = 0,
+    PVP_BOT_NORMAL = 1,
+    PVP_BOT_HARD   = 2,
+};
+
 struct PlayerBotsConfig
 {
     // [PlayerBots]
@@ -135,6 +145,67 @@ struct PlayerBotsConfig
     bool smartDodgeAllFoes        = true; // Reactively dodge telegraphs & attacks from ALL enemies (not only bosses)
     bool allowBotChatCommands     = true;
     bool enableTacticalCallouts   = true;
+
+    // [PvP] - bots that fill short-handed player-made Round / Respawn rooms
+    bool enablePvPBots            = true;
+    int  pvpDifficulty            = PVP_BOT_NORMAL;
+    int  pvpReactionMs            = -1; // -1 = take the value from pvpDifficulty
+    int  pvpDodgeChancePercent    = -1;
+    int  pvpPunishChancePercent   = -1;
+    int  pvpBotDamagePercent      = -1;
+    int  pvpComboMaxHpPercent     = -1;
+    int  pvpComboMaxSkills        = -1;
+
+    // Never read from the .ini. Set by MakePvPBuildConfig: the bot gets costumes, crests and item options
+    // only where the player it is modelled on has them, and options are rolled instead of picked.
+    bool strictPlayerMatch        = false;
+};
+
+// Effective PvP bot behaviour after the difficulty preset and the overrides are merged
+struct PvPBotTuning
+{
+    int reactionMs          = 450;
+    int dodgeChancePercent  = 50;
+    int punishChancePercent = 60;
+    int damagePercent       = 85;
+    int comboMaxHpPercent   = 25; // HP share one opponent may lose in one combo before the bots back off
+    int comboMaxSkills      = 3;  // Skills the whole bot team may use in that combo
+};
+
+// Limits one combo on one opponent. Shared by all bots of a room, so they cannot take turns to keep a player locked.
+struct PvPComboBudget
+{
+    bool     active        = false;
+    bool     backingOff    = false;
+    float    freeHp        = -1.f; // HP ratio when the opponent could last act
+    float    startHp       = 1.f;
+    float    worstLoss     = 0.f;  // Largest HP share lost in one combo, for the match log
+    int      skills        = 0;
+    int      bigSkills     = 0;
+    uint32_t lastActiveMs  = 0;
+    uint32_t lastSkillMs   = 0;
+    uint32_t backOffEndMs  = 0;
+};
+
+// Survivability cheats that apply to a bot in its current room
+struct BotSurvivalRules
+{
+    bool immortal    = false;
+    bool unlimitedHP = false;
+    bool unlimitedMP = false;
+};
+
+// Room snapshot used to decide whether a short-handed PvP room may start with bots
+struct PvPBotStartRequest
+{
+    bool isSupportedMode   = false; // Round or Respawn
+    bool isOrdinaryRoom    = false; // Not an event / guild war / cross-world / ladder room
+    bool isWaiting         = false; // Room has not started yet
+    bool normalStartAllowed = false; // The original start condition already passes
+    int  maxUser           = 0;
+    int  readyTeamA        = 0;
+    int  readyTeamB        = 0;
+    int  notReadyPlayers   = 0;
 };
 
 // Pure helpers shared between GameServer and test suite
@@ -149,6 +220,25 @@ namespace BotStrategyUtil
 
     // Percent applied to bot damage. Difficulty: 0=Easy, 1=Normal, 2=Hard, 3=Master, 4=Abyss
     int ResolveBotDamagePercent(int difficulty, const PlayerBotsConfig& cfg) noexcept;
+
+    // PvP rooms
+    bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept;
+    // Bots needed per team so both teams reach maxUser / 2 (0 when a team is already full)
+    void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, int& outBotsA, int& outBotsB) noexcept;
+    PvPBotTuning ResolvePvPTuning(const PlayerBotsConfig& cfg) noexcept;
+    // One reaction delay. roll01 adds human spread; the result never drops below PVP_MIN_REACTION_MS.
+    int ComputePvPReactionMs(int reactionMs, float roll01, float scale) noexcept;
+    void UpdatePvPCombo(PvPComboBudget& budget, float hpRatio, bool helpless, uint32_t nowMs, uint32_t backOffMs, const PvPBotTuning& tuning) noexcept;
+    // Counts big skills, skills used on an opening, and any skill while a combo is running
+    void NotePvPComboSkill(PvPComboBudget& budget, bool onOpening, bool bigSkill, float hpRatio, uint32_t nowMs) noexcept;
+    bool CanContinuePvPCombo(const PvPComboBudget& budget, float hpRatio, const PvPBotTuning& tuning) noexcept;
+    // Extra dodge / punish chance against an action seen "repeats" times among the opponent's latest attacks
+    int ComputePvPHabitBonus(int repeats) noexcept;
+    // Pressure (0-1) rises with HP lost, low HP and the number of close enemies, and fades in calm moments
+    float StepPvPPressure(float pressure, float hpLostRatio, float hpRatio, int closeEnemies, float deltaSec) noexcept;
+    // Copy of cfg with every power bonus removed so PvP bots only get gear comparable to the room master
+    PlayerBotsConfig MakePvPBuildConfig(const PlayerBotsConfig& cfg);
+    BotSurvivalRules ResolveSurvivalRules(const PlayerBotsConfig& cfg, bool isPvPRoom) noexcept;
 
     // Strategy parser & formatter (+name, -name, name, reset)
     uint32_t ApplyCombatStrategyModifiers(uint32_t currentMask, const std::string& expr, std::string* pOutUnknown = nullptr);

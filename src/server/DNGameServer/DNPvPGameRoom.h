@@ -44,6 +44,7 @@ public:
 	void GetGuildWarInfoByIndex(int nIndex, UINT &nGuildDBID, int &nScore);
 	virtual void OnSendPvPLobby();
 	virtual bool bIsLevelRegulation();
+	virtual bool bIsPvPBotRoom();
 
 	virtual bool InitializePvPGameMode( const MAGAPVP_GAMEMODE* pPacket );
 

@@ -3,6 +3,7 @@
 #include "PlayerBotsModule.h"
 #include "DNUserSession.h"
 #include "DNGameRoom.h"
+#include "DNPvPGameRoom.h"
 #include "DNUserItem.h"
 #include "DNGameDataManager.h"
 #include "DnTableDB.h"
@@ -16,6 +17,7 @@
 #include "Log.h"
 
 #include <map>
+#include <functional>
 #include <set>
 #include <algorithm>
 #include <cmath>
@@ -145,6 +147,10 @@ namespace AIBot
 					++outProfile.nEquippedAccessoryCount;
 				if (pEquip->cOption > 0 || pEquip->cPotential > 0)
 					outProfile.bHasPotentials = true;
+				if (pEquip->cOption > 0)
+					outProfile.uOptionSlotMask |= 1U << nSlot;
+				if (pEquip->cPotential > 0)
+					outProfile.uPotentialSlotMask |= 1U << nSlot;
 			}
 
 			if (dWeightSum > 0.0)
@@ -165,12 +171,20 @@ namespace AIBot
 			{
 				const TItem* pCash = pUserItem->GetCashEquip(s);
 				if (pCash && pCash->nItemID > 0)
+				{
 					++outProfile.nCashCostumeCount;
+					outProfile.uCashSlotMask |= 1U << s;
+					const TItemData* pCashData = g_pDataManager->GetItemData(pCash->nItemID);
+					if (pCashData && pCashData->cRank > outProfile.nMaxCashRank)
+						outProfile.nMaxCashRank = pCashData->cRank;
+				}
 			}
 			outProfile.bHasCashCostumes = (outProfile.nCashCostumeCount >= 2);
 
 			// Inspect Heraldries (Glyphs)
 			int nMaxGlyphRank = ITEMRANK_D;
+			int nGlyphCount = 0;
+			int nGlyphRankSum = 0;
 			for (int g = 0; g < GLYPHMAX; ++g)
 			{
 				const TItem* pGlyph = pUserItem->GetGlyph(g);
@@ -179,6 +193,13 @@ namespace AIBot
 				const TItemData* pGData = g_pDataManager->GetItemData(pGlyph->nItemID);
 				if (pGData && pGData->cRank > nMaxGlyphRank)
 					nMaxGlyphRank = pGData->cRank;
+				if (pGData)
+				{
+					++nGlyphCount;
+					nGlyphRankSum += pGData->cRank;
+				}
+				if (pGlyph->cOption > 0 || pGlyph->cPotential > 0)
+					++outProfile.nGlyphOptionCount;
 
 				if (g >= GLYPH_ENCHANT1 && g <= GLYPH_ENCHANT8)
 					++outProfile.nEnhGlyphCount;
@@ -194,6 +215,7 @@ namespace AIBot
 #endif
 			}
 			outProfile.nMaxGlyphRank = nMaxGlyphRank;
+			outProfile.fAvgGlyphRank = (nGlyphCount > 0) ? (float)nGlyphRankSum / (float)nGlyphCount : 0.f;
 
 #if defined(PRE_ADD_TALISMAN_SYSTEM) && IRINE_FEATURE_TALISMAN_GAMEPLAY
 			int nMaxTaliRank = ITEMRANK_D;
@@ -366,6 +388,58 @@ namespace AIBot
 
 		while ((int)outSpecs.size() < nBotCount)
 			outSpecs.push_back(&g_BotJobSpecs[(int)outSpecs.size() % _countof(g_BotJobSpecs)]);
+	}
+
+	void SelectPvPSpecs(int nBotsTeamA, int nBotsTeamB, int nPerTeam, int nJobTier, unsigned int uSeed, std::vector<const BotJobSpec*>& outTeamA, std::vector<const BotJobSpec*>& outTeamB)
+	{
+		outTeamA.clear();
+		outTeamB.clear();
+
+		std::vector<const BotJobSpec*> pool;
+		for (size_t i = 0; i < _countof(g_BotJobSpecs); ++i)
+			pool.push_back(&g_BotJobSpecs[i]);
+		for (size_t i = pool.size(); i > 1; --i)
+		{
+			uSeed = uSeed * 1664525U + 1013904223U;
+			std::swap(pool[i - 1], pool[(uSeed >> 16) % i]);
+		}
+
+		std::set<BYTE> usedKeys;
+		auto pick = [&](std::vector<const BotJobSpec*>& team) -> bool {
+			bool bHasHealer = false;
+			for (size_t i = 0; i < team.size(); ++i)
+				bHasHealer = bHasHealer || team[i]->Role == RoleType::Healer;
+
+			// The second pass allows a repeated class (only six exist before the first job change)
+			for (int pass = 0; pass < 2; ++pass)
+			{
+				for (size_t i = 0; i < pool.size(); ++i)
+				{
+					const BotJobSpec* pSpec = pool[i];
+					const BYTE key = (nJobTier == 0) ? pSpec->cBaseClass : ((nJobTier == 1) ? pSpec->cFirstJob : pSpec->cSecondJob);
+					if (pass == 0 && usedKeys.count(key))
+						continue;
+					if (pSpec->Role == RoleType::Healer && (bHasHealer || nPerTeam <= 1))
+						continue;
+					usedKeys.insert(key);
+					team.push_back(pSpec);
+					pool.erase(pool.begin() + i);
+					return true;
+				}
+			}
+			return false;
+		};
+
+		while ((int)outTeamA.size() < nBotsTeamA || (int)outTeamB.size() < nBotsTeamB)
+		{
+			bool bPicked = false;
+			if ((int)outTeamA.size() < nBotsTeamA)
+				bPicked = pick(outTeamA) || bPicked;
+			if ((int)outTeamB.size() < nBotsTeamB)
+				bPicked = pick(outTeamB) || bPicked;
+			if (!bPicked)
+				break;
+		}
 	}
 
 	namespace
@@ -1396,7 +1470,36 @@ namespace AIBot
 			return (char)nBestIdx;
 		}
 
-		void BuildBotItem(int nItemID, INT64 nSerial, const BotJobSpec* pSpec, int nEnchantTarget, bool bRollPotentials, TItem& outItem)
+		// Same odds as an item a player receives
+		char PickRandomPotentialIndex(int nPotentialID)
+		{
+			TPotentialData* pPotential = (nPotentialID > 0) ? g_pDataManager->GetPotentialData(nPotentialID) : NULL;
+			if (!pPotential || pPotential->pVecItemData.empty())
+				return 0;
+			double dTotal = 0.0;
+			for (size_t i = 0; i < pPotential->pVecItemData.size(); ++i)
+				dTotal += max(0, pPotential->pVecItemData[i]->nProb);
+			if (dTotal <= 0.0)
+				return (char)(rand() % (int)pPotential->pVecItemData.size() + 1);
+			double dRoll = (double)rand() / ((double)RAND_MAX + 1.0) * dTotal;
+			for (size_t i = 0; i < pPotential->pVecItemData.size(); ++i)
+			{
+				dRoll -= max(0, pPotential->pVecItemData[i]->nProb);
+				if (dRoll < 0.0)
+					return (char)(i + 1);
+			}
+			return (char)pPotential->pVecItemData.size();
+		}
+
+		enum ItemRoll
+		{
+			ItemRoll_None = 0,
+			ItemRoll_Best = 1,				// Best option and potential for the class
+			ItemRoll_RandomOption = 2,
+			ItemRoll_RandomPotential = 4,
+		};
+
+		void BuildBotItem(int nItemID, INT64 nSerial, const BotJobSpec* pSpec, int nEnchantTarget, int nRoll, TItem& outItem)
 		{
 			memset(&outItem, 0, sizeof(TItem));
 			const TItemData* pItemData = g_pDataManager->GetItemData(nItemID);
@@ -1428,7 +1531,11 @@ namespace AIBot
 			if (!pItemData->IsCash)
 			{
 				outItem.cLevel = PickBestEnchantLevel(pItemData->nEnchantID, nEnchantTarget);
-				if (bRollPotentials)
+				if (nRoll & ItemRoll_RandomOption)
+					outItem.cOption = PickRandomPotentialIndex(pItemData->nTypeParam[0]);
+				if (nRoll & ItemRoll_RandomPotential)
+					outItem.cPotential = PickRandomPotentialIndex(pItemData->nTypeParam[1]);
+				if (nRoll & ItemRoll_Best)
 				{
 					outItem.cOption = PickBestPotentialIndex(pItemData->nTypeParam[0], pSpec);
 					outItem.cPotential = PickBestPotentialIndex(pItemData->nTypeParam[1], pSpec);
@@ -1465,13 +1572,13 @@ namespace AIBot
 			if (!pApp->vecFaces.empty())
 			{
 				int nFaceID = pApp->vecFaces[(dwSeed + 1) % pApp->vecFaces.size()];
-				BuildBotItem(nFaceID, --serialSeq, pSpec, 0, false, item);
+				BuildBotItem(nFaceID, --serialSeq, pSpec, 0, ItemRoll_None, item);
 				pBotSession->GetItem()->SetDirectEquip(EQUIP_FACE, item);
 			}
 			if (!pApp->vecHairs.empty())
 			{
 				int nHairID = pApp->vecHairs[(dwSeed + 5) % pApp->vecHairs.size()];
-				BuildBotItem(nHairID, --serialSeq, pSpec, 0, false, item);
+				BuildBotItem(nHairID, --serialSeq, pSpec, 0, ItemRoll_None, item);
 				pBotSession->GetItem()->SetDirectEquip(EQUIP_HAIR, item);
 			}
 		}
@@ -1499,6 +1606,13 @@ namespace AIBot
 				|| cfg.fullBotGear
 				|| (!cfg.matchPlayerPotentials && nBotLevel >= 24)
 				|| human.bHasPotentials;
+			// A strict match only rolls the slots the player has rolled
+			auto rollForSlot = [&](int nSlot) -> int {
+				if (!cfg.strictPlayerMatch)
+					return bRollPotentials ? ItemRoll_Best : ItemRoll_None;
+				return ((human.uOptionSlotMask >> nSlot) & 1U ? ItemRoll_RandomOption : 0)
+					| ((human.uPotentialSlotMask >> nSlot) & 1U ? ItemRoll_RandomPotential : 0);
+			};
 
 			outTargetRank = nTargetRank;
 			outTargetEnchant = nTargetEnchant;
@@ -1515,7 +1629,7 @@ namespace AIBot
 					cfg.minGearRank, cfg.maxGearRank, false, 0);
 				if (nItemID > 0)
 				{
-					BuildBotItem(nItemID, --serialSeq, pSpec, nTargetEnchant, bRollPotentials, item);
+					BuildBotItem(nItemID, --serialSeq, pSpec, nTargetEnchant, rollForSlot(nSlot), item);
 					pBotSession->GetItem()->SetDirectEquip(nSlot, item);
 				}
 			}
@@ -1525,6 +1639,8 @@ namespace AIBot
 				|| (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
 				|| (human.nEquippedAccessoryCount > 0)
 				|| (nBotLevel >= 16);
+			if (cfg.strictPlayerMatch)
+				bEquipAccessories = human.nEquippedAccessoryCount > 0;
 			if (bEquipAccessories)
 			{
 				static const int kAccSlots[] = {
@@ -1533,6 +1649,8 @@ namespace AIBot
 				int nMaxAcc = (!cfg.fullBotGear && cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_MATCH_PLAYER && human.nEquippedNormalCount >= 3)
 					? human.nEquippedAccessoryCount
 					: 4;
+				if (cfg.strictPlayerMatch)
+					nMaxAcc = human.nEquippedAccessoryCount;
 				int nNormalRing1ID = 0;
 				int nAccEquipped = 0;
 				for (size_t i = 0; i < _countof(kAccSlots) && nAccEquipped < nMaxAcc; ++i)
@@ -1552,7 +1670,7 @@ namespace AIBot
 					if (nItemID > 0)
 					{
 						if (nSlot == EQUIP_RING1) nNormalRing1ID = nItemID;
-						BuildBotItem(nItemID, --serialSeq, pSpec, 0, bRollPotentials, item);
+						BuildBotItem(nItemID, --serialSeq, pSpec, 0, rollForSlot(nSlot), item);
 						pBotSession->GetItem()->SetDirectEquip(nSlot, item);
 						++nAccEquipped;
 					}
@@ -1567,7 +1685,7 @@ namespace AIBot
 				cfg.minGearRank, cfg.maxGearRank, false, 0);
 			if (nMainWeapID > 0)
 			{
-				BuildBotItem(nMainWeapID, --serialSeq, pSpec, nTargetEnchant, bRollPotentials, item);
+				BuildBotItem(nMainWeapID, --serialSeq, pSpec, nTargetEnchant, rollForSlot(EQUIP_WEAPON1), item);
 				pBotSession->GetItem()->SetDirectEquip(EQUIP_WEAPON1, item);
 				if (TWeaponData* pW = g_pDataManager->GetWeaponData(nMainWeapID))
 					cEquippedMainType = pW->cEquipType;
@@ -1578,7 +1696,7 @@ namespace AIBot
 				cfg.minGearRank, cfg.maxGearRank, false, 0);
 			if (nSubWeapID > 0)
 			{
-				BuildBotItem(nSubWeapID, --serialSeq, pSpec, nTargetEnchant, bRollPotentials, item);
+				BuildBotItem(nSubWeapID, --serialSeq, pSpec, nTargetEnchant, rollForSlot(EQUIP_WEAPON2), item);
 				pBotSession->GetItem()->SetDirectEquip(EQUIP_WEAPON2, item);
 				if (TWeaponData* pW = g_pDataManager->GetWeaponData(nSubWeapID))
 					cEquippedSubType = pW->cEquipType;
@@ -1592,6 +1710,26 @@ namespace AIBot
 				|| (cfg.gearSyncMode == Irine::Modules::GEAR_SYNC_FIXED_ENDGAME)
 				|| !cfg.matchPlayerCashCostumes
 				|| human.bHasCashCostumes;
+			if (cfg.strictPlayerMatch)
+				bEquipCash = human.uCashSlotMask != 0;
+			// A strict match fills the slots the player fills, with nothing of a higher grade
+			auto wantCash = [&](int nSlot) -> bool {
+				return !cfg.strictPlayerMatch || ((human.uCashSlotMask >> nSlot) & 1U);
+			};
+			auto pickCash = [&](int nSlot, int nSetID, const std::function<int(int)>& pick) -> int {
+				if (!wantCash(nSlot))
+					return 0;
+				if (!cfg.strictPlayerMatch)
+					return pick(nSetID);
+				for (int nTry = 0; nTry < 24; ++nTry)
+				{
+					const int nID = pick(nTry < 4 ? nSetID : 0);
+					const TItemData* pCashData = (nID > 0) ? g_pDataManager->GetItemData(nID) : NULL;
+					if (pCashData && pCashData->cRank <= human.nMaxCashRank)
+						return nID;
+				}
+				return 0;
+			};
 			if (bEquipCash)
 			{
 				int nPreferredSetID = catalog.PickRandomCashSetID(pSpec);
@@ -1605,40 +1743,48 @@ namespace AIBot
 				{
 					int nSlot = kCashSlots[i];
 					int nExclude = (nSlot == CASHEQUIP_RING2) ? nCashRing1ID : 0;
-					int nCashID = catalog.PickRandomCashPart(pSpec, nJobTier, nSlot, nPreferredSetID, nExclude);
+					int nCashID = pickCash(nSlot, nPreferredSetID, [&](int nSetID) {
+						return catalog.PickRandomCashPart(pSpec, nJobTier, nSlot, nSetID, nExclude);
+					});
 					if (nCashID > 0)
 					{
 						if (nSlot == CASHEQUIP_RING1) nCashRing1ID = nCashID;
-						BuildBotItem(nCashID, --serialSeq, pSpec, 0, false, item);
+						BuildBotItem(nCashID, --serialSeq, pSpec, 0, ItemRoll_None, item);
 						pBotSession->GetItem()->SetDirectCashEquip(nSlot, item);
 						pBotSession->SetViewCashEquipBitmap(nSlot, true);
 					}
 				}
 
-				int nCashWep1 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedMainType, nPreferredSetID);
-				if (nCashWep1 <= 0 && cEquippedMainType != pSpec->cMainWeaponType)
-					nCashWep1 = catalog.PickRandomCashWeapon(pSpec, nJobTier, pSpec->cMainWeaponType, nPreferredSetID);
+				auto pickCashWeapon = [&](int nSlot, char cEquippedType, char cSpecType) -> int {
+					int nID = pickCash(nSlot, nPreferredSetID, [&](int nSetID) {
+						return catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedType, nSetID);
+					});
+					if (nID <= 0 && cEquippedType != cSpecType)
+						nID = pickCash(nSlot, nPreferredSetID, [&](int nSetID) {
+							return catalog.PickRandomCashWeapon(pSpec, nJobTier, cSpecType, nSetID);
+						});
+					return nID;
+				};
+				int nCashWep1 = pickCashWeapon(CASHEQUIP_WEAPON1, cEquippedMainType, pSpec->cMainWeaponType);
 				if (nCashWep1 > 0)
 				{
-					BuildBotItem(nCashWep1, --serialSeq, pSpec, 0, false, item);
+					BuildBotItem(nCashWep1, --serialSeq, pSpec, 0, ItemRoll_None, item);
 					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_WEAPON1, item);
 					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_WEAPON1, true);
 				}
-				int nCashWep2 = catalog.PickRandomCashWeapon(pSpec, nJobTier, cEquippedSubType, nPreferredSetID);
-				if (nCashWep2 <= 0 && cEquippedSubType != pSpec->cSubWeaponType)
-					nCashWep2 = catalog.PickRandomCashWeapon(pSpec, nJobTier, pSpec->cSubWeaponType, nPreferredSetID);
+				int nCashWep2 = pickCashWeapon(CASHEQUIP_WEAPON2, cEquippedSubType, pSpec->cSubWeaponType);
 				if (nCashWep2 > 0)
 				{
-					BuildBotItem(nCashWep2, --serialSeq, pSpec, 0, false, item);
+					BuildBotItem(nCashWep2, --serialSeq, pSpec, 0, ItemRoll_None, item);
 					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_WEAPON2, item);
 					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_WEAPON2, true);
 				}
 
 				// Slot 15 (CASHEQUIP_EFFECT): Cash Aura / Effect Costume
-				int nCashEffect = catalog.PickRandomCashEffect();
+				int nCashEffect = pickCash(CASHEQUIP_EFFECT, 0, [&](int) { return catalog.PickRandomCashEffect(); });
 				if (nCashEffect > 0)
 				{
-					BuildBotItem(nCashEffect, --serialSeq, pSpec, 0, false, item);
+					BuildBotItem(nCashEffect, --serialSeq, pSpec, 0, ItemRoll_None, item);
 					pBotSession->GetItem()->SetDirectCashEquip(CASHEQUIP_EFFECT, item);
 					pBotSession->SetViewCashEquipBitmap(CASHEQUIP_EFFECT, true);
 				}
@@ -1903,7 +2049,7 @@ namespace AIBot
 				nTargetCashGlyphs = 3;
 				nTargetDragonGlyphs = 4;
 			}
-			else if (bUnlockedHeraldry)
+			else if (bUnlockedHeraldry && !cfg.strictPlayerMatch)
 			{
 				nTargetEnhGlyphs = 8;
 				nTargetSkillGlyphs = 4;
@@ -1923,8 +2069,16 @@ namespace AIBot
 			int nGlyphRankCap = (bEndgameMode || bFullCrests)
 				? cfg.maxGearRank
 				: min(max(max(nBaselineGearRank, (int)ITEMRANK_C), human.nMaxGlyphRank + max(0, cfg.gearQualityOffset)), cfg.maxGearRank);
+			if (cfg.strictPlayerMatch)
+				nGlyphRankCap = min((int)(human.fAvgGlyphRank + 0.5f), cfg.maxGearRank);
 			int nGlyphLevelCap = bEndgameMode ? IRINE_LEVEL_CAP : max(nBotLevel, 10);
 			bool bRollExtraOptions = bEndgameMode || bFullCrests || human.bHasPotentials || (nBotLevel >= 10);
+			int nGlyphOptionsLeft = human.nGlyphOptionCount;
+			auto rollForGlyph = [&]() -> int {
+				if (!cfg.strictPlayerMatch)
+					return bRollExtraOptions ? ItemRoll_Best : ItemRoll_None;
+				return (nGlyphOptionsLeft-- > 0) ? (ItemRoll_RandomOption | ItemRoll_RandomPotential) : ItemRoll_None;
+			};
 
 			const CBotCatalog& catalog = CBotCatalog::GetInstance();
 			DNTableFileFormat* pItemSox = GetDNTable(CDnTableDB::TITEM);
@@ -1977,7 +2131,7 @@ namespace AIBot
 						continue;
 					if (nFamily > 0) usedGlyphTypeParams.insert(nFamily);
 					TItem glyphItem;
-					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, bRollExtraOptions, glyphItem);
+					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, rollForGlyph(), glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(nEnhSlot++, glyphItem);
 					++outGlyphCount;
 				}
@@ -2049,7 +2203,7 @@ namespace AIBot
 					usedSkillCrests.insert(pGlyphData->nSkillID);
 					if (pItemData->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pItemData->nTypeParam[1]);
 					TItem glyphItem;
-					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, false, glyphItem);
+					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, ItemRoll_None, glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(nSkillSlot++, glyphItem);
 					++outGlyphCount;
 				}
@@ -2086,7 +2240,7 @@ namespace AIBot
 					const TItemData* pSpecItem = g_pDataManager->GetItemData(nBestSpecialID);
 					if (pSpecItem && pSpecItem->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pSpecItem->nTypeParam[1]);
 					TItem glyphItem;
-					BuildBotItem(nBestSpecialID, --serialSeq, pSpec, 0, false, glyphItem);
+					BuildBotItem(nBestSpecialID, --serialSeq, pSpec, 0, ItemRoll_None, glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(GLYPH_SPECIALSKILL, glyphItem);
 					++outGlyphCount;
 				}
@@ -2117,7 +2271,7 @@ namespace AIBot
 					usedSkillCrests.insert(pGlyphData->nSkillID);
 					if (pItemData->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pItemData->nTypeParam[1]);
 					TItem glyphItem;
-					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, false, glyphItem);
+					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, ItemRoll_None, glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(nCashGlyphSlot++, glyphItem);
 					++outGlyphCount;
 				}
@@ -2130,7 +2284,7 @@ namespace AIBot
 						continue;
 					if (pItemData->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pItemData->nTypeParam[1]);
 					TItem glyphItem;
-					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, bRollExtraOptions, glyphItem);
+					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, rollForGlyph(), glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(nCashGlyphSlot++, glyphItem);
 					++outGlyphCount;
 				}
@@ -2178,7 +2332,7 @@ namespace AIBot
 						continue;
 					if (pItemData->nTypeParam[1] > 0) usedGlyphTypeParams.insert(pItemData->nTypeParam[1]);
 					TItem glyphItem;
-					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, bRollExtraOptions, glyphItem);
+					BuildBotItem(nGlyphID, --serialSeq, pSpec, 0, rollForGlyph(), glyphItem);
 					pBotSession->GetItem()->SetDirectGlyph(nDragonSlot++, glyphItem);
 					++outGlyphCount;
 				}
@@ -2280,7 +2434,7 @@ namespace AIBot
 							usedTaliFamilies.insert(nFamily);
 
 						TItem taliItem;
-						BuildBotItem(nTaliID, --serialSeq, pSpec, 0, bRollExtraOptions, taliItem);
+						BuildBotItem(nTaliID, --serialSeq, pSpec, 0, rollForGlyph(), taliItem);
 						pBotSession->GetItem()->SetDirectTalisman(nSlot, taliItem);
 						++outTalismanCount;
 						break;
@@ -2350,10 +2504,14 @@ namespace AIBot
 
 	bool PopulateBotSession(CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, const HumanBuildProfile& humanProfile)
 	{
+		return PopulateBotSession(pBotSession, pSpec, nBotSlotIndex, humanProfile, PlayerBotsModule::GetActiveConfig());
+	}
+
+	bool PopulateBotSession(CDNUserSession* pBotSession, const BotJobSpec* pSpec, int nBotSlotIndex, const HumanBuildProfile& humanProfile, const PlayerBotsConfig& cfg)
+	{
 		if (!pBotSession || !pSpec || !g_pDataManager)
 			return false;
 
-		const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
 		const int nBotLevel = BotUtil::ComputeSyncedBotLevel(humanProfile.nLevel, cfg);
 		const int nJobTier = BotUtil::ResolveUnlockedJobTier(nBotLevel, cfg.unlockJobByLevel);
 
@@ -2633,8 +2791,95 @@ void CDNGameRoom::DespawnAndRemoveAIBots( bool bNotifyClients )
 	}
 }
 
+bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
+{
+	const Irine::Modules::PlayerBotsConfig& activeCfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	if( !activeCfg.enabled || !activeCfg.enablePvPBots || !bIsPvPBotRoom() || HasAIBots() )
+		return false;
+
+	CDNPvPGameRoom* pPvPRoom = static_cast<CDNPvPGameRoom*>( this );
+	const UINT uiMode = pPvPRoom->GetPvPGameModeCode();
+	if( uiMode != PvPCommon::GameMode::PvP_Respawn && uiMode != PvPCommon::GameMode::PvP_Round )
+		return false;
+
+	int nReal[2] = { 0, 0 };
+	CDNUserSession* pLeader = NULL;
+	for( DWORD i = 0; i < (DWORD)m_VecMember.size(); ++i )
+	{
+		CDNUserSession* pSession = m_VecMember[i].pSession;
+		if( !pSession || pSession->bIsGMTrace() )
+			continue;
+		if( pSession->GetTeam() == PvPCommon::Team::A )
+			++nReal[0];
+		else if( pSession->GetTeam() == PvPCommon::Team::B )
+			++nReal[1];
+		else
+			continue;	// Observer
+		if( !pLeader || pSession->GetCharacterDBID() == pPvPRoom->GetRoomMasterCharacterDBID() )
+			pLeader = pSession;
+	}
+	if( !pLeader )
+		return false;
+
+	const int nMaxUser = GetPvPMaxUser();
+	int nWanted[2] = { 0, 0 };
+	Irine::Modules::BotStrategyUtil::ComputePvPFillCounts( nMaxUser, nReal[0], nReal[1], nWanted[0], nWanted[1] );
+	if( nWanted[0] + nWanted[1] <= 0 )
+		return false;
+
+	const Irine::Modules::PlayerBotsConfig buildCfg = Irine::Modules::BotStrategyUtil::MakePvPBuildConfig( activeCfg );
+	AIBot::HumanBuildProfile profile;
+	AIBot::AnalyzeHumanBuildProfile( pLeader, profile );
+	const int nBotLevel = Irine::Modules::BotStrategyUtil::ComputeSyncedBotLevel( profile.nLevel, buildCfg );
+	const int nJobTier = Irine::Modules::BotStrategyUtil::ResolveUnlockedJobTier( nBotLevel, buildCfg.unlockJobByLevel );
+
+	std::vector<const AIBot::BotJobSpec*> vecSpecs[2];
+	AIBot::SelectPvPSpecs( nWanted[0], nWanted[1], nMaxUser / 2, nJobTier, timeGetTime() ^ ( GetRoomID() * 2654435761U ), vecSpecs[0], vecSpecs[1] );
+
+	int k = 0;
+	for( int nTeam = 0; nTeam < 2; ++nTeam )
+	{
+		for( size_t s = 0; s < vecSpecs[nTeam].size(); ++s, ++k )
+		{
+			const UINT nBotSID = 0x70000001U + ( ( GetRoomID() & 0x0FFFU ) << 4 ) + (UINT)k;
+			const INT64 biBotCID = (INT64)nBotSID;
+			CDNUserSession* pBotSession = new IBoostPoolDNGameSession( nBotSID, m_pGameServer, this );
+			if( !pBotSession )
+				continue;
+
+			pBotSession->SetAIBot( true );
+			pBotSession->PreInitializeUser( L"AIBot", nBotSID, nBotSID, biBotCID,
+				( nTeam == 0 ) ? PvPCommon::Team::A : PvPCommon::Team::B,
+				pLeader->GetWorldSetID(), pLeader->GetVillageID(), false, true, 0, NULL );
+			AIBot::PopulateBotSession( pBotSession, vecSpecs[nTeam][s], k, profile, buildCfg );
+			pBotSession->SetMapIndex( nMapIdx );
+			pBotSession->SetSessionState( SESSION_STATE_READY_TO_SYNC );
+			pBotSession->SetLoadingComplete( true );
+
+			// Same rule as real players: Round / Respawn rooms keep a per-team seat number on the session
+			// and leave the room-wide party slot table alone.
+			pBotSession->SetPartyMemberIndex( nReal[nTeam] + (int)s );
+
+			PartyStruct Struct;
+			Struct.pSession = pBotSession;
+			m_VecMember.push_back( Struct );
+			m_UserList.push_back( pBotSession );
+			m_mCharDBIDMember.insert( std::make_pair( biBotCID, pBotSession ) );
+		}
+	}
+
+	m_iPartMemberCnt = (int)m_VecMember.size();
+	g_Log.Log( LogType::_NORMAL, L"[AIBot] PvP room filled RoomID=%u Mode=%u MaxUser=%d Real=%d/%d Bots=%d/%d Lv=%d Difficulty=%d\n",
+		GetRoomID(), uiMode, nMaxUser, nReal[0], nReal[1], (int)vecSpecs[0].size(), (int)vecSpecs[1].size(), nBotLevel, activeCfg.pvpDifficulty );
+	return true;
+}
+
 bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TDUNGEONDIFFICULTY StageDifficulty )
 {
+	// PvP rooms keep the bots they started with; the dungeon party rules below never apply to them
+	if( bIsPvPRoom() )
+		return FillPvPRoomWithAIBots( nTargetMapIdx );
+
 	if( GetRealUserCountWithoutGM() != 1 )
 	{
 		if( HasAIBots() )

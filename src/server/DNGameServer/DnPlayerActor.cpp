@@ -809,6 +809,12 @@ void CDnPlayerActor::OnDamage( CDnDamageBase *pHitter, SHitParam &HitParam, HitS
 #ifdef IRINE_MOD_PLAYER_BOTS
 		if( m_pAIBotController )
 			m_pAIBotController->OnDamaged( hHitter, nDamage );
+		if( nDamage > 0 && GetGameRoom()->bIsPvPBotRoom() && hHitter && hHitter->IsPlayerActor() )
+		{
+			CDnAIBotController* pHitterBot = static_cast<CDnPlayerActor*>( hHitter.GetPointer() )->GetAIBotController();
+			if( pHitterBot )
+				pHitterBot->OnPvPDamageDealt( nDamage );
+		}
 		if( GetGameRoom()->HasAIBots() && hHitter && hHitter->IsMonsterActor() && nDamage > 0 )
 			CDnAIBotController::ObserveBossHitOnActor( hHitter.GetPointer(), this, nDamage );
 #endif
