@@ -183,7 +183,8 @@ CIocpManager::CIocpManager(void)
   m_pLinuxEpoll(nullptr),
 #endif
   m_WaitThreadCount(0), m_SendIOCount(0), m_pSendThread(NULL), m_hIOCP(INVALID_HANDLE_VALUE),
-  m_nSocketCountMax(0), m_nSocketContextAllocated(0), m_nWorkerThreadCount(0)
+  m_nSocketCountMax(0), m_nSocketContextAllocated(0), m_nWorkerThreadCount(0),
+  m_bPoolExhaustedLogged(false), m_dwLastPoolExhaustedLogTick(0), m_nPoolExhaustedSuppressed(0)
 {
 	m_bThreadSwitch = true;
 	m_nAddSendBufSize = 0;
@@ -305,6 +306,10 @@ void CIocpManager::Final()
 		}
 		m_SocketContexts.clear();
 	}
+	m_nSocketContextAllocated = 0;
+	m_bPoolExhaustedLogged = false;
+	m_dwLastPoolExhaustedLogTick = 0;
+	m_nPoolExhaustedSuppressed = 0;
 
 #if !defined(_WIN32)
 	if (m_pLinuxEpoll)
@@ -326,15 +331,21 @@ void CIocpManager::Final()
 
 int CIocpManager::AttachSocket(CSocketContext *pSocketContext)
 {
-	if (pSocketContext->m_Socket == INVALID_SOCKET) 
+	if (pSocketContext->m_Socket == INVALID_SOCKET)
+	{
+		pSocketContext->DelRef();
 		return -1;
+	}
 
 	// 2009.02.03 kimbap
 	// Call BufferClear() before AttachSocket. Moved here from OnAccept()
 	//{
 		CConnection* pConnection = static_cast<CConnection*>(pSocketContext->GetParam());
 		if( pConnection == NULL )
+		{
+			pSocketContext->DelRef();
 			return -1;
+		}
 
 		pConnection->BufferClear();
 	//}
@@ -347,8 +358,11 @@ int CIocpManager::AttachSocket(CSocketContext *pSocketContext)
 		pConnection->SetIocpHandle(m_hIOCP);
 #else
 		HANDLE handle = CreateIoCompletionPort((HANDLE)pSocketContext->m_Socket, m_hIOCP, (ULONG_PTR)pSocketContext, 0);
-		if (!handle) 
+		if (!handle)
+		{
+			pSocketContext->DelRef();
 			return -1;
+		}
 		pConnection->SetIocpHandle(handle);
 #endif
 	}
@@ -358,10 +372,11 @@ int CIocpManager::AttachSocket(CSocketContext *pSocketContext)
 	pConnection->SetActive(true);
 	pConnection->SetDelete(false);
 
-	int Ret = PostRecv(pSocketContext);
-	pSocketContext->DelRef();
-
-	return Ret;
+	// Transfer the caller's initial IncRef() directly to the first recv IO rather than
+	// bumping ref to 2 and calling DelRef() afterwards. Otherwise a worker thread handling
+	// an immediate peer close could drop 2 -> 1 and skip DetachSocket cleanup, leaving the
+	// trailing DelRef() to drop 1 -> 0 silently and leak the socket in CLOSE_WAIT.
+	return PostRecvInternal(pSocketContext, false);
 }
 
 int CIocpManager::DetachSocket(CSocketContext *pSocketContext, wchar_t *pwszIdent)
@@ -495,7 +510,10 @@ void CIocpManager::_OnConnect( CSocketContext* pSocketContext )
 			}
 
 			pConnection->SetConnecting(false);
-			OnConnected(pSocketContext);			
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+			if (pSocketContext->m_lDetached == 0)
+#endif
+				OnConnected(pSocketContext);
 			return;
 		}		
 	}
@@ -727,7 +745,10 @@ int CIocpManager::AddConnection(const int nKey, const char *pIp, const int nPort
 		return -1;
 	}
 
-	OnConnected(pSocketContext);
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+	if (pSocketContext->m_lDetached == 0)
+#endif
+		OnConnected(pSocketContext);
 
 	return 0;
 }
@@ -799,36 +820,53 @@ bool CIocpManager::SetSocketOption (SOCKET Socket)
 
 int CIocpManager::PostRecv(CSocketContext *pSocketContext)
 {
-	if (pSocketContext->m_Socket == INVALID_SOCKET) return -1;
-	if (pSocketContext->AddRef() == 0) return -1;
+	return PostRecvInternal(pSocketContext, true);
+}
+
+int CIocpManager::PostRecvInternal(CSocketContext *pSocketContext, bool bAcquireRef)
+{
+	if (pSocketContext->m_Socket == INVALID_SOCKET)
+	{
+		if (!bAcquireRef)
+			pSocketContext->DelRef();
+		return -1;
+	}
+
+	if (bAcquireRef && pSocketContext->AddRef() == 0)
+		return -1;
 
 	if( pSocketContext->m_RecvIO.Len >= INTERNALBUFFERLENMAX )
 	{
-		DetachSocket(pSocketContext, L"PostRecv-BufferOverflow");
+		if (bAcquireRef)
+			DetachSocket(pSocketContext, L"PostRecv-BufferOverflow");
+		else
+			pSocketContext->DelRef();
 		return -1;
 	}
 
 #if !defined(_WIN32)
 	if (!m_pLinuxEpoll)
 	{
-		DetachSocket(pSocketContext, L"PostRecv");
+		if (bAcquireRef)
+			DetachSocket(pSocketContext, L"PostRecv");
+		else
+			pSocketContext->DelRef();
 		return -1;
 	}
 	{
 		std::lock_guard<std::mutex> lk(m_pLinuxEpoll->sockMtx);
-		if (pSocketContext->m_Socket == INVALID_SOCKET)
-		{
-			// Socket closed concurrently
-		}
-		else
+		if (pSocketContext->m_Socket != INVALID_SOCKET)
 		{
 			auto& st = m_pLinuxEpoll->sockStates[pSocketContext];
 			st.recvArmed = true;
-			m_pLinuxEpoll->UpdateEpollLocked(pSocketContext, st, false);
+			m_pLinuxEpoll->UpdateEpollLocked(pSocketContext, st, !bAcquireRef);
 			return 0;
 		}
 	}
-	DetachSocket(pSocketContext, L"PostRecv");
+	if (bAcquireRef)
+		DetachSocket(pSocketContext, L"PostRecv");
+	else
+		pSocketContext->DelRef();
 	return -1;
 #else
 	WSABUF wsabuf;
@@ -840,7 +878,10 @@ int CIocpManager::PostRecv(CSocketContext *pSocketContext)
 	if (Ret == SOCKET_ERROR){
 		Ret = WSAGetLastError();
 		if (Ret != WSA_IO_PENDING){
-			DetachSocket(pSocketContext, L"PostRecv");
+			if (bAcquireRef)
+				DetachSocket(pSocketContext, L"PostRecv");
+			else
+				pSocketContext->DelRef();
 			return -1;
 		}
 	}
@@ -1122,6 +1163,10 @@ void CIocpManager::PutSocketContext(CSocketContext *pSocketContext)
 CSocketContext* CIocpManager::GetSocketContext (int nKey, SOCKET Socket, sockaddr_in *pAddr)
 {
 	CSocketContext *pSocketContext = NULL;
+	bool bLogPoolExhausted = false;
+	int nAllocatedSnapshot = 0;
+	int nMaxSnapshot = 0;
+	UINT nSuppressedSnapshot = 0;
 
 	m_SocketLock.Lock();
 	if (m_SocketContexts.empty() && m_nSocketContextAllocated < m_nSocketCountMax)
@@ -1161,6 +1206,21 @@ CSocketContext* CIocpManager::GetSocketContext (int nKey, SOCKET Socket, sockadd
 	else
 	{
 		_DANGER_POINT();
+		DWORD dwNow = timeGetTime();
+		if (!m_bPoolExhaustedLogged || static_cast<DWORD>(dwNow - m_dwLastPoolExhaustedLogTick) >= 10000)
+		{
+			bLogPoolExhausted = true;
+			m_bPoolExhaustedLogged = true;
+			m_dwLastPoolExhaustedLogTick = dwNow;
+			nAllocatedSnapshot = m_nSocketContextAllocated;
+			nMaxSnapshot = m_nSocketCountMax;
+			nSuppressedSnapshot = m_nPoolExhaustedSuppressed;
+			m_nPoolExhaustedSuppressed = 0;
+		}
+		else
+		{
+			++m_nPoolExhaustedSuppressed;
+		}
 	}
 
 #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
@@ -1173,6 +1233,13 @@ CSocketContext* CIocpManager::GetSocketContext (int nKey, SOCKET Socket, sockadd
 #endif	//#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
 
 	m_SocketLock.UnLock();
+
+	if (bLogPoolExhausted)
+	{
+		g_Log.Log(LogType::_ERROR,
+			L"[CIocpManager] Socket context pool exhausted (key:%d allocated:%d/%d suppressed:%u)\r\n",
+			nKey, nAllocatedSnapshot, nMaxSnapshot, nSuppressedSnapshot);
+	}
 
 	return pSocketContext;
 }
@@ -1303,7 +1370,10 @@ void CIocpManager::OnAcceptLinux( CSocketContext* pSocketContext, const sockaddr
 		int Ret = AttachSocket( pSocketContext );
 		if (Ret == 0)
 		{
-			OnConnected( pSocketContext );
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+			if (pSocketContext->m_lDetached == 0)
+#endif
+				OnConnected( pSocketContext );
 		}
 		else
 		{
@@ -1372,7 +1442,10 @@ void CIocpManager::_OnAccept( CSocketContext* pSocketContext )
 		int Ret = AttachSocket( pSocketContext );
 		if (Ret == 0)
 		{
-			OnConnected( pSocketContext );
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+			if (pSocketContext->m_lDetached == 0)
+#endif
+				OnConnected( pSocketContext );
 		}
 		else 
 		{

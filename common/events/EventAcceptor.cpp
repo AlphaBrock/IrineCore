@@ -213,7 +213,12 @@ void EventAcceptor::Run()
 						pSocketContext->IncRef();
 						int nAttach = m_pIOCP->AttachSocket(pSocketContext);
 						if (nAttach == 0)
-							m_pIOCP->OnConnected(pSocketContext);
+						{
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+							if (pSocketContext->m_lDetached == 0)
+#endif
+								m_pIOCP->OnConnected(pSocketContext);
+						}
 						else
 						{
 							closesocket(Socket);
@@ -311,7 +316,12 @@ void EventAcceptor::ProcessEvent(HANDLE* hEvents, int nEventCount)
 
 				nRet = m_pIOCP->AttachSocket(pSocketContext);
 				if (nRet == 0)
-					m_pIOCP->OnConnected(pSocketContext);				
+				{
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+					if (pSocketContext->m_lDetached == 0)
+#endif
+						m_pIOCP->OnConnected(pSocketContext);
+				}
 				else 
 				{
 					closesocket(Socket);

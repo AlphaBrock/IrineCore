@@ -33,6 +33,8 @@ CDNIocpManager::CDNIocpManager(void): CIocpManager()
 	// 2009.01.20 kimbap
 	m_hTerminateEvent	= CreateEvent( NULL, false, false, NULL );
 	m_hReconnectThread	= INVALID_HANDLE_VALUE;
+	m_hDeleteThread		= INVALID_HANDLE_VALUE;
+	m_bStopDeleteThread	= false;
 
 	Final();
 
@@ -94,7 +96,109 @@ int CDNIocpManager::Init(int nSocketCountMax, int nWorkerThreadSize)
 
 void CDNIocpManager::Final()
 {
+	StopUnattachedDeleteThread();
 	CIocpManager::Final();
+}
+
+void CDNIocpManager::EnqueueUnattachedDelete(CSocketContext *pSocketContext)
+{
+	if (pSocketContext == NULL)
+		return;
+
+	{
+		std::lock_guard<std::mutex> lock(m_DeleteMutex);
+		m_PendingDeleteContexts.push_back(pSocketContext);
+	}
+	m_DeleteCV.notify_one();
+}
+
+void CDNIocpManager::DrainPendingDeletes(std::list<CSocketContext*> &pending)
+{
+	for (std::list<CSocketContext*>::iterator it = pending.begin(); it != pending.end(); )
+	{
+		CSocketContext *pSocketContext = *it;
+#if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+		if (InterlockedCompareExchange(&pSocketContext->m_lActiveCount, CSocketContext::DeleteFlag, 0) != 0)
+		{
+			++it;
+			continue;
+		}
+#endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+		it = pending.erase(it);
+
+		CDNTcpConnection *pCon = static_cast<CDNTcpConnection*>(pSocketContext->GetParam());
+		if (pCon != NULL)
+		{
+			pCon->SetSocketContext(NULL, NULL);
+			SAFE_DELETE(pCon);
+		}
+		ClearSocketContext(pSocketContext);
+	}
+}
+
+UINT __stdcall CDNIocpManager::UnattachedDeleteThread(void *pParam)
+{
+	CDNIocpManager *pIocp = static_cast<CDNIocpManager*>(pParam);
+	std::list<CSocketContext*> localPending;
+	DWORD dwStopStartTick = 0;
+
+	while (true)
+	{
+		bool bStopping = false;
+		{
+			std::unique_lock<std::mutex> lock(pIocp->m_DeleteMutex);
+			if (localPending.empty() && pIocp->m_PendingDeleteContexts.empty() && !pIocp->m_bStopDeleteThread)
+			{
+				pIocp->m_DeleteCV.wait(lock, [pIocp]() {
+					return pIocp->m_bStopDeleteThread || !pIocp->m_PendingDeleteContexts.empty();
+				});
+			}
+			if (!pIocp->m_PendingDeleteContexts.empty())
+				localPending.splice(localPending.end(), pIocp->m_PendingDeleteContexts);
+			bStopping = pIocp->m_bStopDeleteThread;
+		}
+
+		pIocp->DrainPendingDeletes(localPending);
+
+		if (bStopping)
+		{
+			if (localPending.empty())
+			{
+				std::lock_guard<std::mutex> lock(pIocp->m_DeleteMutex);
+				if (pIocp->m_PendingDeleteContexts.empty())
+					break;
+			}
+			else
+			{
+				if (dwStopStartTick == 0)
+					dwStopStartTick = timeGetTime();
+				else if (static_cast<DWORD>(timeGetTime() - dwStopStartTick) >= 1000)
+					break;
+				Sleep(1);
+			}
+		}
+		else if (!localPending.empty())
+		{
+			Sleep(1);
+		}
+	}
+
+	return 0;
+}
+
+void CDNIocpManager::StopUnattachedDeleteThread()
+{
+	if (m_hDeleteThread != INVALID_HANDLE_VALUE && m_hDeleteThread != NULL)
+	{
+		{
+			std::lock_guard<std::mutex> lock(m_DeleteMutex);
+			m_bStopDeleteThread = true;
+		}
+		m_DeleteCV.notify_all();
+		WaitForSingleObject(m_hDeleteThread, INFINITE);
+		CloseHandle(m_hDeleteThread);
+		m_hDeleteThread = INVALID_HANDLE_VALUE;
+	}
 }
 
 // 2008.01.20 kimbap
@@ -117,8 +221,18 @@ int CDNIocpManager::CreateThread()
 	UINT ThreadID;
 
 	m_hReconnectThread = (HANDLE)_beginthreadex(NULL, 0, &ReconnectThread, this, 0, &ThreadID);
-	if (m_hReconnectThread == INVALID_HANDLE_VALUE) 
+	if (m_hReconnectThread == INVALID_HANDLE_VALUE || m_hReconnectThread == NULL) 
 		return -1;
+
+	{
+		std::lock_guard<std::mutex> lock(m_DeleteMutex);
+		m_bStopDeleteThread = false;
+	}
+	UINT DeleteThreadID;
+	HANDLE hDeleteThread = (HANDLE)_beginthreadex(NULL, 0, &UnattachedDeleteThread, this, 0, &DeleteThreadID);
+	if (hDeleteThread == INVALID_HANDLE_VALUE || hDeleteThread == NULL)
+		return -1;
+	m_hDeleteThread = hDeleteThread;
 
 	return 0;
 }
@@ -372,17 +486,42 @@ void CDNIocpManager::OnDisconnected(CSocketContext *pSocketContext)
 	{
 	case CONNECTIONKEY_USER:
 		{
+			bool bEnqueueDelete = false;
+			{
 #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
-			CScopeInterlocked Scope( &pSocketContext->m_lActiveCount );
-			if( Scope.bIsDelete() )
-				break;
+				CScopeInterlocked Scope( &pSocketContext->m_lActiveCount );
+				if( Scope.bIsDelete() )
+					break;
 #endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
 
-			CDNTcpConnection * pCon = (CDNTcpConnection*)pSocketContext->GetParam();
-			if (pCon == NULL) return;
-			std::wstring wstrDetachReason;
-			pSocketContext->GetDetachReason(wstrDetachReason);
-			pCon->TcpDisconnected((wstrDetachReason.size() > 0) ? wstrDetachReason.c_str() : L"OnDisconnected");
+				CDNTcpConnection * pCon = (CDNTcpConnection*)pSocketContext->GetParam();
+				if (pCon == NULL) return;
+
+				if (pCon->IsAttachedToSession())
+				{
+					std::wstring wstrDetachReason;
+					pSocketContext->GetDetachReason(wstrDetachReason);
+					pCon->TcpDisconnected((wstrDetachReason.size() > 0) ? wstrDetachReason.c_str() : L"OnDisconnected");
+				}
+				else
+				{
+#if defined(PRE_ADD_LOGSERVER_HEARTBEAT)
+					if (pSocketContext->m_lDetached == 0)
+					{
+						// Called synchronously from EventAcceptor on AttachSocket failure;
+						// EventAcceptor holds Scope and immediately clears/returns pSocketContext.
+						pCon->SetSocketContext(NULL, NULL);
+						pSocketContext->SetParam(NULL);
+						SAFE_DELETE(pCon);
+						return;
+					}
+#endif
+					bEnqueueDelete = true;
+				}
+			}
+
+			if (bEnqueueDelete)
+				EnqueueUnattachedDelete(pSocketContext);
 		}
 		break;
 
@@ -491,41 +630,11 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 		{
 			if (pTcpCon->IsAttachedToSession() == false)
 			{
-#if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
-				DWORD dwTime = timeGetTime();
-				bool bDelete = false;
-				while( timeGetTime()-dwTime <= 1000 )
-				{
-					if( InterlockedCompareExchange( &pSocketContext->m_lActiveCount, CSocketContext::DeleteFlag, 0 ) == 0 )
-					{
-						bDelete = true;
-						g_Log.Log(LogType::_ERROR, L"OnReceive AddRecvData Err" );
-						if( pTcpCon->GetUserSession() )
-							pTcpCon->GetUserSession()->SetTcpConnection(NULL);
-						g_pIocpManager->DelSocket(pSocketContext);
-						pTcpCon->SetSocketContext(NULL, NULL);
-						SAFE_DELETE(pTcpCon);
-						ClearSocketContext(pSocketContext);
-						break;
-					}
-					else
-					{
-						g_Log.Log(LogType::_ERROR, L"[%d] GameServer Occur DanglingPointer!!!\r\n", g_Config.nManagedID );
-					}
-				}
-
-				if( bDelete == false )
-				{
-					g_Log.Log(LogType::_ERROR, L"[%d] GameServer DanglingPointer Delete Fail!!!\r\n", g_Config.nManagedID );
-				}
-
-#else
 				g_Log.Log(LogType::_ERROR, L"OnReceive AddRecvData Err" );
-				g_pIocpManager->DelSocket(pTcpCon->GetSocketContext());
-				ClearSocketContext(pTcpCon->GetSocketContext());
-				pTcpCon->SetSocketContext(NULL, NULL);
-				SAFE_DELETE(pTcpCon);
-#endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+				if( pTcpCon->GetUserSession() && pTcpCon->GetUserSession()->GetTcpConnection() == pTcpCon )
+					pTcpCon->GetUserSession()->SetTcpConnection(NULL);
+				pSocketContext->SetDetachReason(L"OnReceive AddRecvData Err");
+				DelSocket(pSocketContext);
 			}
 			else
 				DetachSocket(pSocketContext, L"OnReceive");
@@ -538,41 +647,11 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 				pTcpCon->SetAttachSession();
 			else
 			{
-#if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
-				DWORD dwTime = timeGetTime();
-				bool bDelete = false;
-				while( timeGetTime()-dwTime <= 1000 )
-				{
-					if( InterlockedCompareExchange( &pSocketContext->m_lActiveCount, CSocketContext::DeleteFlag, 0 ) == 0 )
-					{
-						bDelete = true;
-						g_Log.Log(LogType::_ERROR, L"TcpConnect Err" );
-						if( pTcpCon->GetUserSession() )
-							pTcpCon->GetUserSession()->SetTcpConnection(NULL);
-						g_pIocpManager->DelSocket(pSocketContext);
-						pTcpCon->SetSocketContext(NULL, NULL);
-						SAFE_DELETE(pTcpCon);
-						ClearSocketContext(pSocketContext);
-						break;
-					}
-					else
-					{
-						g_Log.Log(LogType::_ERROR, L"[%d] GameServer Occur DanglingPointer!!!\r\n", g_Config.nManagedID );
-					}
-				}
-
-				if( bDelete == false )
-				{
-					g_Log.Log(LogType::_ERROR, L"[%d] GameServer DanglingPointer Delete Fail!!!\r\n", g_Config.nManagedID );
-				}
-
-#else
-				g_Log.Log(LogType::_ERROR, L"TcpConnect Err");
-				g_pIocpManager->DelSocket(pTcpCon->GetSocketContext());
-				ClearSocketContext(pTcpCon->GetSocketContext());
-				pTcpCon->SetSocketContext(NULL, NULL);
-				SAFE_DELETE(pTcpCon);
-#endif // #if defined( PRE_FIX_SOCKETCONTEXT_DANGLINGPTR )
+				g_Log.Log(LogType::_ERROR, L"TcpConnect Err" );
+				if( pTcpCon->GetUserSession() && pTcpCon->GetUserSession()->GetTcpConnection() == pTcpCon )
+					pTcpCon->GetUserSession()->SetTcpConnection(NULL);
+				pSocketContext->SetDetachReason(L"TcpConnect Err");
+				DelSocket(pSocketContext);
 			}
 		}
 	}

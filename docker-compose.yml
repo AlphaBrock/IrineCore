@@ -299,7 +299,8 @@ services:
       - "${GAME_UDP_PORTS:-15100-15110}:15100-15110/udp"
     volumes: *server-gameres-volumes
     healthcheck:
-      test: ["CMD-SHELL", "pgrep -x DNGameServer64 >/dev/null && nc -z 127.0.0.1 ${IRINE_GAME_TCP_PORT:-15000} || exit 1"]
+      # Look for the listening socket (state 0A) instead of connecting, so the check never uses a player connection slot.
+      test: ["CMD-SHELL", "pgrep -x DNGameServer64 >/dev/null && grep -q \":$$(printf %04X ${IRINE_GAME_TCP_PORT:-15000}) 00000000:0000 0A \" /proc/net/tcp || exit 1"]
       interval: 10s
       timeout: 3s
       retries: 10

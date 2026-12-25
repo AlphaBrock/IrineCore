@@ -36,6 +36,11 @@ protected:
 	int m_nSocketCountMax;
 	int m_nSocketContextAllocated;
 	int m_nWorkerThreadCount;
+	bool m_bPoolExhaustedLogged;
+	DWORD m_dwLastPoolExhaustedLogTick;
+	UINT m_nPoolExhaustedSuppressed;
+
+	int PostRecvInternal(CSocketContext *pSocketContext, bool bAcquireRef);
 
 	EventAcceptor*	m_pAcceptor;
 
