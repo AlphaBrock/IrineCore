@@ -70,6 +70,170 @@ public:
 DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiProp, 4, 8)
 DECL_MULTISMART_PTR_STATIC(TestMultiSmartPtrInternal::DummyMultiActor, 4, 8)
 
+namespace TestMissionUnswitchInternal {
+#if defined(_MSC_VER)
+#define IRINE_TEST_NOINLINE __declspec(noinline)
+#elif defined(__GNUC__) || defined(__clang__)
+#define IRINE_TEST_NOINLINE __attribute__((noinline))
+#else
+#define IRINE_TEST_NOINLINE
+#endif
+
+enum MissionType {
+    Daily = 0,
+    Weekly,
+    GuildWar,
+    PCBang,
+    GuildCommon,
+    WeekendEvent,
+    WeekendRepeat,
+    Monthly,
+    Amount
+};
+
+#pragma pack(push, 1)
+struct MissionSlot {
+    int nMissionID;
+    bool bAchieve;
+    int nCounter;
+};
+struct MissionStorage {
+    MissionSlot DailyMission[15];
+    MissionSlot WeeklyMission[15];
+    MissionSlot WeekendEventMission[15];
+    MissionSlot GuildWarMission[15];
+    MissionSlot PCBangMission[20];
+    MissionSlot GuildCommonMission[5];
+    MissionSlot WeekendRepeatMission[15];
+    MissionSlot MonthlyMission[5];
+};
+#pragma pack(pop)
+
+struct MissionRule {
+    int nCounterParam;
+    char cCounterOperator;
+};
+
+struct QueryRecord {
+    int typeCode;
+    int slotIndex;
+    int missionId;
+    int counter;
+    bool achieved;
+};
+
+struct Harness {
+    MissionStorage storage;
+    std::vector<int> lists[Amount];
+    std::vector<QueryRecord> queries;
+    std::vector<int> firedEvents;
+    bool guildWarActive;
+    bool hasGuild;
+    int targetCount;
+
+    Harness() : guildWarActive(false), hasGuild(false), targetCount(40) {
+        std::memset(&storage, 0, sizeof(storage));
+    }
+
+    IRINE_TEST_NOINLINE bool IsGuildWarMission() const { return guildWarActive; }
+    IRINE_TEST_NOINLINE bool HasGuild() const { return hasGuild; }
+    IRINE_TEST_NOINLINE MissionRule GetRule(int) const {
+        MissionRule r;
+        r.nCounterParam = targetCount;
+        r.cCounterOperator = 4; // >=
+        return r;
+    }
+    IRINE_TEST_NOINLINE bool CheckCondition(int) const { return true; }
+    IRINE_TEST_NOINLINE void OnSideEffect(int) {}
+    IRINE_TEST_NOINLINE void OnEvent(int ev) { firedEvents.push_back(ev); }
+    IRINE_TEST_NOINLINE void QueryMod(int typeCode, int slotIndex, const MissionSlot* pSlot) {
+        QueryRecord rec;
+        rec.typeCode = typeCode;
+        rec.slotIndex = slotIndex;
+        rec.missionId = pSlot->nMissionID;
+        rec.counter = pSlot->nCounter;
+        rec.achieved = pSlot->bAchieve;
+        queries.push_back(rec);
+    }
+
+    MissionSlot* GetSlot(MissionType iMissionType, int nArrayIndex) {
+        if (nArrayIndex < 0) return NULL;
+        switch (iMissionType) {
+        case Daily:         if (nArrayIndex >= 15) return NULL; return &storage.DailyMission[nArrayIndex];
+        case Weekly:        if (nArrayIndex >= 15) return NULL; return &storage.WeeklyMission[nArrayIndex];
+        case Monthly:       if (nArrayIndex >= 5)  return NULL; return &storage.MonthlyMission[nArrayIndex];
+        case GuildWar:      if (nArrayIndex >= 15) return NULL; return &storage.GuildWarMission[nArrayIndex];
+        case PCBang:        if (nArrayIndex >= 20) return NULL; return &storage.PCBangMission[nArrayIndex];
+        case GuildCommon:   if (nArrayIndex >= 5)  return NULL; return &storage.GuildCommonMission[nArrayIndex];
+        case WeekendEvent:  if (nArrayIndex >= 15) return NULL; return &storage.WeekendEventMission[nArrayIndex];
+        case WeekendRepeat: if (nArrayIndex >= 15) return NULL; return &storage.WeekendRepeatMission[nArrayIndex];
+        default:            return NULL;
+        }
+    }
+
+    // Mirrors CDNMissionSystem::CheckDailyMissionAchieve to catch GCC -funswitch-loops wrong-code (PR 117100)
+    IRINE_TEST_NOINLINE void RunCheck() {
+        for (int iMissionType = 0; iMissionType < Amount; iMissionType++) {
+            if (iMissionType == GuildWar) {
+                if (!IsGuildWarMission()) continue;
+            }
+            if (iMissionType == GuildCommon && !HasGuild())
+                continue;
+
+            for (unsigned i = 0; i < lists[iMissionType].size(); i++) {
+                int nArrayIndex = lists[iMissionType][i];
+                MissionSlot* pSlot = GetSlot(static_cast<MissionType>(iMissionType), nArrayIndex);
+                if (!pSlot) continue;
+
+                MissionRule rule = GetRule(pSlot->nMissionID);
+                if (CheckCondition(pSlot->nMissionID))
+                    pSlot->nCounter++;
+                else
+                    continue;
+
+                bool bAchieve = true;
+                switch (rule.cCounterOperator) {
+                case 0: if (!(pSlot->nCounter == rule.nCounterParam)) bAchieve = false; break;
+                case 1: if (!(pSlot->nCounter != rule.nCounterParam)) bAchieve = false; break;
+                case 2: if (!(pSlot->nCounter >  rule.nCounterParam)) bAchieve = false; break;
+                case 3: if (!(pSlot->nCounter <  rule.nCounterParam)) bAchieve = false; break;
+                case 4: if (!(pSlot->nCounter >= rule.nCounterParam)) bAchieve = false; break;
+                case 5: if (!(pSlot->nCounter <= rule.nCounterParam)) bAchieve = false; break;
+                }
+
+                if (bAchieve) {
+                    pSlot->bAchieve = true;
+                    OnSideEffect(pSlot->nMissionID);
+                    if (iMissionType == WeekendRepeat || iMissionType == GuildWar || iMissionType == GuildCommon) {
+                        pSlot->nCounter = 0;
+                    } else {
+                        lists[iMissionType].erase(lists[iMissionType].begin() + i);
+                        i--;
+                    }
+
+                    if (iMissionType == GuildWar) OnSideEffect(100);
+                    else if (iMissionType == PCBang) OnSideEffect(101);
+                    else if (iMissionType == GuildCommon) OnSideEffect(102);
+
+                    OnSideEffect(200 + iMissionType);
+
+                    if (iMissionType == Daily || iMissionType == Weekly) {
+                        if (IsGuildWarMission()) {
+                            OnEvent(iMissionType == Daily ? 55 : 56);
+                        }
+                    }
+                } else {
+                    OnSideEffect(300 + iMissionType);
+                }
+
+                QueryMod(iMissionType + 1, nArrayIndex, pSlot);
+            }
+        }
+    }
+};
+#undef IRINE_TEST_NOINLINE
+} // namespace TestMissionUnswitchInternal
+
 int RunUnitTests()
 {
     int failures = 0;
@@ -476,6 +640,45 @@ int RunUnitTests()
         // Past expiration -> clamped cleanly to 00:00:00
         computeRemainCentis(1800, tEpoch2026, 400, tEpoch2026 + 2000, 0, m, s, c);
         check(m == 0 && s == 0 && c == 0, "Stage timer clamps cleanly to 00:00:00 after expiration");
+    }
+
+    // 10. GCC loop-unswitching switch-in-loop miscompilation guard (-fno-unswitch-loops, PR 117100)
+    {
+        using namespace TestMissionUnswitchInternal;
+        Harness h;
+        h.guildWarActive = true;
+        h.targetCount = 2;
+
+        h.storage.DailyMission[0].nMissionID = 54;
+        h.storage.DailyMission[0].nCounter = 0;
+        h.storage.WeeklyMission[0].nMissionID = 275;
+        h.storage.WeeklyMission[0].nCounter = 0;
+        h.storage.MonthlyMission[0].nMissionID = 890;
+        h.storage.MonthlyMission[0].nCounter = 0;
+
+        h.lists[Daily].push_back(0);
+        h.lists[Weekly].push_back(0);
+        h.lists[Monthly].push_back(0);
+
+        // Pass 1: increment counters without achieving yet (must keep Daily/Weekly/Monthly isolated)
+        h.RunCheck();
+        bool pass1Ok = (h.storage.DailyMission[0].nCounter == 1) &&
+                       (h.storage.WeeklyMission[0].nCounter == 1) &&
+                       (h.storage.MonthlyMission[0].nCounter == 1) &&
+                       (h.queries.size() == 3) &&
+                       (h.queries[0].typeCode == 1 && h.queries[0].missionId == 54  && h.queries[0].counter == 1) &&
+                       (h.queries[1].typeCode == 2 && h.queries[1].missionId == 275 && h.queries[1].counter == 1) &&
+                       (h.queries[2].typeCode == 8 && h.queries[2].missionId == 890 && h.queries[2].counter == 1);
+        check(pass1Ok, "Switch-in-loop mission dispatch isolates Daily, Weekly, and Monthly slots (GCC PR 117100 guard)");
+
+        // Pass 2: achieve all three (must also trigger OnDailyMissionClear and OnWeeklyMissionClear events)
+        h.queries.clear();
+        h.RunCheck();
+        bool pass2Ok = h.storage.DailyMission[0].bAchieve &&
+                       h.storage.WeeklyMission[0].bAchieve &&
+                       h.storage.MonthlyMission[0].bAchieve &&
+                       (h.firedEvents.size() == 2 && h.firedEvents[0] == 55 && h.firedEvents[1] == 56);
+        check(pass2Ok, "Switch-in-loop mission achieve preserves Daily/Weekly clear events under Release optimization");
     }
 
     return failures;
