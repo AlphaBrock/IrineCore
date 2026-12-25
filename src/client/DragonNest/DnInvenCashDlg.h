@@ -9,7 +9,7 @@ class CDnInvenCashDlg : public CEtUIDialog
 {
 public:
 	void SetItem( MIInventoryItem *pItem );
-	void ResetSlot( int nSlotIndex );
+	void ResetSlot( MIInventoryItem *pItem );
 	void SetSlotType( ITEM_SLOT_TYPE slotType );
 
 	void ReleaseNewGain();

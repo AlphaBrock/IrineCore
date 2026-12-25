@@ -621,21 +621,18 @@ void CDnInvenCashDlg::SetItem( MIInventoryItem *pItem )
 	m_pVecInvenSlotDlg[nSlotPage]->SetItem( pItem );
 }
 
-void CDnInvenCashDlg::ResetSlot( int nSlotIndex )
+void CDnInvenCashDlg::ResetSlot( MIInventoryItem *pItem )
 {
+	ASSERT(pItem&&"CDnInvenCashDlg::ResetSlot");
+	if( !pItem ) return;
+
+	int nSlotIndex = pItem->GetSlotIndex();
 	int nSlotPage = nSlotIndex / ITEM_MAX;
 
-	if( (int)m_pVecInvenSlotDlg.size() <= nSlotPage )
-	{
-		ASSERT(0&&"CDnInvenCashDlg::ResetSlot");
-		return;
-	}
-
-#ifdef PRE_ADD_CASHINVENTAB
-	CDnItem * pItem = m_pVecInvenSlotDlg[nSlotPage]->GetSlotItem( nSlotIndex );
-#endif // PRE_ADD_CASHINVENTAB
-
-	m_pVecInvenSlotDlg[nSlotPage]->ResetSlot( nSlotIndex );
+	// Cash items kept in the normal inventory are shown here too, with their normal inventory slot number.
+	// That page may already be trimmed, or the slot may hold a different item, so only clear the slot of this very item.
+	if( nSlotPage < (int)m_pVecInvenSlotDlg.size() && m_pVecInvenSlotDlg[nSlotPage]->GetSlotItem( nSlotIndex ) == pItem )
+		m_pVecInvenSlotDlg[nSlotPage]->ResetSlot( nSlotIndex );
 
 	// Refresh page when an item is deleted.
 #ifdef PRE_ADD_CASHINVENTAB
