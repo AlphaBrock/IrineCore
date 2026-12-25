@@ -47,14 +47,20 @@ impl GmStudioApp {
                         app.selected_account_id = Some(aid);
                         app.push_audit(
                             "账号",
-                            format!("创建账号 '{}' 成功 (AccountID={}, 权限={})", name_log, aid, level),
+                            format!(
+                                "创建账号 '{}' 成功 (AccountID={}, 权限={})",
+                                name_log, aid, level
+                            ),
                             true,
                         );
                         Self::notify_ok(
                             window,
                             cx,
                             "账号创建成功",
-                            format!("账号 {} (ID: {}) 已通过 P_AddAccount 建号完成", name_log, aid),
+                            format!(
+                                "账号 {} (ID: {}) 已通过 P_AddAccount 建号完成",
+                                name_log, aid
+                            ),
                         );
                         app.fetch_accounts(window, cx);
                     }
@@ -105,7 +111,11 @@ impl GmStudioApp {
                             window,
                             cx,
                             "权限已更新",
-                            format!("{} -> {}（角色重新登录后生效）", account_name, account_level_label(new_level)),
+                            format!(
+                                "{} -> {}（角色重新登录后生效）",
+                                account_name,
+                                account_level_label(new_level)
+                            ),
                         );
                         app.fetch_accounts(window, cx);
                     }
@@ -143,8 +153,17 @@ impl GmStudioApp {
                 match res {
                     Ok(()) => {
                         let act = if locked { "封禁" } else { "解封" };
-                        app.push_audit("账号", format!("已{}账号 {} (ID:{})", act, account_name, account_id), true);
-                        Self::notify_ok(window, cx, "状态已变更", format!("已{}账号 {}", act, account_name));
+                        app.push_audit(
+                            "账号",
+                            format!("已{}账号 {} (ID:{})", act, account_name, account_id),
+                            true,
+                        );
+                        Self::notify_ok(
+                            window,
+                            cx,
+                            "状态已变更",
+                            format!("已{}账号 {}", act, account_name),
+                        );
                         app.fetch_accounts(window, cx);
                     }
                     Err(e) => Self::notify_err(window, cx, "操作失败", format!("{:#}", e)),
@@ -166,9 +185,9 @@ impl GmStudioApp {
         self.busy_task = Some(format!("删除账号 {} (#{})...", account_name, account_id));
         cx.notify();
 
-        let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::delete_account(&prof, account_id))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { db::runtime().block_on(db::delete_account(&prof, account_id)) });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -196,7 +215,10 @@ impl GmStudioApp {
                         let msg = format!("{:#}", e);
                         app.push_audit(
                             "账号",
-                            format!("删除账号 {} (ID:{}) 失败: {}", account_name, account_id, msg),
+                            format!(
+                                "删除账号 {} (ID:{}) 失败: {}",
+                                account_name, account_id, msg
+                            ),
                             false,
                         );
                         Self::notify_err(window, cx, "删除账号失败", msg);
@@ -220,17 +242,26 @@ impl GmStudioApp {
         cx.notify();
 
         let acc_clone = account_name.clone();
-        let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::add_cash(&prof, &acc_clone, amount))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { db::runtime().block_on(db::add_cash(&prof, &acc_clone, amount)) });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
                 app.busy_task = None;
                 match res {
                     Ok(()) => {
-                        app.push_audit("充值", format!("为 {} 充值 {} 点券", account_name, amount), true);
-                        Self::notify_ok(window, cx, "点券充值成功", format!("{} +{} 点券", account_name, amount));
+                        app.push_audit(
+                            "充值",
+                            format!("为 {} 充值 {} 点券", account_name, amount),
+                            true,
+                        );
+                        Self::notify_ok(
+                            window,
+                            cx,
+                            "点券充值成功",
+                            format!("{} +{} 点券", account_name, amount),
+                        );
                         app.fetch_accounts(window, cx);
                     }
                     Err(e) => Self::notify_err(window, cx, "点券充值失败", format!("{:#}", e)),
@@ -253,17 +284,26 @@ impl GmStudioApp {
         self.busy_task = Some(format!("为 {} 充值 {} 龙币...", account_name, amount));
         cx.notify();
 
-        let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::add_petal(&prof, account_id, amount))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { db::runtime().block_on(db::add_petal(&prof, account_id, amount)) });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
                 app.busy_task = None;
                 match res {
                     Ok(()) => {
-                        app.push_audit("充值", format!("为 {} 充值 {} 龙币(Petal)", account_name, amount), true);
-                        Self::notify_ok(window, cx, "龙币充值成功", format!("{} +{} 龙币", account_name, amount));
+                        app.push_audit(
+                            "充值",
+                            format!("为 {} 充值 {} 龙币(Petal)", account_name, amount),
+                            true,
+                        );
+                        Self::notify_ok(
+                            window,
+                            cx,
+                            "龙币充值成功",
+                            format!("{} +{} 龙币", account_name, amount),
+                        );
                         app.fetch_accounts(window, cx);
                     }
                     Err(e) => Self::notify_err(window, cx, "龙币充值失败", format!("{:#}", e)),
@@ -398,33 +438,43 @@ impl GmStudioApp {
     ) -> AnyElement {
         let aid = acc.account_id;
         let selected = self.selected_account_id == Some(aid) && !self.show_create_account;
-        kit::list_row(("acc-row", aid as usize), acc.account_name.clone(), selected, pal)
-            .on_click(cx.listener(move |this, _, _, cx| {
-                this.selected_account_id = Some(aid);
-                this.show_create_account = false;
-                cx.notify();
-            }))
-            .child(kit::row_text(
-                acc.account_name.clone(),
-                pal.text,
-                format!("编号 {} · {} 个角色", aid, acc.char_count),
-                pal,
+        kit::list_row(
+            ("acc-row", aid as usize),
+            acc.account_name.clone(),
+            selected,
+            pal,
+        )
+        .on_click(cx.listener(move |this, _, _, cx| {
+            this.selected_account_id = Some(aid);
+            this.show_create_account = false;
+            cx.notify();
+        }))
+        .child(kit::row_text(
+            acc.account_name.clone(),
+            pal.text,
+            format!("编号 {} · {} 个角色", aid, acc.char_count),
+            pal,
+        ))
+        // Only what stands out gets a pill.
+        .when(acc.lock_flag, |d| {
+            d.child(kit::pill("已封禁", pal.status_err))
+        })
+        .when(acc.account_level_code > 0, |d| {
+            d.child(kit::pill(
+                Self::level_name(acc.account_level_code),
+                pal.accent,
             ))
-            // Only what stands out gets a pill.
-            .when(acc.lock_flag, |d| d.child(kit::pill("已封禁", pal.status_err)))
-            .when(acc.account_level_code > 0, |d| {
-                d.child(kit::pill(Self::level_name(acc.account_level_code), pal.accent))
-            })
-            .child(
-                div()
-                    .flex_none()
-                    .min_w(px(96.))
-                    .text_right()
-                    .text_size(px(13.))
-                    .text_color(pal.text_muted)
-                    .child(format!("{} 点券", acc.cash_balance)),
-            )
-            .into_any_element()
+        })
+        .child(
+            div()
+                .flex_none()
+                .min_w(px(96.))
+                .text_right()
+                .text_size(px(13.))
+                .text_color(pal.text_muted)
+                .child(format!("{} 点券", acc.cash_balance)),
+        )
+        .into_any_element()
     }
 
     fn render_create_account(&self, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
@@ -474,7 +524,9 @@ impl GmStudioApp {
                 v_flex()
                     .w_full()
                     .gap(px(16.))
-                    .child(kit::field("账号名", Input::new(&self.new_acc_name_input), pal).flex_none())
+                    .child(
+                        kit::field("账号名", Input::new(&self.new_acc_name_input), pal).flex_none(),
+                    )
                     .child(
                         kit::field(
                             "密码",

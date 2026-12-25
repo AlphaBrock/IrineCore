@@ -24,7 +24,6 @@ const CATEGORIES: &[(&str, Option<&str>)] = &[
     ("角色", Some("角色与成长")),
     ("地图", Some("地图与副本")),
     ("管理", Some("玩家管理与公告")),
-    ("调试", Some("热重载与调试")),
     ("机器人", Some("Player-Bots 队友")),
 ];
 
@@ -97,7 +96,12 @@ fn build_command(cmd: &GmCommandTemplate, values: &[String]) -> Option<String> {
 }
 
 impl GmStudioApp {
-    fn select_command(&mut self, cmd: &GmCommandTemplate, window: &mut Window, cx: &mut Context<Self>) {
+    fn select_command(
+        &mut self,
+        cmd: &GmCommandTemplate,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         self.selected_cmd_id = cmd.id;
         self.fill_command_defaults(cmd, window, cx);
         cx.notify();
@@ -162,7 +166,7 @@ impl GmStudioApp {
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.select_command(cmd, window, cx);
                     }))
-                    .child(kit::row_text(cmd.description, pal.text, "", pal))
+                    .child(kit::row_text(cmd.summary(), pal.text, "", pal))
                     .child(
                         div()
                             .flex_none()
@@ -256,19 +260,23 @@ impl GmStudioApp {
                 ))
             })
             .when(cmd.id == "go", |d| {
-                d.child(h_flex().w_full().flex_wrap().gap(px(8.)).children(
-                    TOWNS.iter().map(|&(id, name)| {
-                        theme::row_button(("cmd-town", id.parse::<usize>().unwrap_or(0)))
-                            .outline()
-                            .label(name)
-                            .on_click(cx.listener(move |this, _, window, cx| {
-                                if let Some(input) = this.cmd_arg_inputs.first() {
-                                    input.update(cx, |s, cx| s.set_value(id, window, cx));
-                                }
-                                cx.notify();
-                            }))
-                    }),
-                ))
+                d.child(
+                    h_flex()
+                        .w_full()
+                        .flex_wrap()
+                        .gap(px(8.))
+                        .children(TOWNS.iter().map(|&(id, name)| {
+                            theme::row_button(("cmd-town", id.parse::<usize>().unwrap_or(0)))
+                                .outline()
+                                .label(name)
+                                .on_click(cx.listener(move |this, _, window, cx| {
+                                    if let Some(input) = this.cmd_arg_inputs.first() {
+                                        input.update(cx, |s, cx| s.set_value(id, window, cx));
+                                    }
+                                    cx.notify();
+                                }))
+                        })),
+                )
             })
             .child(
                 v_flex()
@@ -291,7 +299,7 @@ impl GmStudioApp {
                 v_flex()
                     .w_full()
                     .gap(px(10.))
-                    .child(kit::fact("需要权限", cmd.min_level, pal))
+                    .child(kit::fact("账号权限", cmd.levels, pal))
                     .child(kit::fact("可用位置", cmd.scope, pal)),
             )
     }
@@ -303,7 +311,10 @@ mod tests {
     use super::{GM_COMMANDS, GmCommandTemplate, MAX_ARGS, build_command, default_values, params};
 
     fn cmd(id: &str) -> &'static GmCommandTemplate {
-        GM_COMMANDS.iter().find(|c| c.id == id).expect("unknown command")
+        GM_COMMANDS
+            .iter()
+            .find(|c| c.id == id)
+            .expect("unknown command")
     }
 
     fn strings(values: &[&str]) -> Vec<String> {
@@ -314,7 +325,11 @@ mod tests {
     fn defaults_rebuild_the_documented_command() {
         for c in GM_COMMANDS {
             let params = params(c.syntax);
-            assert!(params.len() <= MAX_ARGS, "{} takes too many arguments", c.command);
+            assert!(
+                params.len() <= MAX_ARGS,
+                "{} takes too many arguments",
+                c.command
+            );
             let expected = format!("{} {}", c.command, c.default_args);
             assert_eq!(
                 build_command(c, &default_values(c)).as_deref(),
@@ -329,7 +344,10 @@ mod tests {
     fn makeitem_fields_match_the_server_order() {
         let c = cmd("makeitem");
         let labels: Vec<&str> = params(c.syntax).iter().map(|p| p.label).collect();
-        assert_eq!(labels, ["ItemID", "数量", "强化", "潜能", "选项", "点券物品天数"]);
+        assert_eq!(
+            labels,
+            ["ItemID", "数量", "强化", "潜能", "选项", "点券物品天数"]
+        );
         assert_eq!(
             build_command(c, &strings(&["100", "1", "", "", "", "7"])).as_deref(),
             Some("/makeitem 100 1 0 0 0 7")

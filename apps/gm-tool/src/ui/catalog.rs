@@ -2,7 +2,7 @@
 //! that holds everything you can do with the selected entry.
 
 use super::{CatalogTab, FontWeightExt, GmStudioApp, NavPage, SettingsTab, kit};
-use crate::icons;
+use crate::icons::{self, IconId};
 use crate::models::{
     BagTab, GameItem, MakeItemArgs, class_name, element_name, job_tier_name, makeitem_command,
     map_type_name, quest_type_name, rank_short,
@@ -30,8 +30,10 @@ struct EntityDetail {
     title: String,
     subtitle: String,
     id: i32,
-    /// Command template plus the button text; `None` when there is nothing to run.
-    command: Option<(String, &'static str)>,
+    /// What each command does, and the command itself.
+    commands: Vec<(&'static str, String)>,
+    /// Limits worth knowing before running them.
+    note: &'static str,
     stats: Vec<(String, String)>,
     description: String,
     facts: Vec<(&'static str, String)>,
@@ -152,9 +154,10 @@ impl GmStudioApp {
             })
             .when(self.catalog_tab == CatalogTab::Maps, |d| {
                 d.child(
-                    div().w(px(170.)).flex_none().child(
-                        Select::new(&self.q_map_type_select).menu_width(px(190.)),
-                    ),
+                    div()
+                        .w(px(170.))
+                        .flex_none()
+                        .child(Select::new(&self.q_map_type_select).menu_width(px(190.))),
                 )
             })
             .when(has_filters, |d| {
@@ -185,10 +188,7 @@ impl GmStudioApp {
                 d.child(self.render_filter_panel(pal, cx))
             })
             .child(self.render_result_line(active, pal, cx))
-            .child(
-                kit::list_card(pal, cx)
-                    .child(self.render_catalog_list(pal, cx)),
-            );
+            .child(kit::list_card(pal, cx).child(self.render_catalog_list(pal, cx)));
 
         kit::split_page(left, self.render_catalog_detail(pal, cx), pal)
     }
@@ -315,14 +315,25 @@ impl GmStudioApp {
                         )
                     }),
             )
-            .when(is_items && !self.show_guild_placeholders && self.hidden_placeholders > 0, |d| {
-                d.child(
-                    h_flex()
-                        .items_center()
-                        .child(format!("已隐藏 {} 件公会说明用物品", self.hidden_placeholders))
-                        .child(self.placeholder_toggle("cat-show-placeholders", "显示", true, cx)),
-                )
-            })
+            .when(
+                is_items && !self.show_guild_placeholders && self.hidden_placeholders > 0,
+                |d| {
+                    d.child(
+                        h_flex()
+                            .items_center()
+                            .child(format!(
+                                "已隐藏 {} 件公会说明用物品",
+                                self.hidden_placeholders
+                            ))
+                            .child(self.placeholder_toggle(
+                                "cat-show-placeholders",
+                                "显示",
+                                true,
+                                cx,
+                            )),
+                    )
+                },
+            )
             .when(is_items && self.show_guild_placeholders, |d| {
                 d.child(
                     h_flex()
@@ -435,12 +446,16 @@ impl GmStudioApp {
                     _ => String::new(),
                 };
                 let row = (it.id, it.name.clone(), Self::item_subtitle(it));
-                icon = Some(self.render_item_icon(icon_index, 38., pal, cx));
+                icon = Some((Some(IconId::Item(icon_index)), LucideIcon::Package));
                 row
             }
             CatalogTab::Monsters => {
                 let m = cat.monsters.get(entity_ix)?;
-                (m.id, m.name.clone(), format!("Lv.{} · 生命 {}", m.level, m.hp))
+                (
+                    m.id,
+                    m.name.clone(),
+                    format!("Lv.{} · 生命 {}", m.level, m.hp),
+                )
             }
             CatalogTab::Maps => {
                 let m = cat.maps.get(entity_ix)?;
@@ -452,18 +467,28 @@ impl GmStudioApp {
             }
             CatalogTab::Skills => {
                 let s = cat.skills.get(entity_ix)?;
+                icon = Some((s.icon.clone(), LucideIcon::Zap));
                 (
                     s.id,
                     s.name.clone(),
-                    Self::join([&s.job_display, element_name(s.element)]),
+                    Self::join([
+                        s.job_display.as_str(),
+                        if (0..=3).contains(&s.element) {
+                            element_name(s.element)
+                        } else {
+                            ""
+                        },
+                    ]),
                 )
             }
             CatalogTab::Npcs => {
                 let n = cat.npcs.get(entity_ix)?;
+                icon = Some((Some(n.icon()), LucideIcon::User));
                 (n.id, n.name.clone(), n.function_desc.clone())
             }
             CatalogTab::Jobs => {
                 let j = cat.jobs.get(entity_ix)?;
+                icon = Some((j.icon.clone(), LucideIcon::Shield));
                 let state = if j.service { "" } else { "未开放" };
                 (
                     j.id,
@@ -492,7 +517,9 @@ impl GmStudioApp {
                     this.selected_entity_idx = Some(entity_ix);
                     cx.notify();
                 }))
-                .children(icon)
+                .children(
+                    icon.map(|(icon, blank)| self.render_icon(icon.as_ref(), blank, 38., pal, cx)),
+                )
                 .child(kit::row_text(title, color, sub, pal))
                 .child(
                     v_flex()
@@ -534,9 +561,11 @@ impl GmStudioApp {
     }
 
     /// Client icon in a fixed box; a neutral glyph stands in while loading or when there is none.
-    pub(super) fn render_item_icon(
+    /// The picture from the game client, or a quiet `blank` symbol when the game has none.
+    pub(super) fn render_icon(
         &self,
-        icon_index: i32,
+        icon: Option<&IconId>,
+        blank: LucideIcon,
         side: f32,
         pal: Palette,
         cx: &mut Context<Self>,
@@ -549,10 +578,10 @@ impl GmStudioApp {
             .overflow_hidden()
             .rounded(px(7.))
             .bg(pal.muted_surface);
-        match self.item_icon(icon_index, cx) {
+        match icon.and_then(|icon| self.icon(icon, cx)) {
             Some(image) => cell.child(img(image).size_full()),
             None => cell.child(
-                Icon::new(LucideIcon::Package)
+                Icon::new(blank)
                     .size(px(side * 0.45))
                     .text_color(pal.text_dimmed),
             ),
@@ -560,22 +589,49 @@ impl GmStudioApp {
         .into_any_element()
     }
 
-    /// Shows one item icon as large as the window allows.
+    /// Picture of the detail panel: a click enlarges it.
+    fn render_zoomable_icon(
+        &self,
+        icon: IconId,
+        side: f32,
+        title: &str,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let title = title.to_string();
+        let can_zoom = self.icon(&icon, cx).is_some();
+        div()
+            .id("detail-icon")
+            .flex_shrink_0()
+            .child(self.render_icon(Some(&icon), LucideIcon::Package, side, pal, cx))
+            .when(can_zoom, |d| {
+                d.cursor_pointer()
+                    .tooltip(|window, cx| Tooltip::new("点击放大").build(window, cx))
+                    .on_click(cx.listener(move |this, _, window, cx| {
+                        this.open_icon_viewer(&icon, title.clone(), window, cx);
+                    }))
+            })
+            .into_any_element()
+    }
+
+    /// Shows one picture as large as the window allows.
     fn open_icon_viewer(
         &mut self,
-        icon_index: i32,
+        icon: &IconId,
         title: String,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
         /// Enough pixels for the largest view on a high-DPI screen.
-        const FACTOR: u32 = 16;
-        let Some(icon) = self.item_icon(icon_index, cx) else {
+        const ENLARGED_PX: u32 = 800;
+        let Some(icon) = self.icon(icon, cx) else {
             return;
         };
+        let native = u32::from(icon.size(0).width).max(1);
+        let factor = (ENLARGED_PX / native).max(4);
         let (Some(smooth), Some(sharp)) = (
-            icons::enlarge(&icon, FACTOR, false),
-            icons::enlarge(&icon, FACTOR, true),
+            icons::enlarge(&icon, factor, false),
+            icons::enlarge(&icon, factor, true),
         ) else {
             return;
         };
@@ -589,9 +645,10 @@ impl GmStudioApp {
             let is_sharp = app.read(cx).zoom_sharp;
             let view = window.viewport_size();
             let room = (view.height - px(220.)).min(view.width - px(120.));
-            let native = icons::ICON_PX as f32;
-            let times = (f32::from(room) / native).floor().clamp(4., FACTOR as f32);
-            let side = px(native * times);
+            let times = (f32::from(room) / native as f32)
+                .floor()
+                .clamp(4., factor as f32);
+            let side = px(native as f32 * times);
             let app = app.clone();
             dialog
                 .title(title.clone())
@@ -609,8 +666,12 @@ impl GmStudioApp {
                                 .overflow_hidden()
                                 .bg(pal.muted_surface)
                                 .child(
-                                    img(if is_sharp { sharp.clone() } else { smooth.clone() })
-                                        .size_full(),
+                                    img(if is_sharp {
+                                        sharp.clone()
+                                    } else {
+                                        smooth.clone()
+                                    })
+                                    .size_full(),
                                 ),
                         )
                         .child(
@@ -619,7 +680,7 @@ impl GmStudioApp {
                                 .justify_between()
                                 .text_size(px(12.))
                                 .text_color(pal.text_muted)
-                                .child(format!("游戏原图 50×50，已放大 {times:.0} 倍"))
+                                .child(format!("游戏原图 {native}×{native}，已放大 {times:.0} 倍"))
                                 .child(
                                     Switch::new("icon-zoom-sharp")
                                         .small()
@@ -713,29 +774,26 @@ impl GmStudioApp {
             )
     }
 
-    fn render_item_detail(
-        &self,
-        it: GameItem,
-        pal: Palette,
-        cx: &mut Context<Self>,
-    ) -> AnyElement {
-        let icon_index = it.icon_index;
-        let icon_title = it.name.clone();
-        let can_zoom = self.item_icon(icon_index, cx).is_some();
-        let icon = div()
-            .id("detail-item-icon")
-            .flex_shrink_0()
-            .child(self.render_item_icon(icon_index, 54., pal, cx))
-            .when(can_zoom, |d| {
-                d.cursor_pointer()
-                    .tooltip(|window, cx| Tooltip::new("点击放大").build(window, cx))
-                    .on_click(cx.listener(move |this, _, window, cx| {
-                        this.open_icon_viewer(icon_index, icon_title.clone(), window, cx);
-                    }))
-            })
-            .into_any_element();
+    fn render_item_detail(&self, it: GameItem, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
+        let icon = self.render_zoomable_icon(IconId::Item(it.icon_index), 54., &it.name, pal, cx);
 
-        let command = makeitem_command(&it, self.makeitem_args(&it, cx));
+        let args = self.makeitem_args(&it, cx);
+        let options = self.catalog.option_count(&it);
+        let option_label = match options {
+            0 => "选项（这件没有）".to_string(),
+            n => format!("选项（1–{n}）"),
+        };
+        // `CmdMakeItem` stops rolling the option as soon as one of the other values is given.
+        let option_note = if options == 0 || args.option > 0 {
+            None
+        } else if !self.catalog.option_is_random(&it) {
+            Some("这件装备不会自动带附加属性，想要就在“潜能和选项”里填一个选项。")
+        } else if args.enchant > 0 || args.potential > 0 {
+            Some("填了强化或潜能，指令就不再随机附加属性，请同时填一个选项。加入邮件不受影响。")
+        } else {
+            None
+        };
+        let command = makeitem_command(&it, args);
         let is_cash = matches!(it.bag_tab, BagTab::Cash(_) | BagTab::Companion);
         let can_enchant = Self::can_enchant(&it);
         let is_normal = it.bag_tab == BagTab::Normal;
@@ -771,7 +829,11 @@ impl GmStudioApp {
                 h_flex()
                     .w_full()
                     .gap(px(12.))
-                    .child(kit::field(count_label, NumberInput::new(&self.mk_count_input), pal))
+                    .child(kit::field(
+                        count_label,
+                        NumberInput::new(&self.mk_count_input),
+                        pal,
+                    ))
                     .when(is_cash, |d| {
                         d.child(kit::field(
                             "天数（0 为永久）",
@@ -792,9 +854,20 @@ impl GmStudioApp {
                     h_flex()
                         .w_full()
                         .gap(px(12.))
-                        .child(kit::field("潜能", NumberInput::new(&self.mk_pot_input), pal))
-                        .child(kit::field("选项", NumberInput::new(&self.mk_opt_input), pal)),
+                        .child(kit::field(
+                            "潜能",
+                            NumberInput::new(&self.mk_pot_input),
+                            pal,
+                        ))
+                        .child(kit::field(
+                            option_label,
+                            NumberInput::new(&self.mk_opt_input),
+                            pal,
+                        )),
                 )
+            })
+            .when_some(option_note, |d, text| {
+                d.child(kit::note(text, pal.status_warn, pal))
             })
             .when(is_normal, |d| {
                 d.child(
@@ -838,13 +911,7 @@ impl GmStudioApp {
                             .label("加入邮件")
                             .on_click(cx.listener(move |this, _, window, cx| {
                                 let args = this.makeitem_args(&for_mail, cx);
-                                this.add_item_to_mail(
-                                    &for_mail,
-                                    args.count.clamp(1, 999) as i16,
-                                    args.enchant.clamp(0, 15) as u8,
-                                    window,
-                                    cx,
-                                );
+                                this.add_item_to_mail(&for_mail, args, window, cx);
                             })),
                     ),
             );
@@ -879,8 +946,13 @@ impl GmStudioApp {
                     .child(Self::render_stats("属性", &it.stats, pal))
             })
             .when(!it.description.is_empty(), |d| {
-                d.child(Separator::horizontal())
-                    .child(Self::render_text("说明", "copy-item-desc", &it.description, pal, cx))
+                d.child(Separator::horizontal()).child(Self::render_text(
+                    "说明",
+                    "copy-item-desc",
+                    &it.description,
+                    pal,
+                    cx,
+                ))
             })
             .child(Separator::horizontal())
             .child(self.render_item_more(&it, pal, cx))
@@ -902,7 +974,11 @@ impl GmStudioApp {
             ("堆叠上限", it.overlap_count.to_string()),
         ];
         if it.is_cash {
-            let state = if it.cash_on_sale { "在售" } else { "未在售" };
+            let state = if it.cash_on_sale {
+                "在售"
+            } else {
+                "未在售"
+            };
             facts.push(("商城", Self::join([state, &it.cash_tag])));
             let period = match it.cash_period {
                 p if p > 0 => format!("{p} 天"),
@@ -960,7 +1036,13 @@ impl GmStudioApp {
             .when(open, |d| {
                 d.children(facts.into_iter().map(|(k, v)| kit::fact(k, v, pal)))
                     .when(!info.is_empty(), |d| {
-                        d.child(Self::render_text("商城说明", "copy-cash-info", &info, pal, cx))
+                        d.child(Self::render_text(
+                            "商城说明",
+                            "copy-cash-info",
+                            &info,
+                            pal,
+                            cx,
+                        ))
                     })
             })
     }
@@ -1028,7 +1110,8 @@ impl GmStudioApp {
             title: String::new(),
             subtitle: String::new(),
             id: 0,
-            command: None,
+            commands: Vec::new(),
+            note: "",
             stats: Vec::new(),
             description: String::new(),
             facts: Vec::new(),
@@ -1042,7 +1125,8 @@ impl GmStudioApp {
                     title: m.name.clone(),
                     subtitle: format!("Lv.{}", m.level),
                     id: m.id,
-                    command: Some((format!("/summonmob {} {count}", m.id), "召唤指令")),
+                    commands: vec![("召唤", format!("/summonmob {} {count}", m.id))],
+                    note: "只能在副本里用。",
                     facts: vec![
                         ("生命", m.hp.to_string()),
                         ("物理攻击", m.atk_phys.to_string()),
@@ -1068,7 +1152,7 @@ impl GmStudioApp {
                     title: m.name.clone(),
                     subtitle: map_type_name(m.map_type).to_string(),
                     id: m.id,
-                    command: Some((format!("/go {}", m.id), "传送指令")),
+                    commands: vec![("传送", format!("/go {}", m.id))],
                     facts: vec![
                         ("子类型", m.map_sub_type.to_string()),
                         ("场景标识", m.tool_name.clone()),
@@ -1078,10 +1162,21 @@ impl GmStudioApp {
             }
             CatalogTab::Skills => {
                 let s = cat.skills.get(ix)?;
+                let player_skill = s.source_table.starts_with("skilltable_character");
                 EntityDetail {
                     title: s.name.clone(),
                     subtitle: s.job_display.clone(),
                     id: s.id,
+                    commands: if player_skill {
+                        vec![("学会技能", format!("/addskill {}", s.id))]
+                    } else {
+                        Vec::new()
+                    },
+                    note: if player_skill {
+                        "账号权限要 99 级，在主城里用。"
+                    } else {
+                        ""
+                    },
                     facts: vec![
                         ("最高等级", s.max_level.to_string()),
                         ("元素", element_name(s.element).to_string()),
@@ -1110,11 +1205,23 @@ impl GmStudioApp {
                     title: j.name.clone(),
                     subtitle: j.english_name.clone(),
                     id: j.id,
-                    command: Some((format!("/changejob {}", j.id), "转职指令")),
+                    commands: if j.parent_job > 0 {
+                        vec![("转职", format!("/setjob {}", j.id))]
+                    } else {
+                        Vec::new()
+                    },
+                    note: "账号权限要 99 级。只能从当前职业往前转一阶，技能会重置。",
                     facts: vec![
                         ("基础职业", class_name(j.base_class).to_string()),
                         ("阶段", job_tier_name(j.job_tier).to_string()),
-                        ("前置职业 ID", j.parent_job.to_string()),
+                        (
+                            "前置职业",
+                            cat.jobs
+                                .iter()
+                                .find(|p| p.id == j.parent_job)
+                                .map(|p| format!("{}（{}）", p.name, p.id))
+                                .unwrap_or_default(),
+                        ),
                         (
                             "状态",
                             if j.service { "已开放" } else { "未开放" }.to_string(),
@@ -1129,6 +1236,8 @@ impl GmStudioApp {
                     title: t.name.clone(),
                     subtitle: format!("需要 Lv.{}", t.level_limit),
                     id: t.id,
+                    commands: vec![("获得称号", format!("/settitle {}", t.id))],
+                    note: "账号权限要 99 级。",
                     stats: t.stats.clone(),
                     description: t.description.clone(),
                     ..blank
@@ -1140,12 +1249,18 @@ impl GmStudioApp {
                     title: q.name.clone(),
                     subtitle: format!("Lv.{} · {}", q.level, quest_type_name(q.quest_type)),
                     id: q.id,
-                    command: Some((format!("/setquest {} 1", q.id), "完成任务指令")),
-                    facts: vec![
+                    commands: vec![
                         (
-                            "可重复",
-                            if q.repeatable { "是" } else { "否" }.to_string(),
+                            "完成任务（99 级）",
+                            format!("/completequest {} 1 0 0", q.id),
                         ),
+                        (
+                            "完成任务（10、20、30 级）",
+                            format!("/setquest {} 1 0", q.id),
+                        ),
+                    ],
+                    facts: vec![
+                        ("可重复", if q.repeatable { "是" } else { "否" }.to_string()),
                         ("地图 ID", q.map_id.to_string()),
                         ("脚本文件", q.talk_file.clone()),
                     ],
@@ -1162,9 +1277,27 @@ impl GmStudioApp {
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let is_monster = self.catalog_tab == CatalogTab::Monsters;
+        let entry = self.selected_entity_idx.unwrap_or(usize::MAX);
+        let (icon, side) = match self.catalog_tab {
+            CatalogTab::Skills => (
+                self.catalog.skills.get(entry).and_then(|s| s.icon.clone()),
+                54.,
+            ),
+            CatalogTab::Jobs => (
+                self.catalog.jobs.get(entry).and_then(|j| j.icon.clone()),
+                54.,
+            ),
+            CatalogTab::Npcs => (self.catalog.npcs.get(entry).map(|n| n.icon()), 84.),
+            _ => (None, 0.),
+        };
+        // The list already shows the blank symbol; here only a real picture earns its space.
+        let icon = icon
+            .filter(|icon| self.icon(icon, cx).is_some())
+            .map(|icon| self.render_zoomable_icon(icon, side, &d.title, pal, cx));
         kit::detail_body("entity-detail-scroll")
-            .child(self.detail_heading(None, d.title, pal.text, d.subtitle, d.id, pal, cx))
-            .when_some(d.command, |body, (command, label)| {
+            .child(self.detail_heading(icon, d.title, pal.text, d.subtitle, d.id, pal, cx))
+            .when(!d.commands.is_empty(), |body| {
+                let several = d.commands.len() > 1;
                 body.child(
                     v_flex()
                         .w_full()
@@ -1176,17 +1309,36 @@ impl GmStudioApp {
                                 pal,
                             )))
                         })
-                        .child(kit::command_line(command.clone(), pal))
-                        .child(
-                            theme::action_button("entity-copy-cmd")
-                                .primary()
-                                .w_full()
-                                .icon(LucideIcon::Copy)
-                                .label("复制指令")
-                                .on_click(cx.listener(move |this, _, window, cx| {
-                                    this.copy_text(command.clone(), label, window, cx);
-                                })),
-                        ),
+                        .children(d.commands.into_iter().enumerate().map(
+                            |(ix, (label, command))| {
+                                v_flex()
+                                    .w_full()
+                                    .gap(px(10.))
+                                    .when(several, |v| v.child(kit::section_title(label, pal)))
+                                    .child(kit::command_line(command.clone(), pal))
+                                    .child(
+                                        theme::action_button(("entity-copy-cmd", ix))
+                                            .map(
+                                                |b| if ix == 0 { b.primary() } else { b.outline() },
+                                            )
+                                            .w_full()
+                                            .icon(LucideIcon::Copy)
+                                            .label("复制指令")
+                                            .on_click(cx.listener(move |this, _, window, cx| {
+                                                this.copy_text(command.clone(), label, window, cx);
+                                            })),
+                                    )
+                            },
+                        ))
+                        .when(!d.note.is_empty(), |v| {
+                            v.child(
+                                div()
+                                    .text_size(px(12.5))
+                                    .line_height(px(19.))
+                                    .text_color(pal.text_muted)
+                                    .child(d.note),
+                            )
+                        }),
                 )
             })
             .when(!d.stats.is_empty(), |body| {

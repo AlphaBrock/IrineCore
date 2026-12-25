@@ -1,7 +1,9 @@
-//! Item icons read straight from the game client's `*.pak` archives.
+//! Item, skill, job and NPC pictures read straight from the game client's `*.pak` archives.
 //!
-//! `_IconImageIndex` addresses `ItemIconNN.dds` atlases exactly like the client does in
-//! `CDnSlotButton::GetIconTexture`: 200 icons per sheet, 50x50 pixels each, sheet number `index / 200 + 1`.
+//! `_IconImageIndex` addresses `ItemIconNN.dds` and `SkillIconNN.dds` atlases exactly like the client
+//! does in `CDnSlotButton::GetIconTexture`: 200 icons per sheet, 50x50 pixels each, sheet number
+//! `index / 200 + 1`. `_JobIcon` counts 55x55 cells of `JobIcon_Main.dds` (`CDnJobIconStatic`).
+//! NPCs have no icon column; their dialogue portrait is found by the name of their dialogue file.
 //! Only the archive tables are read up front; one atlas is inflated the first time an icon on it is shown.
 
 use anyhow::{Context, Result, bail, ensure};
@@ -13,7 +15,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 const ICONS_PER_SHEET: i32 = 200;
-pub const ICON_PX: usize = 50;
+const ICON_PX: usize = 50;
+const JOB_ICON_PX: usize = 55;
+/// Head and shoulders inside a 256x128 portrait: left, top, side.
+const PORTRAIT_CROP: (usize, usize, usize) = (60, 2, 108);
 const PAK_MAGIC: &[u8] = b"EyedentityGames Packing File";
 const PAK_HEADER_LEN: usize = 272;
 const PAK_ENTRY_LEN: usize = 316;
@@ -30,11 +35,130 @@ pub struct SheetRef {
     len: usize,
 }
 
-/// Where every `ItemIcon` atlas of one client folder lives.
+/// One picture the UI can ask for.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum IconId {
+    /// `_IconImageIndex` of an item table.
+    Item(i32),
+    /// `_IconImageIndex` of a skill table.
+    Skill(i32),
+    /// `_JobIcon` of the job table.
+    Job(i32),
+    /// `_TalkFile` of the NPC table.
+    Npc(Arc<str>),
+}
+
+/// One texture file that holds pictures.
+#[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum SheetKey {
+    Item(i32),
+    Skill(i32),
+    Job,
+    /// File name without extension, lower case.
+    Portrait(Arc<str>),
+}
+
+/// Square cell of a texture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Cell {
+    /// Position in a grid of cells with this side.
+    Slot(usize, usize),
+    /// Left, top, side.
+    At(usize, usize, usize),
+}
+
+/// Same character, different spelling: dialogue file name -> portrait file.
+const PORTRAIT_ALIASES: &[(&str, &str)] = &[
+    ("acamedic_jasmin", "qn_npc_academic_jasmine"),
+    ("adventure_alonzo", "qn_npc_master_alonzo"),
+    ("adventurer_guildmaster_decud", "qn_master_decud"),
+    ("adventurer_guildmaster_gunter", "qn_npc_master_gunter"),
+    ("adventurer_guildmaster_hose", "qn_npc_master_jose"),
+    ("adventurer_wilber", "qn_npc_adventure_wilber"),
+    ("apocal_kevin", "qn_crew_kevin"),
+    ("archer_master_adellin", "qn_npc_archer_adellin"),
+    ("archer_master_diana", "qn_npc_archer_diana"),
+    ("archer_master_ishilien", "qn_npc_archer_ishilien"),
+    ("archer_zenya", "qn_npc_lotus_archerzenya"),
+    ("auction_manger_duwen", "qn_duwen"),
+    ("auction_manger_scrooge", "qn_scrooge"),
+    ("auction_manger_shylock", "qn_shylock"),
+    ("book_doctor", "qn_npc_bookdoc"),
+    ("cleric_cedric", "qn_npc_cl_fallen_cedric"),
+    ("cleric_jake", "qn_jake"),
+    ("cleric_master_enoc", "qn_npc_cl_master_enoc"),
+    ("cleric_master_germain", "qn_npc_cl_master_germain"),
+    ("cleric_tomas", "qn_cl_tomas"),
+    ("cleric_yohan", "qn_npc_lotus_yohan"),
+    ("darkelf_teleju", "qn_teleju"),
+    ("deathknight", "qn_npc_death_knight"),
+    ("dream_chandler", "qn_npc_warrior_chandler"),
+    ("dream_harold", "qn_elder_harold"),
+    ("dream_lily", "qn_lily"),
+    ("dream_rose", "qn_rose"),
+    ("dream_velskud", "qn_npc_velskud"),
+    ("eclair", "qn_npc_eclairer"),
+    ("elf_guard_basha", "qn_npc_basha"),
+    ("elite_soldier", "qn_npc_elite_soilder"),
+    ("enoc", "qn_npc_cl_master_enoc"),
+    ("event_ranger_fugus", "qn_ranger_fugus"),
+    ("general_duglars", "qn_npc_genaral_duglas"),
+    ("geraint_wounded", "qn_npc_geraint"),
+    ("gereint", "qn_npc_geraint"),
+    ("gereint_kid", "qn_npc_geraint_kid"),
+    ("goblin_grandfather", "qn_npc_goblin_grandfa"),
+    ("guard_pesent_dalcy", "qn_npc_guard_dalcy"),
+    ("idol_harori", "qn_npc_idol_haloli"),
+    ("item_destroy", "qn_npc_itemdissolution"),
+    ("jasmin", "qn_npc_academic_jasmine"),
+    ("kidnaped_trader_dorin", "qn_blacksmith_dorin"),
+    ("littlegirl_daisy", "qn_npc_daisy"),
+    ("mailbox", "qn_npc_postbox"),
+    ("night_kasius", "qn_npc_king_casius"),
+    ("pilot_hank", "qn_npc_pilothank"),
+    ("plane_ticketer_arnene", "qn_npc_woman_tiketer_arnene"),
+    ("plane_ticketer_sorene", "qn_npc_woman_tiketer_sorene"),
+    ("prairie_prison", "qn_npc_prairietown_man_prison"),
+    ("priest_leonardo", "qn_cl_leonardo"),
+    ("rambert", "qn_npc_warrior_lambert"),
+    ("saruhigedug", "qn_npc_saruhige"),
+    ("scholar_bailey", "qn_npc_scholar_baily"),
+    ("sleeping_rose", "qn_rose"),
+    ("soceress_master_stella", "qn_npc_soceressstella"),
+    ("soceress_master_tiana", "qn_npc_soceresstiana"),
+    ("soceress_tamara", "qn_npc_soceresstamara"),
+    ("sorceress_karakule", "qn_npc_karakule"),
+    ("sorceress_master_cynthia", "qn_soceresscynthia"),
+    ("sorceress_tara", "qn_soceresstara"),
+    ("sorceress_yullia", "qn_npc_soceressyulliaprison"),
+    ("tei", "qn_boy_tei"),
+    ("teramai", "qn_cleric_teramai"),
+    ("trader_dolis", "qn_npc_woman_trader_doris"),
+    ("trader_dorin", "qn_blacksmith_dorin"),
+    ("trader_lucita", "qn_npc_lucita"),
+    ("trader_may", "qn_npc_woman_trader_may"),
+    ("trainer_lindsay", "qn_animal trainer_lindsay"),
+    ("velskud_injured_wing", "qn_npc_velskud"),
+    ("wanderer_elf_riana", "qn_npc_elf_riana"),
+    ("warehouse_champa", "qn_npc_lotus_champa"),
+    ("warrior_fedro", "qn_npc_lotus_warriorfedro"),
+    ("warrior_master_chandler", "qn_npc_warrior_chandler"),
+    ("warrior_master_dunken", "qn_npc_warrior_dunken"),
+    ("warrior_master_herman", "qn_npc_warrior_herman"),
+    ("warrior_master_lodrigo", "qn_npc_warrior_lodrigo"),
+    ("whilerose_lena", "qn_npc_white-rose_lena"),
+    ("whilerose_lena_willdon", "qn_npc_white-rose_lena"),
+    ("whiterose_lena_blackm", "qn_npc_white-rose_lena"),
+    ("wisp_kevin", "qn_crew_kevin"),
+    ("young_scholar_starshy", "qn_npc_scholar_starshy"),
+    ("yuvenciel", "qn_npc_yubaensiael"),
+];
+
+/// Where every picture file of one client folder lives.
 #[derive(Debug)]
 pub struct IconIndex {
     pub client_dir: PathBuf,
-    sheets: HashMap<i32, SheetRef>,
+    sheets: HashMap<SheetKey, SheetRef>,
 }
 
 impl IconIndex {
@@ -42,8 +166,60 @@ impl IconIndex {
         self.sheets.len()
     }
 
-    pub fn sheet(&self, sheet_no: i32) -> Option<&SheetRef> {
-        self.sheets.get(&sheet_no)
+    pub fn sheet(&self, key: &SheetKey) -> Option<&SheetRef> {
+        self.sheets.get(key)
+    }
+
+    /// Portrait of the NPC that uses this dialogue file, e.g. `n001_elder_harold.xml`.
+    fn portrait(&self, talk_file: &str) -> Option<SheetKey> {
+        let file = talk_file.to_ascii_lowercase();
+        let name = file.strip_suffix(".xml").unwrap_or(&file);
+        let name = match name.split_once('_') {
+            Some((no, rest))
+                if no.len() > 1
+                    && no.starts_with('n')
+                    && no[1..].bytes().all(|b| b.is_ascii_digit()) =>
+            {
+                rest
+            }
+            _ => name,
+        };
+        if name.is_empty() {
+            return None;
+        }
+        let alias = PORTRAIT_ALIASES
+            .iter()
+            .find(|(from, _)| *from == name)
+            .map(|(_, to)| to.to_string());
+        ["qn_npc_", "qn_", "qm_"]
+            .iter()
+            .map(|prefix| format!("{prefix}{name}"))
+            .chain(alias)
+            .map(|stem| SheetKey::Portrait(stem.into()))
+            .find(|key| self.sheets.contains_key(key))
+    }
+
+    fn locate(&self, icon: &IconId) -> Option<(SheetKey, Cell)> {
+        let atlas = |index: i32| {
+            (index >= 0).then(|| {
+                (
+                    index / ICONS_PER_SHEET + 1,
+                    Cell::Slot((index % ICONS_PER_SHEET) as usize, ICON_PX),
+                )
+            })
+        };
+        match icon {
+            IconId::Item(index) => atlas(*index).map(|(no, cell)| (SheetKey::Item(no), cell)),
+            IconId::Skill(index) => atlas(*index).map(|(no, cell)| (SheetKey::Skill(no), cell)),
+            IconId::Job(index) => {
+                let slot = usize::try_from(*index).ok()?;
+                Some((SheetKey::Job, Cell::Slot(slot, JOB_ICON_PX)))
+            }
+            IconId::Npc(talk_file) => {
+                let (x, y, side) = PORTRAIT_CROP;
+                Some((self.portrait(talk_file)?, Cell::At(x, y, side)))
+            }
+        }
     }
 
     /// Scans all archives of `client_dir`. The first archive in name order wins, as in `CEtFileSystem`.
@@ -54,14 +230,18 @@ impl IconIndex {
             .map(|e| e.path())
             .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pak")))
             .collect();
-        ensure!(!paks.is_empty(), "{} 下没有 .pak 文件", client_dir.display());
+        ensure!(
+            !paks.is_empty(),
+            "{} 下没有 .pak 文件",
+            client_dir.display()
+        );
         paks.sort_by_key(|p| p.file_name().map(|n| n.to_ascii_lowercase()));
 
         let mut sheets = HashMap::new();
         for pak in &paks {
             // One unreadable archive must not hide the icons of the others.
-            for (no, sheet) in scan_pak(pak).unwrap_or_default() {
-                sheets.entry(no).or_insert(sheet);
+            for (key, sheet) in scan_pak(pak).unwrap_or_default() {
+                sheets.entry(key).or_insert(sheet);
             }
         }
         ensure!(
@@ -88,31 +268,35 @@ impl IconIndex {
     }
 }
 
-/// Sheet number and slot of an `_IconImageIndex`.
-pub fn locate(icon_index: i32) -> Option<(i32, usize)> {
-    (icon_index >= 0).then(|| {
-        (
-            icon_index / ICONS_PER_SHEET + 1,
-            (icon_index % ICONS_PER_SHEET) as usize,
-        )
-    })
-}
-
-fn sheet_no_of(entry_name: &[u8]) -> Option<i32> {
+fn sheet_key_of(entry_name: &[u8]) -> Option<SheetKey> {
     let name = String::from_utf8_lossy(entry_name).to_ascii_lowercase();
-    let file = name.rsplit(['\\', '/']).next()?;
-    let digits = file.strip_prefix("itemicon")?.strip_suffix(".dds")?;
-    if !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return None;
+    let (dir, file) = name.rsplit_once(['\\', '/'])?;
+    let stem = file.strip_suffix(".dds")?;
+    let number = |prefix: &str| -> Option<i32> {
+        let digits = stem.strip_prefix(prefix)?;
+        if !digits.bytes().all(|b| b.is_ascii_digit()) {
+            return None;
+        }
+        digits.parse().ok()
+    };
+    if let Some(no) = number("itemicon") {
+        return Some(SheetKey::Item(no));
     }
-    digits.parse().ok()
+    if let Some(no) = number("skillicon") {
+        return Some(SheetKey::Skill(no));
+    }
+    if stem == "jobicon_main" {
+        return Some(SheetKey::Job);
+    }
+    (dir.ends_with("npcimage") && (stem.starts_with("qn_") || stem.starts_with("qm_")))
+        .then(|| SheetKey::Portrait(stem.into()))
 }
 
 fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-fn scan_pak(pak: &Path) -> Result<BTreeMap<i32, SheetRef>> {
+fn scan_pak(pak: &Path) -> Result<BTreeMap<SheetKey, SheetRef>> {
     let mut f = std::fs::File::open(pak)?;
     let file_len = f.metadata()?.len();
     let mut header = [0u8; PAK_HEADER_LEN];
@@ -132,7 +316,7 @@ fn scan_pak(pak: &Path) -> Result<BTreeMap<i32, SheetRef>> {
     for e in table.chunks_exact(PAK_ENTRY_LEN) {
         let name = &e[..256];
         let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
-        let Some(no) = sheet_no_of(name) else {
+        let Some(key) = sheet_key_of(name) else {
             continue;
         };
         let packed_len = u32_at(e, 256) as usize;
@@ -148,7 +332,7 @@ fn scan_pak(pak: &Path) -> Result<BTreeMap<i32, SheetRef>> {
         if magic[0] & 0x0f != 8 || u16::from_be_bytes(magic) % 31 != 0 {
             continue;
         }
-        out.entry(no).or_insert(SheetRef {
+        out.entry(key).or_insert(SheetRef {
             pak: pak.to_path_buf(),
             offset,
             packed_len,
@@ -181,7 +365,9 @@ fn candidate_client_dirs() -> Vec<PathBuf> {
         }
     };
     let starts = [
-        std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)),
+        std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent().map(Path::to_path_buf)),
         std::env::current_dir().ok(),
     ];
     for start in starts.into_iter().flatten() {
@@ -222,13 +408,19 @@ impl Sheet {
     }
 
     fn from_dds(mut dds: Vec<u8>) -> Result<Self> {
-        ensure!(dds.len() > 128 && dds.starts_with(b"DDS "), "not a DDS file");
+        ensure!(
+            dds.len() > 128 && dds.starts_with(b"DDS "),
+            "not a DDS file"
+        );
         let height = u32_at(&dds, 12) as usize;
         let width = u32_at(&dds, 16) as usize;
         let dxt5 = match &dds[84..88] {
             b"DXT5" => true,
             b"DXT3" => false,
-            other => bail!("unsupported DDS format {:?}", String::from_utf8_lossy(other)),
+            other => bail!(
+                "unsupported DDS format {:?}",
+                String::from_utf8_lossy(other)
+            ),
         };
         ensure!(
             (ICON_PX..=8192).contains(&width) && (ICON_PX..=8192).contains(&height),
@@ -248,31 +440,39 @@ impl Sheet {
     }
 
     /// Straight-alpha BGRA pixels of one icon, or `None` when the slot is outside the atlas or empty.
-    fn icon_bgra(&self, slot: usize) -> Option<Vec<u8>> {
-        let cols = self.width / ICON_PX;
-        let (x0, y0) = (slot % cols * ICON_PX, slot / cols * ICON_PX);
-        if y0 + ICON_PX > self.height {
+    fn icon_bgra(&self, cell: Cell) -> Option<(usize, Vec<u8>)> {
+        let (x0, y0, side) = match cell {
+            Cell::Slot(slot, side) => {
+                let cols = (self.width / side).max(1);
+                (slot % cols * side, slot / cols * side, side)
+            }
+            Cell::At(x, y, side) => (x, y, side),
+        };
+        if x0 + side > self.width || y0 + side > self.height {
             return None;
         }
-        let mut out = vec![0u8; ICON_PX * ICON_PX * 4];
-        for by in y0 / 4..=(y0 + ICON_PX - 1) / 4 {
-            for bx in x0 / 4..=(x0 + ICON_PX - 1) / 4 {
+        let mut out = vec![0u8; side * side * 4];
+        for by in y0 / 4..=(y0 + side - 1) / 4 {
+            for bx in x0 / 4..=(x0 + side - 1) / 4 {
                 let at = (by * self.width.div_ceil(4) + bx) * 16;
                 let px = decode_block(self.blocks.get(at..at + 16)?, self.dxt5);
                 for (i, c) in px.iter().enumerate() {
                     let (x, y) = (bx * 4 + i % 4, by * 4 + i / 4);
-                    if (x0..x0 + ICON_PX).contains(&x) && (y0..y0 + ICON_PX).contains(&y) {
-                        let o = ((y - y0) * ICON_PX + x - x0) * 4;
+                    if (x0..x0 + side).contains(&x) && (y0..y0 + side).contains(&y) {
+                        let o = ((y - y0) * side + x - x0) * 4;
                         out[o..o + 4].copy_from_slice(c);
                     }
                 }
             }
         }
-        out.chunks_exact(4).any(|p| p[3] != 0).then_some(out)
+        out.chunks_exact(4)
+            .any(|p| p[3] != 0)
+            .then_some((side, out))
     }
 
-    pub fn icon(&self, slot: usize) -> Option<Arc<RenderImage>> {
-        let buf = image::RgbaImage::from_raw(ICON_PX as u32, ICON_PX as u32, self.icon_bgra(slot)?)?;
+    fn icon(&self, cell: Cell) -> Option<Arc<RenderImage>> {
+        let (side, pixels) = self.icon_bgra(cell)?;
+        let buf = image::RgbaImage::from_raw(side as u32, side as u32, pixels)?;
         Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
     }
 }
@@ -292,7 +492,12 @@ pub fn enlarge(icon: &RenderImage, factor: u32, sharp: bool) -> Option<Arc<Rende
             .chunks_exact(4)
             .flat_map(|p| {
                 let a = p[3] as f32 / 255.;
-                [p[0] as f32 / 255. * a, p[1] as f32 / 255. * a, p[2] as f32 / 255. * a, a]
+                [
+                    p[0] as f32 / 255. * a,
+                    p[1] as f32 / 255. * a,
+                    p[2] as f32 / 255. * a,
+                    a,
+                ]
             })
             .collect();
         let src = image::ImageBuffer::<image::Rgba<f32>, Vec<f32>>::from_raw(w, h, premultiplied)?;
@@ -359,15 +564,15 @@ pub enum IconLookup {
     Missing,
     Pending,
     /// The caller must load this sheet and hand it to [`IconStore::sheet_loaded`].
-    NeedsSheet(i32, SheetRef),
+    NeedsSheet(SheetKey, SheetRef),
 }
 
 /// Bounded cache of inflated atlases and decoded icons.
 #[derive(Default)]
 pub struct IconStore {
     index: Option<Arc<IconIndex>>,
-    sheets: HashMap<i32, SheetState>,
-    icons: HashMap<i32, (Option<Arc<RenderImage>>, u64)>,
+    sheets: HashMap<SheetKey, SheetState>,
+    icons: HashMap<IconId, (Option<Arc<RenderImage>>, u64)>,
     tick: u64,
     generation: u64,
 }
@@ -385,30 +590,33 @@ impl IconStore {
         self.icons.drain().filter_map(|(_, (img, _))| img).collect()
     }
 
-    pub fn lookup(&mut self, icon_index: i32) -> IconLookup {
+    pub fn lookup(&mut self, icon: &IconId) -> IconLookup {
         self.tick += 1;
         let tick = self.tick;
-        if let Some((img, used)) = self.icons.get_mut(&icon_index) {
+        if let Some((img, used)) = self.icons.get_mut(icon) {
             *used = tick;
             return img.clone().map_or(IconLookup::Missing, IconLookup::Ready);
         }
-        let (Some(index), Some((no, slot))) = (&self.index, locate(icon_index)) else {
+        let Some(index) = &self.index else {
             return IconLookup::Missing;
         };
-        match self.sheets.get_mut(&no) {
+        let Some((key, cell)) = index.locate(icon) else {
+            return IconLookup::Missing;
+        };
+        match self.sheets.get_mut(&key) {
             Some(SheetState::Loading) => IconLookup::Pending,
             Some(SheetState::Failed) => IconLookup::Missing,
             Some(SheetState::Ready(sheet, used)) => {
                 *used = tick;
-                let img = sheet.icon(slot);
-                self.icons.insert(icon_index, (img.clone(), tick));
+                let img = sheet.icon(cell);
+                self.icons.insert(icon.clone(), (img.clone(), tick));
                 img.map_or(IconLookup::Missing, IconLookup::Ready)
             }
-            None => match index.sheet(no) {
+            None => match index.sheet(&key) {
                 Some(src) => {
                     let src = src.clone();
-                    self.sheets.insert(no, SheetState::Loading);
-                    IconLookup::NeedsSheet(no, src)
+                    self.sheets.insert(key.clone(), SheetState::Loading);
+                    IconLookup::NeedsSheet(key, src)
                 }
                 None => IconLookup::Missing,
             },
@@ -419,7 +627,7 @@ impl IconStore {
     pub fn sheet_loaded(
         &mut self,
         generation: u64,
-        no: i32,
+        key: SheetKey,
         sheet: Result<Sheet>,
     ) -> Vec<Arc<RenderImage>> {
         if generation != self.generation {
@@ -429,13 +637,13 @@ impl IconStore {
             Ok(s) => SheetState::Ready(Arc::new(s), self.tick),
             Err(_) => SheetState::Failed,
         };
-        self.sheets.insert(no, state);
+        self.sheets.insert(key, state);
 
-        let mut ready: Vec<(u64, i32)> = self
+        let mut ready: Vec<(u64, SheetKey)> = self
             .sheets
             .iter()
-            .filter_map(|(&k, s)| match s {
-                SheetState::Ready(_, used) => Some((*used, k)),
+            .filter_map(|(k, s)| match s {
+                SheetState::Ready(_, used) => Some((*used, k.clone())),
                 _ => None,
             })
             .collect();
@@ -449,7 +657,8 @@ impl IconStore {
         if self.icons.len() <= MAX_CACHED_ICONS {
             return Vec::new();
         }
-        let mut by_age: Vec<(u64, i32)> = self.icons.iter().map(|(&k, v)| (v.1, k)).collect();
+        let mut by_age: Vec<(u64, IconId)> =
+            self.icons.iter().map(|(k, v)| (v.1, k.clone())).collect();
         by_age.sort_unstable();
         by_age[..by_age.len() - MAX_CACHED_ICONS / 2]
             .iter()
@@ -464,15 +673,81 @@ mod tests {
 
     #[test]
     fn maps_icon_index_to_client_sheet_and_slot() {
-        assert_eq!(locate(0), Some((1, 0)));
-        assert_eq!(locate(199), Some((1, 199)));
-        assert_eq!(locate(22200), Some((112, 0)));
-        assert_eq!(locate(2199854), Some((11000, 54)));
-        assert_eq!(locate(-1), None);
-        assert_eq!(sheet_no_of(br"\resource\ui\mainbar\ItemIcon01.dds"), Some(1));
-        assert_eq!(sheet_no_of(br"\resource\uitemplatetexture\itemicon11000.dds"), Some(11000));
-        assert_eq!(sheet_no_of(br"\resource\ui\itemicon_bg.dds"), None);
-        assert_eq!(sheet_no_of(br"\resource\ui\itemicon.dds"), None);
+        let index = index_with(&[]);
+        let item = |index_no| index.locate(&IconId::Item(index_no));
+        assert_eq!(item(0), Some((SheetKey::Item(1), Cell::Slot(0, 50))));
+        assert_eq!(item(199), Some((SheetKey::Item(1), Cell::Slot(199, 50))));
+        assert_eq!(item(22200), Some((SheetKey::Item(112), Cell::Slot(0, 50))));
+        assert_eq!(
+            item(2199854),
+            Some((SheetKey::Item(11000), Cell::Slot(54, 50)))
+        );
+        assert_eq!(item(-1), None);
+        assert_eq!(
+            index.locate(&IconId::Skill(1210)),
+            Some((SheetKey::Skill(7), Cell::Slot(10, 50)))
+        );
+        assert_eq!(
+            index.locate(&IconId::Job(11)),
+            Some((SheetKey::Job, Cell::Slot(11, 55)))
+        );
+
+        let key = sheet_key_of;
+        assert_eq!(
+            key(br"\resource\ui\mainbar\ItemIcon01.dds"),
+            Some(SheetKey::Item(1))
+        );
+        assert_eq!(
+            key(br"\resource\uitemplatetexture\itemicon11000.dds"),
+            Some(SheetKey::Item(11000))
+        );
+        assert_eq!(key(br"\resource\ui\itemicon_bg.dds"), None);
+        assert_eq!(key(br"\resource\ui\itemicon.dds"), None);
+        assert_eq!(
+            key(br"\resource\ui\mainbar\SkillIcon02.dds"),
+            Some(SheetKey::Skill(2))
+        );
+        // The `_b` sheets are the greyed-out versions.
+        assert_eq!(key(br"\resource\ui\mainbar\SkillIcon02_b.dds"), None);
+        assert_eq!(
+            key(br"\resource\ui\mainbar\JobIcon_Main.dds"),
+            Some(SheetKey::Job)
+        );
+        assert_eq!(
+            key(br"\resource\ui\npc\npcimage\QN_Rose.dds"),
+            Some(SheetKey::Portrait("qn_rose".into()))
+        );
+    }
+
+    fn index_with(portraits: &[&str]) -> IconIndex {
+        let sheet = SheetRef {
+            pak: PathBuf::new(),
+            offset: 0,
+            packed_len: 0,
+            len: 0,
+        };
+        IconIndex {
+            client_dir: PathBuf::new(),
+            sheets: portraits
+                .iter()
+                .map(|&p| (SheetKey::Portrait(p.into()), sheet.clone()))
+                .collect(),
+        }
+    }
+
+    #[test]
+    fn finds_npc_portraits_by_dialogue_file() {
+        let index = index_with(&["qn_elder_harold", "qn_npc_velskud", "qn_blacksmith_dorin"]);
+        let portrait = |file| index.portrait(file);
+        let found = |stem: &str| Some(SheetKey::Portrait(stem.into()));
+        assert_eq!(portrait("n001_elder_harold.xml"), found("qn_elder_harold"));
+        assert_eq!(portrait("N123_Velskud.xml"), found("qn_npc_velskud"));
+        assert_eq!(
+            portrait("n002_trader_dorin.xml"),
+            found("qn_blacksmith_dorin")
+        );
+        assert_eq!(portrait("n900_light_pole.xml"), None);
+        assert_eq!(portrait(""), None);
     }
 
     #[test]
@@ -506,40 +781,49 @@ mod tests {
             let px: Vec<&[u8]> = big.as_bytes(0).unwrap().chunks_exact(4).collect();
             assert_eq!(px[0], [0, 0, 255, 255]);
             assert_eq!(px[7][3], 0);
-            assert!(px.iter().all(|p| p[3] == 0 || p[1] == 0), "green bled into the icon");
+            assert!(
+                px.iter().all(|p| p[3] == 0 || p[1] == 0),
+                "green bled into the icon"
+            );
         }
     }
 
     #[test]
     fn reads_item_icons_when_client_present() {
-        let gameres = Path::new("../../env/GameRes");
-        let Ok(index) = IconIndex::open_configured("") else {
+        let gameres = std::env::var("IRINE_GAMERES").unwrap_or("../../env/GameRes".into());
+        let client = std::env::var("IRINE_CLIENT").unwrap_or_default();
+        let gameres = Path::new(&gameres);
+        let Ok(index) = IconIndex::open_configured(&client) else {
+            println!("skipped: no game client (set IRINE_CLIENT)");
             return;
         };
         if !gameres.is_dir() {
+            println!("skipped: no GameRes (set IRINE_GAMERES)");
             return;
         }
         let cat = crate::dnt::load_gameres_catalog(gameres).expect("failed to load GameRes");
-        let mut sheets: HashMap<i32, Option<Sheet>> = HashMap::new();
+        let mut sheets: HashMap<SheetKey, Option<Sheet>> = HashMap::new();
         // (items, sheet missing, slot empty) per group: native, imported v739.
         let mut stats = [(0usize, 0usize, 0usize); 2];
         let mut missing = BTreeMap::new();
         for it in &cat.items {
             let s = &mut stats[it.source_table.to_ascii_lowercase().contains("v739") as usize];
             s.0 += 1;
-            let Some((no, slot)) = locate(it.icon_index) else {
+            let Some((key, cell)) = index.locate(&IconId::Item(it.icon_index)) else {
                 s.1 += 1;
                 continue;
             };
-            let sheet = sheets
-                .entry(no)
-                .or_insert_with(|| index.sheet(no).map(|r| Sheet::load(r).expect("unreadable atlas")));
+            let sheet = sheets.entry(key.clone()).or_insert_with(|| {
+                index
+                    .sheet(&key)
+                    .map(|r| Sheet::load(r).expect("unreadable atlas"))
+            });
             match sheet {
                 None => {
                     s.1 += 1;
-                    *missing.entry(no).or_insert(0usize) += 1;
+                    *missing.entry(key).or_insert(0usize) += 1;
                 }
-                Some(sheet) if sheet.icon_bgra(slot).is_none() => s.2 += 1,
+                Some(sheet) if sheet.icon_bgra(cell).is_none() => s.2 += 1,
                 Some(_) => {}
             }
         }
@@ -551,7 +835,35 @@ mod tests {
             missing
         );
         for (items, no_sheet, empty) in stats {
-            assert!((no_sheet + empty) * 20 <= items, "too many items without an icon");
+            assert!(
+                (no_sheet + empty) * 20 <= items,
+                "too many items without an icon"
+            );
         }
+
+        let shown = |icon: &IconId| {
+            let Some((key, cell)) = index.locate(icon) else {
+                return false;
+            };
+            let sheet = index
+                .sheet(&key)
+                .map(|r| Sheet::load(r).expect("unreadable picture"));
+            sheet.is_some_and(|s| s.icon_bgra(cell).is_some())
+        };
+        for job in cat.jobs.iter().filter(|j| j.service) {
+            let icon = job.icon.as_ref();
+            assert!(icon.is_some_and(shown), "no badge for {}", job.name);
+        }
+        let skills: Vec<_> = cat.skills.iter().filter_map(|s| s.icon.as_ref()).collect();
+        let blank = skills.iter().filter(|icon| !shown(icon)).count();
+        println!(
+            "{} skills, {} with an icon number, {blank} blank",
+            cat.skills.len(),
+            skills.len()
+        );
+        assert!(blank * 5 <= skills.len());
+        let with_picture = cat.npcs.iter().filter(|n| shown(&n.icon())).count();
+        println!("{with_picture} of {} NPCs have a portrait", cat.npcs.len());
+        assert!(with_picture > 500);
     }
 }

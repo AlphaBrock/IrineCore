@@ -900,7 +900,7 @@ impl GmStudioApp {
             path_row("GameRes 目录", self.catalog_meta.clone(), &self.cfg_gameres_input),
             path_row(
                 "游戏客户端目录",
-                format!("用来显示物品图标。{}", self.icon_meta),
+                format!("用来显示物品、技能、职业图标和 NPC 头像。{}", self.icon_meta),
                 &self.cfg_client_input,
             ),
             kit::input_row(

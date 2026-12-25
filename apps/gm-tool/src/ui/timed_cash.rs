@@ -3,9 +3,7 @@
 use super::{DbStatus, FontWeightExt, GmStudioApp, kit};
 use crate::db;
 use crate::theme::{self, Palette};
-use gpui_kit::component::{
-    button::ButtonVariants, h_flex, input::NumberInput, switch::Switch,
-};
+use gpui_kit::component::{button::ButtonVariants, h_flex, input::NumberInput, switch::Switch};
 use gpui_kit::*;
 
 impl GmStudioApp {
@@ -41,9 +39,22 @@ impl GmStudioApp {
             &self.tc_seconds_input,
             &self.tc_amount_input,
         ]
-        .map(|input| input.read(cx).value().trim().parse::<i32>().ok().filter(|v| *v >= 0));
+        .map(|input| {
+            input
+                .read(cx)
+                .value()
+                .trim()
+                .parse::<i32>()
+                .ok()
+                .filter(|v| *v >= 0)
+        });
         let [Some(hours), Some(secs), Some(amount)] = parsed else {
-            Self::notify_err(window, cx, "数值无效", "小时、秒和点券都要填不小于 0 的整数");
+            Self::notify_err(
+                window,
+                cx,
+                "数值无效",
+                "小时、秒和点券都要填不小于 0 的整数",
+            );
             return;
         };
         // The table rejects anything shorter than ten seconds.
@@ -82,12 +93,7 @@ impl GmStudioApp {
                             ),
                             true,
                         );
-                        Self::notify_ok(
-                            window,
-                            cx,
-                            "已保存",
-                            "从下一次发放开始按新设置执行",
-                        );
+                        Self::notify_ok(window, cx, "已保存", "从下一次发放开始按新设置执行");
                         app.refresh_timed_cash(window, cx);
                     }
                     Err(e) => Self::notify_err(window, cx, "保存配置失败", format!("{:#}", e)),
@@ -112,7 +118,8 @@ impl GmStudioApp {
                 app.busy_task = None;
                 match res {
                     Ok((rewarded, total_cash)) => {
-                        let msg = format!("本次已向 {} 个账号发放共计 {} 点券", rewarded, total_cash);
+                        let msg =
+                            format!("本次已向 {} 个账号发放共计 {} 点券", rewarded, total_cash);
                         app.push_audit("定时点券", msg.clone(), true);
                         Self::notify_ok(window, cx, "立即发放完成", msg);
                         app.refresh_timed_cash(window, cx);
@@ -171,7 +178,11 @@ impl GmStudioApp {
         let rules = vec![
             kit::row(
                 "自动发放",
-                format!("上次发放：{}", cfg.last_run_at),
+                if cfg.last_run_at.is_empty() {
+                    "还没有发放过".to_string()
+                } else {
+                    format!("上次发放：{}", cfg.last_run_at)
+                },
                 h_flex().items_center().gap(px(12.)).child(state).child(
                     Switch::new("sw-tc-enabled")
                         .checked(self.tc_enabled)
@@ -199,9 +210,17 @@ impl GmStudioApp {
                 h_flex()
                     .items_center()
                     .gap(px(8.))
-                    .child(div().w(px(116.)).child(NumberInput::new(&self.tc_hours_input)))
+                    .child(
+                        div()
+                            .w(px(116.))
+                            .child(NumberInput::new(&self.tc_hours_input)),
+                    )
                     .child(unit("小时"))
-                    .child(div().w(px(116.)).child(NumberInput::new(&self.tc_seconds_input)))
+                    .child(
+                        div()
+                            .w(px(116.))
+                            .child(NumberInput::new(&self.tc_seconds_input)),
+                    )
                     .child(unit("秒")),
                 pal,
             ),
@@ -245,7 +264,11 @@ impl GmStudioApp {
                 .iter()
                 .take(20)
                 .map(|log| {
-                    let who = if log.online_only { "在线账号" } else { "所有账号" };
+                    let who = if log.online_only {
+                        "在线账号"
+                    } else {
+                        "所有账号"
+                    };
                     let mut desc = format!(
                         "{who} · {} 个 × {} 点券",
                         log.accounts_rewarded, log.cash_amount

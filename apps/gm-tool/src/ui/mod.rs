@@ -6,20 +6,21 @@ mod dashboard;
 mod kit;
 mod mail;
 mod settings;
+mod sql_console;
 mod timed_cash;
 
+use crate::RefreshAll;
 use crate::commands::GM_COMMANDS;
 use crate::config::{AppConfig, ServiceEndpoint};
 use crate::db;
 use crate::dnt::{self, LoadedCatalog};
-use crate::icons::{IconIndex, IconLookup, IconStore, Sheet};
+use crate::icons::{IconId, IconIndex, IconLookup, IconStore, Sheet};
 use crate::models::{
     AccountRow, AuditLogEntry, CharacterRow, DashboardStats, GameItem, ItemFineCategory,
-    ItemSubSlot, MailAttachment, ServerPortStatus, TimedCashConfig, TimedCashLogRow,
+    ItemSubSlot, MailAttachment, MakeItemArgs, ServerPortStatus, TimedCashConfig, TimedCashLogRow,
 };
 use crate::platform;
 use crate::theme::{self, Palette};
-use crate::RefreshAll;
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
     ActiveTheme, Icon, IndexPath, VirtualListScrollHandle, WindowExt,
@@ -87,6 +88,7 @@ pub enum NavPage {
     Characters,
     TimedCash,
     CommandStudio,
+    Sql,
     Settings,
 }
 
@@ -218,6 +220,7 @@ pub struct GmStudioApp {
     pub icons: RefCell<IconStore>,
     pub icon_meta: String,
     /// Smooth and hard-edged enlargements shown by the icon viewer, released when it opens again.
+    pub sql: sql_console::SqlConsole,
     pub zoomed_icon: Vec<Arc<RenderImage>>,
     pub zoom_sharp: bool,
 
@@ -236,14 +239,14 @@ pub struct GmStudioApp {
     pub q_map_type_select: Entity<SelectState<SearchableVec<FilterOption>>>,
 
     // Active filter values
-    pub f_job: i32,                  // -1 = any, 0 = all-class, 1..9 = base class
+    pub f_job: i32, // -1 = any, 0 = all-class, 1..9 = base class
     pub f_cat: ItemFineCategory,
     pub f_slot: ItemSubSlot,
     pub f_rank: Option<i32>,
-    pub f_cash_mode: i32,            // 0 = any, 1 = normal only, 2 = cash only
-    pub f_table: String,             // "" = any
-    pub f_date_filter: String,       // "" | "dated" | "onsale" | "limited" | "YYYY"
-    pub f_sort: i32,                 // 0=id, 1=date desc, 2=date asc, 3=lv desc, 4=price desc
+    pub f_cash_mode: i32,      // 0 = any, 1 = normal only, 2 = cash only
+    pub f_table: String,       // "" = any
+    pub f_date_filter: String, // "" | "dated" | "onsale" | "limited" | "YYYY"
+    pub f_sort: i32,           // 0=id, 1=date desc, 2=date asc, 3=lv desc, 4=price desc
     pub f_map_type: Option<i32>,
 
     pub show_filters: bool,
@@ -424,12 +427,10 @@ impl GmStudioApp {
             SelectState::new(SearchableVec::new(prof_opts), prof_idx, window, cx).searchable(true)
         });
 
-        let acc_search_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("输入账号名或编号，按回车搜索")
-        });
-        let new_acc_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("例如 player01")
-        });
+        let acc_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("输入账号名或编号，按回车搜索"));
+        let new_acc_name_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("例如 player01"));
         let new_acc_pass_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("最多 12 位英文或数字")
@@ -439,9 +440,7 @@ impl GmStudioApp {
             InputState::new(window, cx).placeholder("输入角色名、账号名或编号，按回车搜索")
         });
         // Catalog filter inputs & selects
-        let q_name_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("输入名称或 ID")
-        });
+        let q_name_input = cx.new(|cx| InputState::new(window, cx).placeholder("输入名称或 ID"));
         let q_lv_min_input = cx.new(|cx| InputState::new(window, cx).placeholder("最低"));
         let q_lv_max_input = cx.new(|cx| InputState::new(window, cx).placeholder("最高"));
 
@@ -522,7 +521,12 @@ impl GmStudioApp {
             )
         });
 
-        let number_input = |value: i64, min: f64, max: f64, step: f64, window: &mut Window, cx: &mut Context<Self>| {
+        let number_input = |value: i64,
+                            min: f64,
+                            max: f64,
+                            step: f64,
+                            window: &mut Window,
+                            cx: &mut Context<Self>| {
             cx.new(|cx| {
                 InputState::new(window, cx)
                     .default_value(value.to_string())
@@ -545,8 +549,7 @@ impl GmStudioApp {
         let edit_char_rebirth_input = number_input(0, 0., 255., 1., window, cx);
         let edit_char_sp_input = number_input(0, 0., 32_767., 10., window, cx);
 
-        let mail_receiver_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("角色名"));
+        let mail_receiver_input = cx.new(|cx| InputState::new(window, cx).placeholder("角色名"));
         let mail_sender_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("发件人名称")
@@ -563,16 +566,15 @@ impl GmStudioApp {
                 .default_value("请查收 GM 发放的附件道具与金币，祝游戏愉快！")
         });
         let mail_gold_input = number_input(0, 0., 1_000_000., 100., window, cx);
-        let mail_item_input = cx.new(|cx| {
-            InputState::new(window, cx).placeholder("输入物品名称或 ID，添加附件")
-        });
+        let mail_item_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("输入物品名称或 ID，添加附件"));
 
         let tc_hours_input = number_input(1, 0., 720., 1., window, cx);
         let tc_seconds_input = number_input(0, 0., 3_599., 1., window, cx);
         let tc_amount_input = number_input(1_000, 1., 10_000_000., 100., window, cx);
 
-        let cmd_search_input =
-            cx.new(|cx| InputState::new(window, cx).placeholder("想做什么？例如：等级、传送、公告"));
+        let cmd_search_input = cx
+            .new(|cx| InputState::new(window, cx).placeholder("想做什么？例如：等级、传送、公告"));
         let cmd_arg_inputs: Vec<Entity<InputState>> = (0..cmd_studio::MAX_ARGS)
             .map(|_| cx.new(|cx| InputState::new(window, cx)))
             .collect();
@@ -602,8 +604,7 @@ impl GmStudioApp {
             cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_world));
         let cfg_db_serverlog_input =
             cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_serverlog));
-        let cfg_db_gsm_input =
-            cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_gsm));
+        let cfg_db_gsm_input = cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_gsm));
         let cfg_db_staging_input =
             cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_staging));
         let cfg_gameres_input = cx.new(|cx| {
@@ -682,15 +683,13 @@ impl GmStudioApp {
             &mk_days_input,
             &mk_mob_count_input,
         ] {
-            subscriptions.push(cx.subscribe_in(
-                input,
-                window,
-                |_, _, ev: &InputEvent, _, cx| {
+            subscriptions.push(
+                cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         cx.notify();
                     }
-                },
-            ));
+                }),
+            );
         }
 
         // Multi-facet Select dropdown subscriptions
@@ -805,15 +804,13 @@ impl GmStudioApp {
             },
         ));
         for input in &cmd_arg_inputs {
-            subscriptions.push(cx.subscribe_in(
-                input,
-                window,
-                |_, _, ev: &InputEvent, _, cx| {
+            subscriptions.push(
+                cx.subscribe_in(input, window, |_, _, ev: &InputEvent, _, cx| {
                     if matches!(ev, InputEvent::Change) {
                         cx.notify();
                     }
-                },
-            ));
+                }),
+            );
         }
         subscriptions.push(cx.subscribe_in(
             &mail_item_input,
@@ -828,8 +825,7 @@ impl GmStudioApp {
             &acc_search_input,
             window,
             |this, input, ev: &InputEvent, window, cx| {
-                let cleared =
-                    matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
+                let cleared = matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
                 if cleared || matches!(ev, InputEvent::PressEnter { .. }) {
                     this.fetch_accounts(window, cx);
                 }
@@ -839,8 +835,7 @@ impl GmStudioApp {
             &char_search_input,
             window,
             |this, input, ev: &InputEvent, window, cx| {
-                let cleared =
-                    matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
+                let cleared = matches!(ev, InputEvent::Change) && input.read(cx).value().is_empty();
                 if cleared || matches!(ev, InputEvent::PressEnter { .. }) {
                     this.fetch_characters(window, cx);
                 }
@@ -900,6 +895,7 @@ impl GmStudioApp {
             selected_entity_idx: None,
             icons: RefCell::default(),
             icon_meta: String::new(),
+            sql: sql_console::SqlConsole::new(window, cx),
             zoomed_icon: Vec::new(),
             zoom_sharp: false,
 
@@ -997,34 +993,50 @@ impl GmStudioApp {
 
     pub fn push_audit(&mut self, category: &str, msg: impl Into<String>, ok: bool) {
         let s = msg.into();
-        self.audit_logs.insert(0, AuditLogEntry::new(category, s, ok));
+        self.audit_logs
+            .insert(0, AuditLogEntry::new(category, s, ok));
         if self.audit_logs.len() > 80 {
             self.audit_logs.truncate(80);
         }
     }
 
-    pub fn notify_ok(window: &mut Window, cx: &mut Context<Self>, title: &str, msg: impl Into<String>) {
+    pub fn notify_ok(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        title: &str,
+        msg: impl Into<String>,
+    ) {
         window.push_notification(
             Notification::success(msg.into()).title(title.to_string()),
             cx,
         );
     }
 
-    pub fn notify_err(window: &mut Window, cx: &mut Context<Self>, title: &str, msg: impl Into<String>) {
-        window.push_notification(
-            Notification::error(msg.into()).title(title.to_string()),
-            cx,
-        );
+    pub fn notify_err(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        title: &str,
+        msg: impl Into<String>,
+    ) {
+        window.push_notification(Notification::error(msg.into()).title(title.to_string()), cx);
     }
 
-    pub fn notify_info(window: &mut Window, cx: &mut Context<Self>, title: &str, msg: impl Into<String>) {
-        window.push_notification(
-            Notification::info(msg.into()).title(title.to_string()),
-            cx,
-        );
+    pub fn notify_info(
+        window: &mut Window,
+        cx: &mut Context<Self>,
+        title: &str,
+        msg: impl Into<String>,
+    ) {
+        window.push_notification(Notification::info(msg.into()).title(title.to_string()), cx);
     }
 
-    pub fn copy_text(&mut self, text: String, label: &str, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn copy_text(
+        &mut self,
+        text: String,
+        label: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
         self.push_audit("剪贴板", format!("已复制 {}: {}", label, text), true);
         Self::notify_ok(window, cx, "已复制到剪贴板", text);
@@ -1081,34 +1093,45 @@ impl GmStudioApp {
         });
     }
 
-    pub fn sync_settings_from_active_profile(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    pub fn sync_settings_from_active_profile(
+        &mut self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let prof = self.config.active_profile().clone();
         self.cfg_profile_name_input
             .update(cx, |s, cx| s.set_value(prof.name.clone(), window, cx));
         self.cfg_db_host_input
             .update(cx, |s, cx| s.set_value(prof.db_host.clone(), window, cx));
-        self.cfg_db_port_input
-            .update(cx, |s, cx| s.set_value(prof.db_port.to_string(), window, cx));
+        self.cfg_db_port_input.update(cx, |s, cx| {
+            s.set_value(prof.db_port.to_string(), window, cx)
+        });
         self.cfg_db_user_input
             .update(cx, |s, cx| s.set_value(prof.db_user.clone(), window, cx));
-        self.cfg_db_pass_input
-            .update(cx, |s, cx| s.set_value(prof.db_password.clone(), window, cx));
-        self.cfg_server_host_input
-            .update(cx, |s, cx| s.set_value(prof.server_host.clone(), window, cx));
-        self.cfg_db_membership_input
-            .update(cx, |s, cx| s.set_value(prof.db_membership.clone(), window, cx));
+        self.cfg_db_pass_input.update(cx, |s, cx| {
+            s.set_value(prof.db_password.clone(), window, cx)
+        });
+        self.cfg_server_host_input.update(cx, |s, cx| {
+            s.set_value(prof.server_host.clone(), window, cx)
+        });
+        self.cfg_db_membership_input.update(cx, |s, cx| {
+            s.set_value(prof.db_membership.clone(), window, cx)
+        });
         self.cfg_db_world_input
             .update(cx, |s, cx| s.set_value(prof.db_world.clone(), window, cx));
-        self.cfg_db_serverlog_input
-            .update(cx, |s, cx| s.set_value(prof.db_serverlog.clone(), window, cx));
+        self.cfg_db_serverlog_input.update(cx, |s, cx| {
+            s.set_value(prof.db_serverlog.clone(), window, cx)
+        });
         self.cfg_db_gsm_input
             .update(cx, |s, cx| s.set_value(prof.db_gsm.clone(), window, cx));
         self.cfg_db_staging_input
             .update(cx, |s, cx| s.set_value(prof.db_staging.clone(), window, cx));
-        self.cfg_sender_input
-            .update(cx, |s, cx| s.set_value(prof.mail_sender.clone(), window, cx));
-        self.mail_sender_input
-            .update(cx, |s, cx| s.set_value(prof.mail_sender.clone(), window, cx));
+        self.cfg_sender_input.update(cx, |s, cx| {
+            s.set_value(prof.mail_sender.clone(), window, cx)
+        });
+        self.mail_sender_input.update(cx, |s, cx| {
+            s.set_value(prof.mail_sender.clone(), window, cx)
+        });
         self.cfg_trust_cert = prof.trust_cert;
 
         let next_ep = self
@@ -1149,6 +1172,7 @@ impl GmStudioApp {
         self.config.active_profile_id = prof_id.to_string();
         let _ = self.config.save();
         self.selected_endpoint_id = None;
+        self.reset_sql_console(cx);
         self.sync_settings_from_active_profile(window, cx);
         self.sync_profile_select(window, cx);
         let pname = self.config.active_profile().name.clone();
@@ -1159,7 +1183,7 @@ impl GmStudioApp {
     }
 
     fn reload_icons(&mut self, cx: &mut Context<Self>) {
-        self.icon_meta = "正在查找物品图标...".to_string();
+        self.icon_meta = "正在查找图标...".to_string();
         let configured = self.config.client_path.clone();
         let task = cx
             .background_executor()
@@ -1170,7 +1194,7 @@ impl GmStudioApp {
                 let index = match res {
                     Ok(index) => {
                         app.icon_meta = format!(
-                            "已读取 {} 张图集：{}",
+                            "已找到 {} 张图片：{}",
                             index.sheet_count(),
                             index.client_dir.display()
                         );
@@ -1192,19 +1216,21 @@ impl GmStudioApp {
     }
 
     /// Returns the icon if it is decoded, and starts loading its atlas in the background if not.
-    pub fn item_icon(&self, icon_index: i32, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
+    pub fn icon(&self, icon: &IconId, cx: &mut Context<Self>) -> Option<Arc<RenderImage>> {
         let mut store = self.icons.borrow_mut();
-        let (no, src) = match store.lookup(icon_index) {
+        let (key, src) = match store.lookup(icon) {
             IconLookup::Ready(img) => return Some(img),
             IconLookup::Missing | IconLookup::Pending => return None,
-            IconLookup::NeedsSheet(no, src) => (no, src),
+            IconLookup::NeedsSheet(key, src) => (key, src),
         };
         let generation = store.generation();
-        let task = cx.background_executor().spawn(async move { Sheet::load(&src) });
+        let task = cx
+            .background_executor()
+            .spawn(async move { Sheet::load(&src) });
         cx.spawn(async move |this, cx| {
             let sheet = task.await;
             let _ = this.update(cx, |app, cx| {
-                let evicted = app.icons.borrow_mut().sheet_loaded(generation, no, sheet);
+                let evicted = app.icons.borrow_mut().sheet_loaded(generation, key, sheet);
                 for img in evicted {
                     cx.drop_image(img, None);
                 }
@@ -1275,19 +1301,31 @@ impl GmStudioApp {
     }
 
     pub fn reset_catalog_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        self.q_name_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.q_lv_min_input.update(cx, |s, cx| s.set_value("", window, cx));
-        self.q_lv_max_input.update(cx, |s, cx| s.set_value("", window, cx));
+        self.q_name_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.q_lv_min_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
+        self.q_lv_max_input
+            .update(cx, |s, cx| s.set_value("", window, cx));
         let first = Some(IndexPath::default().row(0));
-        self.q_job_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_cat_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_slot_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_rank_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_source_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_table_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_date_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_sort_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
-        self.q_map_type_select.update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_job_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_cat_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_slot_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_rank_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_source_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_table_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_date_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_sort_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
+        self.q_map_type_select
+            .update(cx, |s, cx| s.set_selected_index(first, window, cx));
 
         self.f_job = -1;
         self.f_cat = ItemFineCategory::All;
@@ -1303,8 +1341,20 @@ impl GmStudioApp {
 
     pub fn rebuild_catalog_filter(&mut self, cx: &mut Context<Self>) {
         let name_q = self.q_name_input.read(cx).value().trim().to_lowercase();
-        let lv_min = self.q_lv_min_input.read(cx).value().trim().parse::<i32>().ok();
-        let lv_max = self.q_lv_max_input.read(cx).value().trim().parse::<i32>().ok();
+        let lv_min = self
+            .q_lv_min_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i32>()
+            .ok();
+        let lv_max = self
+            .q_lv_max_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i32>()
+            .ok();
 
         // One search box serves names and IDs.
         let id_query = (!name_q.is_empty() && name_q.bytes().all(|b| b.is_ascii_digit()))
@@ -1627,9 +1677,9 @@ impl GmStudioApp {
     ) {
         let prof = self.config.active_profile().clone();
         let label = ep.name.clone();
-        let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::probe_single_endpoint(&prof, &ep))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { db::runtime().block_on(db::probe_single_endpoint(&prof, &ep)) });
         cx.spawn_in(window, async move |this, cx| {
             let st = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -1715,7 +1765,10 @@ impl GmStudioApp {
                         app.db_status = DbStatus::Disconnected(msg.clone());
                         app.push_audit(
                             "数据库",
-                            format!("SQL Server 未连接（离线浏览全量数据表与指令仍可用）: {}", msg),
+                            format!(
+                                "SQL Server 未连接（离线浏览全量数据表与指令仍可用）: {}",
+                                msg
+                            ),
                             false,
                         );
                     }
@@ -1740,8 +1793,9 @@ impl GmStudioApp {
             .update(cx, |s, cx| s.set_value(hours.to_string(), window, cx));
         self.tc_seconds_input
             .update(cx, |s, cx| s.set_value(secs.to_string(), window, cx));
-        self.tc_amount_input
-            .update(cx, |s, cx| s.set_value(tc.cash_amount.to_string(), window, cx));
+        self.tc_amount_input.update(cx, |s, cx| {
+            s.set_value(tc.cash_amount.to_string(), window, cx)
+        });
     }
 
     pub fn sync_char_editor_inputs(
@@ -1757,10 +1811,12 @@ impl GmStudioApp {
         });
         self.edit_char_ftg_input
             .update(cx, |s, cx| s.set_value(ch.fatigue.to_string(), window, cx));
-        self.edit_char_rebirth_input
-            .update(cx, |s, cx| s.set_value(ch.rebirth_coin.to_string(), window, cx));
-        self.edit_char_sp_input
-            .update(cx, |s, cx| s.set_value(ch.skill_point.to_string(), window, cx));
+        self.edit_char_rebirth_input.update(cx, |s, cx| {
+            s.set_value(ch.rebirth_coin.to_string(), window, cx)
+        });
+        self.edit_char_sp_input.update(cx, |s, cx| {
+            s.set_value(ch.skill_point.to_string(), window, cx)
+        });
     }
 
     pub fn fetch_accounts(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1784,7 +1840,8 @@ impl GmStudioApp {
                         app.accounts = rows;
                         if let Some(sel) = app.selected_account_id {
                             if !app.accounts.iter().any(|a| a.account_id == sel) {
-                                app.selected_account_id = app.accounts.first().map(|a| a.account_id);
+                                app.selected_account_id =
+                                    app.accounts.first().map(|a| a.account_id);
                             }
                         }
                     }
@@ -1806,9 +1863,9 @@ impl GmStudioApp {
         self.busy_task = Some("刷新角色列表...".to_string());
         cx.notify();
 
-        let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::list_characters(&prof, &kw, inc_del))
-        });
+        let task = cx
+            .background_executor()
+            .spawn(async move { db::runtime().block_on(db::list_characters(&prof, &kw, inc_del)) });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
@@ -1840,18 +1897,19 @@ impl GmStudioApp {
     pub fn add_item_to_mail(
         &mut self,
         item: &GameItem,
-        count: i16,
-        enchant: u8,
+        args: MakeItemArgs,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let add_cnt = count.clamp(1, 999);
+        let max_count = item.overlap_count.clamp(1, i16::MAX as i32) as i16;
+        let add_cnt = args.count.clamp(1, max_count as i32) as i16;
+        // Gear does not stack, so a second piece becomes its own attachment.
         if let Some(existing) = self
             .mail_attachments
             .iter_mut()
-            .find(|a| a.item_id == item.id)
+            .find(|a| a.item_id == item.id && a.count < a.max_count)
         {
-            existing.count = existing.count.saturating_add(add_cnt).min(999);
+            existing.count = existing.count.saturating_add(add_cnt).min(max_count);
             Self::notify_info(
                 window,
                 cx,
@@ -1870,26 +1928,43 @@ impl GmStudioApp {
             );
             return;
         }
+        // The mail procedures store what they are given, so the random option is rolled here.
+        let option = match args.option {
+            v if v > 0 => v.min(u8::MAX as i32) as u8,
+            _ => self.catalog.roll_option(item, db::random_u32()),
+        };
         self.mail_attachments.push(MailAttachment {
             item_id: item.id,
             item_name: item.name.clone(),
             count: add_cnt,
-            enchant_level: enchant.min(15),
+            enchant_level: args.enchant.clamp(0, 15) as u8,
+            potential: args.potential.clamp(0, u8::MAX as i32) as u8,
+            option,
+            durability: item.durability.clamp(0, i16::MAX as i32) as i16,
             is_cash: item.is_cash,
-            eternity: true,
+            max_count,
         });
         Self::notify_ok(
             window,
             cx,
             "已加入邮件附件",
-            format!("{} (ID: {}) ×{}", item.name, item.id, add_cnt),
+            if args.count > add_cnt as i32 {
+                format!("{} × {add_cnt}，一份附件最多 {max_count} 个", item.name)
+            } else {
+                format!("{} × {add_cnt}", item.name)
+            },
         );
         cx.notify();
     }
 
     // ---- Plume-style Shell Chrome ----
 
-    fn render_top_bar(&self, pal: Palette, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_top_bar(
+        &self,
+        pal: Palette,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let (db_dot, db_state) = match &self.db_status {
             DbStatus::Connecting => (pal.status_warn, "连接中"),
             DbStatus::Connected { .. } => (pal.status_ok, "已连接"),
@@ -1908,7 +1983,10 @@ impl GmStudioApp {
         let danger_fg = cx.theme().danger_foreground;
 
         let top_icon = |icon: LucideIcon, color: Hsla| {
-            Icon::new(icon).size(px(16.)).flex_shrink_0().text_color(color)
+            Icon::new(icon)
+                .size(px(16.))
+                .flex_shrink_0()
+                .text_color(color)
         };
 
         let win_controls = h_flex()
@@ -1927,7 +2005,11 @@ impl GmStudioApp {
                     .hover(move |s| s.bg(hover_bg))
                     .active(move |s| s.bg(active_bg))
                     .window_control_area(WindowControlArea::Min)
-                    .child(Icon::default().path("icons/window-minimize.svg").size(px(17.))),
+                    .child(
+                        Icon::default()
+                            .path("icons/window-minimize.svg")
+                            .size(px(17.)),
+                    ),
             )
             .child(
                 div()
@@ -2143,15 +2225,70 @@ impl GmStudioApp {
                     .flex_1()
                     .min_h_0()
                     .gap(px(3.))
-                    .child(nav_row("nav-dashboard", LucideIcon::House, "概览", NavPage::Dashboard, cx))
-                    .child(nav_row("nav-catalog", LucideIcon::Package, "物品与资料", NavPage::Catalog, cx))
-                    .child(nav_row("nav-mail", LucideIcon::Mail, "发邮件", NavPage::Mail, cx))
-                    .child(nav_row("nav-accounts", LucideIcon::Users, "账号", NavPage::Accounts, cx))
-                    .child(nav_row("nav-characters", LucideIcon::UserCheck, "角色", NavPage::Characters, cx))
-                    .child(nav_row("nav-timed-cash", LucideIcon::Clock, "定时点券", NavPage::TimedCash, cx))
-                    .child(nav_row("nav-cmd", LucideIcon::Terminal, "GM 指令", NavPage::CommandStudio, cx)),
+                    .child(nav_row(
+                        "nav-dashboard",
+                        LucideIcon::House,
+                        "概览",
+                        NavPage::Dashboard,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-catalog",
+                        LucideIcon::Package,
+                        "物品与资料",
+                        NavPage::Catalog,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-mail",
+                        LucideIcon::Mail,
+                        "发邮件",
+                        NavPage::Mail,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-accounts",
+                        LucideIcon::Users,
+                        "账号",
+                        NavPage::Accounts,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-characters",
+                        LucideIcon::UserCheck,
+                        "角色",
+                        NavPage::Characters,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-timed-cash",
+                        LucideIcon::Clock,
+                        "定时点券",
+                        NavPage::TimedCash,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-cmd",
+                        LucideIcon::Terminal,
+                        "GM 指令",
+                        NavPage::CommandStudio,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-sql",
+                        LucideIcon::Database,
+                        "SQL",
+                        NavPage::Sql,
+                        cx,
+                    )),
             )
-            .child(nav_row("nav-settings", LucideIcon::Settings, "设置", NavPage::Settings, cx))
+            .child(nav_row(
+                "nav-settings",
+                LucideIcon::Settings,
+                "设置",
+                NavPage::Settings,
+                cx,
+            ))
     }
 }
 
@@ -2167,6 +2304,7 @@ impl Render for GmStudioApp {
             NavPage::Characters => self.render_characters(pal, window, cx).into_any_element(),
             NavPage::TimedCash => self.render_timed_cash(pal, window, cx).into_any_element(),
             NavPage::CommandStudio => self.render_cmd_studio(pal, window, cx).into_any_element(),
+            NavPage::Sql => self.render_sql_console(pal, window, cx).into_any_element(),
             NavPage::Settings => self.render_settings(pal, window, cx).into_any_element(),
         };
 

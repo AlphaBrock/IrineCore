@@ -124,7 +124,12 @@ pub fn window_bg(cx: &App) -> Hsla {
     if is_glass(cx) {
         transparent_black()
     } else {
-        rgb(if is_dark(cx) { DARK_CANVAS } else { LIGHT_CANVAS }).into()
+        rgb(if is_dark(cx) {
+            DARK_CANVAS
+        } else {
+            LIGHT_CANVAS
+        })
+        .into()
     }
 }
 
@@ -173,7 +178,11 @@ fn apply_accent(theme: &mut Theme, accent: Hsla, button: Hsla, dark: bool) {
 pub fn apply(cx: &mut App) {
     let dark = is_dark(cx);
     let glass = is_glass(cx);
-    let mode = if dark { ThemeMode::Dark } else { ThemeMode::Light };
+    let mode = if dark {
+        ThemeMode::Dark
+    } else {
+        ThemeMode::Light
+    };
     Theme::change(mode, None, cx);
 
     let button: Hsla = rgb(ACCENT).into();
@@ -198,7 +207,6 @@ pub fn apply(cx: &mut App) {
             let background: Hsla = rgb(DARK_BACKGROUND).into();
             theme.background = background;
             theme.tokens.background = background.into();
-            theme.table = background;
             theme.popover = rgb(DARK_POPOVER).into();
             theme.tokens.popover = theme.popover.into();
             theme.input = rgb(DARK_INPUT).into();
@@ -232,6 +240,13 @@ pub fn apply(cx: &mut App) {
             theme.skeleton = rgb(0xf0f1f4).into();
             theme.secondary_hover = rgba(0x0f172a12).into();
         }
+
+        // Tables sit on a card and take its colour.
+        theme.table = transparent_black();
+        theme.tokens.table = theme.table.into();
+        theme.table_head = transparent_black();
+        theme.tokens.table_head = theme.table_head.into();
+        theme.table_head_foreground = theme.muted_foreground;
 
         theme.tab_bar = theme.sidebar;
         theme.tokens.tab_bar = theme.sidebar.into();

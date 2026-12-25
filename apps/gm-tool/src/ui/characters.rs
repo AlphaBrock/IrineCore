@@ -25,14 +25,26 @@ impl GmStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let level = match self.edit_char_level_input.read(cx).value().trim().parse::<u8>() {
+        let level = match self
+            .edit_char_level_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u8>()
+        {
             Ok(v) if (1..=60).contains(&v) => v,
             _ => {
                 Self::notify_err(window, cx, "等级无效", "Cap 60 等级范围须在 1 ~ 60 之间");
                 return;
             }
         };
-        let gold = match self.edit_char_gold_input.read(cx).value().trim().parse::<i64>() {
+        let gold = match self
+            .edit_char_gold_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i64>()
+        {
             Ok(v) if v >= 0 => v,
             _ => {
                 Self::notify_err(window, cx, "金币无效", "请输入非负整数金币数");
@@ -40,34 +52,90 @@ impl GmStudioApp {
             }
         };
         // A typo must not quietly overwrite the stored value with a default.
-        let Ok(ftg) = self.edit_char_ftg_input.read(cx).value().trim().parse::<i16>() else {
+        let Ok(ftg) = self
+            .edit_char_ftg_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i16>()
+        else {
             Self::notify_err(window, cx, "疲劳无效", "请输入 0 到 32767 的整数");
             return;
         };
-        let Ok(rebirth) = self.edit_char_rebirth_input.read(cx).value().trim().parse::<u8>() else {
+        let Ok(rebirth) = self
+            .edit_char_rebirth_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<u8>()
+        else {
             Self::notify_err(window, cx, "复活币无效", "请输入 0 到 255 的整数");
             return;
         };
-        let Ok(sp) = self.edit_char_sp_input.read(cx).value().trim().parse::<i16>() else {
+        let Ok(sp) = self
+            .edit_char_sp_input
+            .read(cx)
+            .value()
+            .trim()
+            .parse::<i16>()
+        else {
             Self::notify_err(window, cx, "技能点无效", "请输入 0 到 32767 的整数");
             return;
         };
 
+        let Some(before) = self
+            .characters
+            .iter()
+            .find(|c| c.character_id == character_id)
+            .cloned()
+        else {
+            return;
+        };
+        // Only what changed is written, so values the list no longer has right stay as they are.
+        let mut edit = db::CharacterEdit::default();
+        let mut changes: Vec<String> = Vec::new();
+        if level != before.level {
+            let Some(exp) = self.catalog.exp_for_level(before.job_code, level) else {
+                Self::notify_err(
+                    window,
+                    cx,
+                    "暂时不能改等级",
+                    "改等级要同时改经验，经验表在游戏数据里。请先到“设置”读取 GameRes。",
+                );
+                return;
+            };
+            edit.level = Some((level, exp));
+            changes.push(format!("等级 {level}"));
+        }
+        if gold != before.coin / 10_000 {
+            // The field only shows whole gold; keep the silver and copper.
+            edit.coin_copper = Some(gold.saturating_mul(10_000) + before.coin % 10_000);
+            changes.push(format!("{gold} 金"));
+        }
+        if ftg != before.fatigue {
+            edit.fatigue = Some(ftg);
+            changes.push(format!("疲劳 {ftg}"));
+        }
+        if rebirth != before.rebirth_coin {
+            edit.rebirth_coin = Some(rebirth);
+            changes.push(format!("复活币 {rebirth}"));
+        }
+        if sp != before.skill_point {
+            edit.skill_point = Some(sp);
+            changes.push(format!("技能点 {sp}"));
+        }
+        if changes.is_empty() {
+            Self::notify_info(window, cx, "没有改动", "数值和现在的一样");
+            return;
+        }
+        let changes = changes.join("、");
+
         let prof = self.config.active_profile().clone();
-        let copper = gold.saturating_mul(10_000);
         self.busy_task = Some(format!("保存角色 {} 属性...", character_name));
         cx.notify();
 
         let task = cx.background_executor().spawn(async move {
-            db::runtime().block_on(db::update_character_offline(
-                &prof,
-                character_id,
-                level,
-                copper,
-                ftg,
-                rebirth,
-                sp,
-            ))
+            db::runtime().block_on(db::update_character_offline(&prof, character_id, &edit))
         });
 
         cx.spawn_in(window, async move |this, cx| {
@@ -78,17 +146,14 @@ impl GmStudioApp {
                     Ok(()) => {
                         app.push_audit(
                             "角色",
-                            format!(
-                                "已更新角色 {} (Lv.{}, {}金, FTG={}, SP={})",
-                                character_name, level, gold, ftg, sp
-                            ),
+                            format!("已更新角色 {character_name}：{changes}"),
                             true,
                         );
                         Self::notify_ok(
                             window,
                             cx,
                             "角色数据已保存",
-                            format!("{} 已更新为 Lv.{} / {}金（建议角色下线后操作以避免回档）", character_name, level, gold),
+                            format!("{character_name}：{changes}"),
                         );
                         app.fetch_characters(window, cx);
                     }
@@ -127,7 +192,12 @@ impl GmStudioApp {
                     Ok(()) => {
                         let act = if deleted { "软删除" } else { "恢复" };
                         app.push_audit("角色", format!("已{}角色 {}", act, character_name), true);
-                        Self::notify_ok(window, cx, "操作完成", format!("已{}角色 {}", act, character_name));
+                        Self::notify_ok(
+                            window,
+                            cx,
+                            "操作完成",
+                            format!("已{}角色 {}", act, character_name),
+                        );
                         app.fetch_characters(window, cx);
                     }
                     Err(e) => Self::notify_err(window, cx, "操作失败", format!("{:#}", e)),
@@ -234,7 +304,9 @@ impl GmStudioApp {
             ),
             pal,
         ))
-        .when(ch.delete_flag, |d| d.child(kit::pill("已删除", pal.status_err)))
+        .when(ch.delete_flag, |d| {
+            d.child(kit::pill("已删除", pal.status_err))
+        })
         .child(
             div()
                 .flex_none()
@@ -387,9 +459,27 @@ impl GmStudioApp {
                         h_flex()
                             .w_full()
                             .gap(px(8.))
-                            .child(preset("cp-lv60", "60 级", &self.edit_char_level_input, "60", cx))
-                            .child(preset("cp-ftg", "满疲劳", &self.edit_char_ftg_input, "700", cx))
-                            .child(preset("cp-gold", "1 万金", &self.edit_char_gold_input, "10000", cx)),
+                            .child(preset(
+                                "cp-lv60",
+                                "60 级",
+                                &self.edit_char_level_input,
+                                "60",
+                                cx,
+                            ))
+                            .child(preset(
+                                "cp-ftg",
+                                "满疲劳",
+                                &self.edit_char_ftg_input,
+                                "800",
+                                cx,
+                            ))
+                            .child(preset(
+                                "cp-gold",
+                                "1 万金",
+                                &self.edit_char_gold_input,
+                                "10000",
+                                cx,
+                            )),
                     )
                     .child(
                         theme::action_button("btn-save-char")
@@ -429,7 +519,13 @@ impl GmStudioApp {
                             cx,
                             move |window, cx| {
                                 app.update(cx, |this, cx| {
-                                    this.toggle_character_delete(cid, name.clone(), true, window, cx)
+                                    this.toggle_character_delete(
+                                        cid,
+                                        name.clone(),
+                                        true,
+                                        window,
+                                        cx,
+                                    )
                                 });
                             },
                         );

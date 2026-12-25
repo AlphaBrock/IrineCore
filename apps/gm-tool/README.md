@@ -1,26 +1,49 @@
 # IrineCore GM Studio (Rust + gpui-kit)
 
-A native, GPU-accelerated desktop GM operations console for **IrineCore (Dragon Nest Cap 60)**, built with Rust and `gpui-kit`, styled after the Plume MicaAlt floating-panel design system.
+A native Windows desktop tool for running an **IrineCore (Dragon Nest Cap 60)** server: look up game
+data, build GM commands, send mail, and manage accounts and characters.
 
-## Key Features
+## Pages
 
-- **Plume-Inspired Native UI & Windows 11 MicaAlt**:
-  - Windows 11 22H2+ (build >= 22621) translucent `MicaAltBackdrop` outer frame with 16px rounded floating navigation rail and workspace canvas, automatic DWM immersive dark-mode synchronization, crisp `Microsoft YaHei UI` + `Consolas` font stack, and single Action Blue (`#006CCA`) interactive accent.
-  - Graceful solid-surface fallback on Windows 10 and instant Light/Dark + Glass/Solid toggles.
-- **Multi-Profile Server Connection & Custom Port Manager**:
-  - Save, switch, duplicate, and delete multiple server connection profiles (local dev, Docker, remote VPS).
-  - Configure independent SQL Server host/port/credentials, override all 5 IrineCore database names (`DNMembership`, `DNWorld`, `DNServerLog`, `DNGSM`, `DNStaging`), and set a separate default game-cluster host.
-  - Full CRUD editor for all cluster TCP service endpoints/ports (SQL Server, Nginx Patch Web, `DNLogServer64`, `DNDBServer64`, `DNCashServer64`, `DNMasterServer64` Village/Game, `DNLoginServer64`, `DNVillageServer64`, `DNGameServer64`, plus any user-defined custom ports), with per-row enable/disable switches, 1-click **LAN Docker (5 exposed ports)** vs **Local Full (10 ports)** presets, clipboard `docker compose ps` auto-import, `.env` / `env/dist/config/*.ini` import, single-node latency test, and full cluster probe.
-- **Full Cap 60 Game Data Explorer & System Mail Composer**:
-  - Parses local `GameRes` `.dnt` tables + `uistring.xml` into 8 virtualized tabs: **Items**, **Monsters**, **Maps**, **Skills**, **NPCs**, **Jobs**, **Titles**, and **Quests**.
-  - Joins `itemtable*.dnt` with `partstable*.dnt`, `weapontable*.dnt`, `glyphskilltable.dnt`, and `jobtable.dnt` to provide 30 granular item categories (Weapons, Armor, Accessories, Cash Weapons, Costumes, 3-Piece Set, Wings, Tails, Decals, Fairies, Enhancement/Skill/Special Crests, Talismans, Jewels/Codes, Sources, Mounts, Pets, Titles, Skill Books, Coupons, Seals, Boxes, Cubes, Consumables, Utility, Quests, Farm/Cook/Fish, Materials), 37 equipment-slot & weapon-subtype filters, class-tree job filtering, level range (`min..max`), rank (`D/C/B/A/S/L/Ancient`), normal/cash source, listing date, and exact `.dnt` table filter. Every split table sharing a prefix is read the same way, so additive imports such as `itemtable_v739.dnt` / `partstable_v739.dnt` / `weapontable_v739.dnt` / `cashcommodity_v739.dnt` show their own slot, class, stats, price, and sale state; pick `itemtable_v739.dnt` in the table filter to list only those. Items whose shop row has no `_SyncDate` show a dash placeholder as the listing date.
-  - Item icons in the list and detail panel, cropped from the `ItemIconNN.dds` atlases inside the game client's `.pak` files (read-only, loaded on demand, no unpacking). The client folder is searched up to two levels below the folders that contain the tool, or can be set under Settings; encrypted official clients are not supported. The client only ships 50x50 item icons; click the one in the detail panel to enlarge it, smoothed or as raw pixels.
-  - Live `/makeitem <ItemID> <Count> <Enchant> <Potential> <Option> <CashDays>` command builder bar (plus `/summonmob`, `/go`, `/changejob`, `/setquest` on their respective tabs) and collapsible right-hand System Mail Composer drawer (`P_SendSystemMail` & `P_AddMailSchedules`).
-- **Account, Character, Timed Cash & GM Command Operations**:
-  - Manage accounts (`P_AddAccount`, GM privilege sync to `DNWorld.dbo.Characters`, `LockFlag`, `P_AddCashIncome`, `P_AddPetalIncomeByAdmin`).
-  - Safe offline character editing directly on `CharacterStatus` (avoiding `P_ModCharacterLevel` anti-cheat traps), soft-delete restore, Timed Cash Reward controller, and offline GM/QA/Player-Bots command studio.
+- **Overview**: account, character, cash and mail totals, service status, recent actions.
+- **Items and data**: items, monsters, maps, skills, NPCs, jobs, titles and quests, read from the
+  local `GameRes` tables. Pick an entry to see its details and the GM commands that use it. Every
+  split table with the same prefix is read the same way, so additive imports such as
+  `itemtable_v739.dnt` need no extra setup; the table filter can list one table only.
+- **Mail**: to one character or to the whole server, with up to five attachments and gold. Gear gets
+  its table durability and a rolled option. The server puts mailed cash items into the normal bag,
+  where they most likely cannot be used, so the page warns and suggests `/makeitem`.
+- **Accounts**: create, recharge, change the GM level, ban, delete.
+- **Characters**: edit level, gold, fatigue, rebirth coins and skill points of an offline character;
+  delete and restore. Only the changed values are written.
+- **Timed cash**: the automatic payout rule, a manual payout, and the log.
+- **GM commands**: slash and bot commands with the account level and place they need. A unit test
+  checks the list against the server source.
+- **SQL**: run T-SQL on any of the five databases, with ready-made queries for common problems.
+- **Settings**: server profiles, service ports, `.env` / INI / `docker compose ps` import, GameRes and
+  client folders, light or dark theme.
 
-## Build & Run
+## SQL page
+
+- Read-only by default. Statements that contain a changing keyword are refused, and the run is rolled
+  back at the end. This guards against mistakes; it is no substitute for a restricted SQL login.
+- Changing data needs the "allow changes" switch and one confirmation per run. The whole script runs
+  in one transaction and is committed only if every batch succeeds, unless the script commits by
+  itself. Statements that SQL Server does not allow in a transaction, such as `ALTER DATABASE`,
+  cannot be run here.
+- `GO` lines split batches. The page shows up to 1,000 rows per result; reads stop after 30 seconds
+  and changes after 120 seconds.
+- `Ctrl+Enter` runs the script. Results can be copied as a table for a spreadsheet.
+
+## Pictures
+
+Item, skill and job icons and NPC portraits come straight from the `.pak` files of the game client
+(read-only, loaded on demand, no unpacking). The client folder is searched up to two levels below the
+folders that contain the tool, or can be set under Settings. Encrypted official clients are not
+supported. The game has no portrait for every NPC: the table does not name one, so the tool matches
+the dialogue file name with the portrait file name and shows a plain symbol when there is no match.
+
+## Build and run
 
 ```powershell
 cd apps/gm-tool
@@ -28,4 +51,9 @@ cargo test
 cargo run --release
 ```
 
-Configuration is persisted to `gm-tool.json` alongside the working directory or executable (legacy v0.1 configs migrate automatically).
+Two tests need game files and are skipped without them. Point `IRINE_GAMERES` at a `GameRes` folder
+and `IRINE_CLIENT` at an unencrypted client folder to run them; add `-- --nocapture` to see whether
+they ran.
+
+Settings are stored in `gm-tool.json` next to the working directory or the executable. The file holds
+the database password, so do not share it.

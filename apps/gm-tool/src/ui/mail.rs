@@ -2,7 +2,8 @@
 
 use super::{FontWeightExt, GmStudioApp, kit};
 use crate::db;
-use crate::models::{GameItem, MailAttachment};
+use crate::icons::IconId;
+use crate::models::{GameItem, MailAttachment, MakeItemArgs};
 use crate::theme::{self, Palette};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
@@ -10,6 +11,7 @@ use gpui_kit::component::{
     button::ButtonVariants,
     h_flex,
     input::{Input, NumberInput, Textarea},
+    menu::{DropdownMenu, PopupMenuItem},
     tab::{Tab, TabBar},
     v_flex,
 };
@@ -61,12 +63,7 @@ impl GmStudioApp {
             return;
         }
         if attachments.is_empty() && gold == 0 && subject.is_empty() {
-            Self::notify_err(
-                window,
-                cx,
-                "邮件内容为空",
-                "请至少填写标题、金币或添加附件",
-            );
+            Self::notify_err(window, cx, "邮件内容为空", "请至少填写标题、金币或添加附件");
             return;
         }
 
@@ -93,6 +90,11 @@ impl GmStudioApp {
         } else {
             parts.join("、")
         };
+        let cash_warning = if attachments.iter().any(|a| a.is_cash) {
+            "其中的点券物品会进普通背包，很可能用不了。"
+        } else {
+            ""
+        };
         let mail = OutgoingMail {
             broadcast,
             receiver,
@@ -104,8 +106,12 @@ impl GmStudioApp {
         };
         let app = cx.entity();
         kit::confirm(
-            if broadcast { "发给全服？" } else { "发送这封邮件？" },
-            format!("收件人：{target}。内容：{contents}。发出后无法撤回。"),
+            if broadcast {
+                "发给全服？"
+            } else {
+                "发送这封邮件？"
+            },
+            format!("收件人：{target}。内容：{contents}。{cash_warning}发出后无法撤回。"),
             "发送",
             broadcast,
             window,
@@ -166,7 +172,10 @@ impl GmStudioApp {
                 match res {
                     Ok(mail_id) => {
                         let summary = if broadcast {
-                            format!("已投递全服定时邮件（附件 {} 件, 金币 {} 金）", att_count, gold)
+                            format!(
+                                "已投递全服定时邮件（附件 {} 件, 金币 {} 金）",
+                                att_count, gold
+                            )
                         } else {
                             format!(
                                 "已发送系统邮件 #{} 给 {}（附件 {} 件, 金币 {} 金）",
@@ -247,7 +256,7 @@ impl GmStudioApp {
         let mut to_rows = vec![kit::row(
             "发给",
             if broadcast {
-                "所有角色都会收到这封邮件"
+                "现有角色下次登录时收到，30 天内有效；之后新建的角色收不到"
             } else {
                 ""
             },
@@ -279,7 +288,13 @@ impl GmStudioApp {
                 )
                 .child(Textarea::new(&self.mail_content_input).h(px(84.)))
                 .into_any_element(),
-            kit::input_row("发件人", "显示在邮件上的名字", &self.mail_sender_input, 260., pal),
+            kit::input_row(
+                "发件人",
+                "显示在邮件上的名字",
+                &self.mail_sender_input,
+                260.,
+                pal,
+            ),
         ];
 
         let mut give_rows: Vec<AnyElement> = self
@@ -294,7 +309,9 @@ impl GmStudioApp {
         give_rows.push(kit::row(
             "金币",
             "单位是金，0 表示不附带",
-            div().w(px(160.)).child(NumberInput::new(&self.mail_gold_input)),
+            div()
+                .w(px(160.))
+                .child(NumberInput::new(&self.mail_gold_input)),
             pal,
         ));
 
@@ -304,7 +321,10 @@ impl GmStudioApp {
                 kit::page_header("发邮件", div(), pal).into_any_element(),
                 kit::group("收件人", to_rows, pal, cx).into_any_element(),
                 kit::group(
-                    format!("附件（{} / {MAX_ATTACHMENTS}）", self.mail_attachments.len()),
+                    format!(
+                        "附件（{} / {MAX_ATTACHMENTS}）",
+                        self.mail_attachments.len()
+                    ),
                     give_rows,
                     pal,
                     cx,
@@ -345,8 +365,9 @@ impl GmStudioApp {
             .map(|it| theme::rank_color(it.rank, self.dark_mode))
             .unwrap_or(pal.text);
         let place = item.as_ref().map(|it| it.bag_tab.label()).unwrap_or("");
+        // This server puts mailed cash items into the normal bag, where they cannot be used.
         let sub = if att.is_cash {
-            format!("放进 {place} · 永久")
+            "从邮件领取会进普通背包，很可能用不了；请改用 /makeitem".to_string()
         } else {
             format!("放进 {place}")
         };
@@ -363,10 +384,55 @@ impl GmStudioApp {
                 .icon(icon)
                 .on_click(cx.listener(move |this, _, _, cx| {
                     if let Some(a) = this.mail_attachments.get_mut(ix) {
-                        a.count = a.count.saturating_add(delta).clamp(1, 999);
+                        a.count = a.count.saturating_add(delta).clamp(1, a.max_count);
                         cx.notify();
                     }
                 }))
+        };
+
+        // The steppers move by one; the number itself opens the usual stack sizes.
+        let (count, max) = (att.count, att.max_count);
+        let count_view = if max > 10 {
+            let app = cx.entity();
+            theme::row_button(("att-count", ix))
+                .ghost()
+                .px(px(4.))
+                .min_w(px(44.))
+                .label(count.to_string())
+                .tooltip("选择数量")
+                .dropdown_menu_with_anchor(Anchor::TopRight, move |mut menu, _, _| {
+                    let mut choices: Vec<i16> =
+                        [1, 10, 50, 100].into_iter().filter(|n| *n < max).collect();
+                    choices.push(max);
+                    for n in choices {
+                        let app = app.clone();
+                        let label = if n == max {
+                            format!("{n}（最多）")
+                        } else {
+                            n.to_string()
+                        };
+                        menu = menu.item(PopupMenuItem::new(label).checked(n == count).on_click(
+                            move |_, _, cx| {
+                                app.update(cx, |this, cx| {
+                                    if let Some(a) = this.mail_attachments.get_mut(ix) {
+                                        a.count = n.min(a.max_count);
+                                        cx.notify();
+                                    }
+                                });
+                            },
+                        ));
+                    }
+                    menu
+                })
+                .into_any_element()
+        } else {
+            div()
+                .w(px(44.))
+                .text_center()
+                .text_size(px(13.5))
+                .text_color(pal.text)
+                .child(count.to_string())
+                .into_any_element()
         };
 
         h_flex()
@@ -375,9 +441,18 @@ impl GmStudioApp {
             .py(px(12.))
             .gap(px(14.))
             .items_center()
-            .child(self.render_item_icon(icon_index, 38., pal, cx))
+            .child(self.render_icon(
+                Some(&IconId::Item(icon_index)),
+                LucideIcon::Package,
+                38.,
+                pal,
+                cx,
+            ))
             .child(kit::row_text(att.item_name.clone(), color, sub, pal))
             .when(useless, |d| d.child(kit::pill("没有用处", pal.status_warn)))
+            .when(att.is_cash, |d| {
+                d.child(kit::pill("点券物品", pal.status_warn))
+            })
             .when(can_enchant, |d| {
                 d.child(
                     theme::row_button(("att-enh", ix))
@@ -403,14 +478,7 @@ impl GmStudioApp {
                     .flex_none()
                     .items_center()
                     .child(step("att-dec", LucideIcon::Minus, -1, cx))
-                    .child(
-                        div()
-                            .w(px(44.))
-                            .text_center()
-                            .text_size(px(13.5))
-                            .text_color(pal.text)
-                            .child(att.count.to_string()),
-                    )
+                    .child(count_view)
                     .child(step("att-inc", LucideIcon::Plus, 1, cx)),
             )
             .child(
@@ -474,11 +542,21 @@ impl GmStudioApp {
                     .rounded(px(8.))
                     .cursor_pointer()
                     .hover(move |s| s.bg(pal.hover_bg))
-                    .child(self.render_item_icon(it.icon_index, 34., pal, cx))
+                    .child(self.render_icon(
+                        Some(&IconId::Item(it.icon_index)),
+                        LucideIcon::Package,
+                        34.,
+                        pal,
+                        cx,
+                    ))
                     .child(kit::row_text(it.name.clone(), color, sub, pal))
-                    .child(Icon::new(LucideIcon::Plus).size(px(16.)).text_color(pal.accent))
+                    .child(
+                        Icon::new(LucideIcon::Plus)
+                            .size(px(16.))
+                            .text_color(pal.accent),
+                    )
                     .on_click(cx.listener(move |this, _, window, cx| {
-                        this.add_item_to_mail(&it, 1, 0, window, cx);
+                        this.add_item_to_mail(&it, MakeItemArgs::default(), window, cx);
                         this.mail_item_input
                             .update(cx, |s, cx| s.set_value("", window, cx));
                         this.update_mail_hits(cx);

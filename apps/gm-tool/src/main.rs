@@ -7,6 +7,7 @@ mod dnt;
 mod icons;
 mod models;
 mod platform;
+mod sql;
 mod theme;
 mod ui;
 
@@ -23,9 +24,7 @@ struct AppAssets;
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         if path == APP_ICON_ASSET {
-            return Ok(Some(Cow::Borrowed(include_bytes!(
-                "../assets/icon-64.png"
-            ))));
+            return Ok(Some(Cow::Borrowed(include_bytes!("../assets/icon-64.png"))));
         }
         AllAssets.load(path)
     }
@@ -65,11 +64,7 @@ fn main() {
         theme::apply(cx);
 
         let mut window_options = WindowOptions {
-            window_bounds: Some(WindowBounds::centered(
-                None,
-                size(px(1420.), px(880.)),
-                cx,
-            )),
+            window_bounds: Some(WindowBounds::centered(None, size(px(1420.), px(880.)), cx)),
             titlebar: Some(TitleBar::title_bar_options()),
             window_min_size: Some(size(px(1080.), px(680.))),
             ..Default::default()

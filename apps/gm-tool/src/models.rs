@@ -1,3 +1,4 @@
+use crate::icons::IconId;
 use chrono::Local;
 
 #[derive(Debug, Clone)]
@@ -434,7 +435,12 @@ pub fn makeitem_command(item: &GameItem, args: MakeItemArgs) -> String {
     match item.bag_tab {
         BagTab::Quest => format!("/makeitem {} {}", item.id, count),
         BagTab::Cash(_) | BagTab::Companion => {
-            format!("/makeitem {} {} 0 0 0 {}", item.id, count, args.cash_days.max(0))
+            format!(
+                "/makeitem {} {} 0 0 0 {}",
+                item.id,
+                count,
+                args.cash_days.max(0)
+            )
         }
         BagTab::Normal => format!(
             "/makeitem {} {} {} {} {}",
@@ -467,6 +473,10 @@ pub struct GameItem {
     /// Listed in `instantitemtable.dnt`; the server removes it when the character logs in.
     pub removed_at_login: bool,
     pub overlap_count: i32,
+    /// Full durability of weapons and armour; 0 for everything else.
+    pub durability: i32,
+    /// Key into `LoadedCatalog::potentials`; 0 when the item has no random option.
+    pub potential_id: i32,
     pub icon_index: i32,
     pub need_job_class: String,
     /// Bitmask of base classes 1..=9 (bit `c` set => base class `c`); 0 means unrestricted (all classes).
@@ -526,6 +536,7 @@ pub struct GameSkill {
     pub max_level: i32,
     pub element: i32,
     pub source_table: String,
+    pub icon: Option<IconId>,
 }
 
 #[derive(Debug, Clone)]
@@ -539,6 +550,13 @@ pub struct GameNpc {
     pub script_file: String,
 }
 
+impl GameNpc {
+    /// Dialogue portrait; about half of the NPCs have one.
+    pub fn icon(&self) -> IconId {
+        IconId::Npc(self.talk_file.as_str().into())
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct GameJob {
@@ -550,6 +568,7 @@ pub struct GameJob {
     pub job_tier: i32,
     pub parent_job: i32,
     pub service: bool,
+    pub icon: Option<IconId>,
 }
 
 #[derive(Debug, Clone)]
@@ -583,8 +602,13 @@ pub struct MailAttachment {
     pub item_name: String,
     pub count: i16,
     pub enchant_level: u8,
+    pub potential: u8,
+    /// 1-based random option, 0 for none.
+    pub option: u8,
+    pub durability: i16,
     pub is_cash: bool,
-    pub eternity: bool,
+    /// Most units one stack holds.
+    pub max_count: i16,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -798,8 +822,8 @@ pub fn classify_item(
         6 | 13 | 22 | 24 | 25 | 63 | 83 | 86 | 87 | 105 | 111 | 114 | 117 | 118 | 121 | 123
         | 125 | 130 | 131 => ItemFineCategory::BuffConsumable,
         9 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 23 | 26 | 29 | 30 | 31 | 33 | 40 | 41 | 42
-        | 47 | 53 | 59 | 61 | 68 | 69 | 71 | 72 | 74 | 77 | 79 | 89 | 94 | 98 | 108 | 115
-        | 116 | 119 | 120 | 129 | 134 | 135 | 137 => ItemFineCategory::UtilityExpand,
+        | 47 | 53 | 59 | 61 | 68 | 69 | 71 | 72 | 74 | 77 | 79 | 89 | 94 | 98 | 108 | 115 | 116
+        | 119 | 120 | 129 | 134 | 135 | 137 => ItemFineCategory::UtilityExpand,
         7 | 95 | 96 | 126 | 127 => ItemFineCategory::QuestTicket,
         50 | 52 | 54 | 55 | 56 | 57 | 60 | 64 | 65 | 66 | 76 => ItemFineCategory::FarmCookFish,
         _ => ItemFineCategory::MaterialEtc,
@@ -859,6 +883,8 @@ mod tests {
             guild_placeholder: false,
             removed_at_login: false,
             overlap_count: 1,
+            durability: 0,
+            potential_id: 0,
             icon_index: 0,
             need_job_class: String::new(),
             base_class_mask: 0,
@@ -901,7 +927,14 @@ mod tests {
             "/makeitem 103 1"
         );
         assert_eq!(
-            makeitem_command(&cash, MakeItemArgs { count: 0, cash_days: -5, ..args }),
+            makeitem_command(
+                &cash,
+                MakeItemArgs {
+                    count: 0,
+                    cash_days: -5,
+                    ..args
+                }
+            ),
             "/makeitem 100 1 0 0 0 0"
         );
     }

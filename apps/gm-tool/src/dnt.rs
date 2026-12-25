@@ -2,6 +2,7 @@
 //! Parses Items (joined with `partstable*.dnt`, `weapontable*.dnt`, `glyphskilltable.dnt`, and `jobtable.dnt`),
 //! Monsters, Maps, Skills, NPCs, Jobs, Titles (`appellationtable.dnt`), and Quests (`questtable.dnt`).
 
+use crate::icons::IconId;
 use crate::models::{
     BagTab, GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
     ItemSubSlot, class_name, classify_item,
@@ -22,6 +23,10 @@ pub struct LoadedCatalog {
     pub jobs: Vec<GameJob>,
     pub titles: Vec<GameTitle>,
     pub quests: Vec<GameQuest>,
+    /// `potentialtable*.dnt`: potential ID -> weight of every option, in table order.
+    pub potentials: HashMap<i32, Vec<i32>>,
+    /// `_Experience` of `playerleveltable.dnt`, keyed by row ID.
+    level_exp: HashMap<i32, i32>,
     pub dnt_count: usize,
     pub uistring_count: usize,
     pub load_ms: u128,
@@ -348,8 +353,8 @@ fn collect_structured_stats(
         let mut merged = false;
         for &(lo, hi, merged_lbl) in &pairs {
             if st == lo {
-                if let Some(j) = (i + 1..raw_entries.len())
-                    .find(|&j| !used[j] && raw_entries[j].0 == hi)
+                if let Some(j) =
+                    (i + 1..raw_entries.len()).find(|&j| !used[j] && raw_entries[j].0 == hi)
                 {
                     used[i] = true;
                     used[j] = true;
@@ -450,11 +455,12 @@ impl<'a> SliceReader<'a> {
         }
         if need {
             let bytes = self.take(slen)?;
-            Ok(Some(
-                String::from_utf8_lossy(bytes)
-                    .trim_end_matches('\0')
-                    .to_string(),
-            ))
+            // Untranslated names are still in the Korean code page.
+            let text = match std::str::from_utf8(bytes) {
+                Ok(text) => text.into(),
+                Err(_) => encoding_rs::EUC_KR.decode_without_bom_handling(bytes).0,
+            };
+            Ok(Some(text.trim_end_matches('\0').to_string()))
         } else {
             self.skip(slen)?;
             Ok(None)
@@ -546,10 +552,7 @@ fn load_int_lookup(
 }
 
 /// Resolve `_NeedJobClass` strings like `"1"`, `"1;3"`, or `"46"` into a base-class bitmask and Chinese display label.
-fn resolve_job_requirement(
-    raw: &str,
-    job_info: &HashMap<i32, (String, u8)>,
-) -> (u16, String) {
+fn resolve_job_requirement(raw: &str, job_info: &HashMap<i32, (String, u8)>) -> (u16, String) {
     let trimmed = raw.trim();
     if trimmed.is_empty() || trimmed == "0" {
         return (0, "全职业".to_string());
@@ -598,6 +601,7 @@ fn parse_jobs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>>
     let c_en = hdr.col("_EnglishName");
     let c_cls = hdr.col("_Class");
     let c_svc = hdr.col("_Service");
+    let c_icon = hdr.col("_JobIcon");
 
     let mut out = Vec::with_capacity(hdr.data_count);
 
@@ -609,6 +613,7 @@ fn parse_jobs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>>
         let mut english_name = String::new();
         let mut base_class = 0u8;
         let mut service = false;
+        let mut icon = 0i32;
 
         for (i, &ft) in hdr.field_types.iter().enumerate() {
             match ft {
@@ -630,6 +635,8 @@ fn parse_jobs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>>
                         base_class = v.clamp(0, 255) as u8;
                     } else if Some(i) == c_svc {
                         service = v != 0;
+                    } else if Some(i) == c_icon {
+                        icon = v;
                     }
                 }
             }
@@ -652,6 +659,8 @@ fn parse_jobs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>>
             job_tier,
             parent_job,
             service,
+            // Badge 0 is the warrior; everyone else with a 0 has none.
+            icon: (icon > 0 || id == 1).then_some(IconId::Job(icon)),
         });
     }
     out.sort_by_key(|j| j.id);
@@ -835,14 +844,12 @@ fn load_cash_commodities(
             .unwrap_or_default();
 
         let tag_clean = state_dup.trim();
-        let clean_tag = if tag_clean.is_empty()
-            || tag_clean.eq_ignore_ascii_case("NONE")
-            || tag_clean == "0"
-        {
-            String::new()
-        } else {
-            tag_clean.to_string()
-        };
+        let clean_tag =
+            if tag_clean.is_empty() || tag_clean.eq_ignore_ascii_case("NONE") || tag_clean == "0" {
+                String::new()
+            } else {
+                tag_clean.to_string()
+            };
 
         for item_id in item_ids {
             if item_id <= 0 {
@@ -893,6 +900,7 @@ struct ItemColIndices {
     overlap_count: Option<usize>,
     icon_index: Option<usize>,
     need_job_class: Option<usize>,
+    type_param1: Option<usize>,
     states: [(Option<usize>, Option<usize>, Option<usize>); 10],
 }
 
@@ -905,6 +913,99 @@ struct DeliveryLookups {
     guild_placeholders: HashMap<i32, i32>,
     /// Items the server deletes at login, keyed by item ID (`instantitemtable.dnt`).
     instant_items: HashMap<i32, i32>,
+    /// `_Durability` of weapons and armour, keyed by item ID.
+    durability: HashMap<i32, i32>,
+}
+
+/// Item types that get a random option when the server creates them (`CDNUserItem::MakeItemStruct`):
+/// weapon, armour, crest and talisman.
+fn rolls_option(item_type: i32) -> bool {
+    matches!(item_type, 0 | 1 | 38 | 132)
+}
+
+/// Collects option weights the way `CDNGameDataManager::LoadPotentialData` does.
+fn load_potentials(path: &Path, out: &mut HashMap<i32, Vec<i32>>) -> Result<()> {
+    let raw = std::fs::read(path)?;
+    let mut r = SliceReader::new(&raw);
+    let hdr = parse_dnt_header(&mut r)?;
+    let (Some(id_col), Some(ratio_col)) = (hdr.col("_PotentialID"), hdr.col("_PotentialRatio"))
+    else {
+        return Ok(());
+    };
+    for _ in 0..hdr.data_count {
+        let _ = r.read_i32()?;
+        let mut id = 0i32;
+        let mut ratio = 0f32;
+        for (i, &ft) in hdr.field_types.iter().enumerate() {
+            match ft {
+                1 => {
+                    let _ = r.read_or_skip_str(false)?;
+                }
+                6 => r.skip(8)?,
+                _ => {
+                    let v = r.read_i32()?;
+                    if i == id_col {
+                        id = v;
+                    } else if i == ratio_col {
+                        ratio = f32::from_bits(v as u32);
+                    }
+                }
+            }
+        }
+        if id >= 1 {
+            out.entry(id)
+                .or_default()
+                .push(((ratio + 0.001) * 100.0) as i32);
+        }
+    }
+    Ok(())
+}
+
+impl LoadedCatalog {
+    /// Experience at which a character of `job` reaches `level`. `None` while no table is loaded.
+    pub fn exp_for_level(&self, job: u8, level: u8) -> Option<i32> {
+        const LEVELS_PER_JOB: i32 = 100;
+        let row = |job: i32| (job - 1) * LEVELS_PER_JOB + level as i32;
+        self.level_exp
+            .get(&row(job as i32))
+            .or_else(|| self.level_exp.get(&row(1)))
+            .copied()
+    }
+
+    /// How many random options an item has; 0 when it has none.
+    pub fn option_count(&self, item: &GameItem) -> usize {
+        self.potentials.get(&item.potential_id).map_or(0, Vec::len)
+    }
+
+    fn option_weights(&self, item: &GameItem) -> (&[i32], i64) {
+        let weights = self
+            .potentials
+            .get(&item.potential_id)
+            .map_or(&[][..], Vec::as_slice);
+        (weights, weights.iter().map(|&w| w.max(0) as i64).sum())
+    }
+
+    /// Whether the server picks an option by itself. Much gear lists options with no chance at
+    /// all, so it only gets one when the option is given.
+    pub fn option_is_random(&self, item: &GameItem) -> bool {
+        self.option_weights(item).1 > 0
+    }
+
+    /// Picks an option by the table weights. `roll` is any random number.
+    pub fn roll_option(&self, item: &GameItem, roll: u32) -> u8 {
+        let (weights, total) = self.option_weights(item);
+        if total <= 0 {
+            return 0;
+        }
+        let mut left = roll as i64 % total;
+        for (ix, &w) in weights.iter().enumerate() {
+            left -= w.max(0) as i64;
+            if left < 0 {
+                return u8::try_from(ix + 1).unwrap_or(0);
+            }
+        }
+        0
+    }
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -940,6 +1041,7 @@ fn parse_item_dnt(
             "_OverlapCount" => idx.overlap_count = Some(i),
             "_IconImageIndex" => idx.icon_index = Some(i),
             "_NeedJobClass" => idx.need_job_class = Some(i),
+            "_TypeParam1" => idx.type_param1 = Some(i),
             s if s.starts_with("_State") => {
                 for slot in 0..10 {
                     let prefix = format!("_State{}", slot + 1);
@@ -969,6 +1071,7 @@ fn parse_item_dnt(
         idx.overlap_count,
         idx.icon_index,
         idx.need_job_class,
+        idx.type_param1,
     ]
     .into_iter()
     .flatten()
@@ -1007,6 +1110,7 @@ fn parse_item_dnt(
         let mut overlap_count = 1i32;
         let mut icon_index = 0i32;
         let mut need_job_class = String::new();
+        let mut type_param1 = 0i32;
         let mut st_types = [-1i32; 10];
         let mut st_mins: [String; 10] = Default::default();
         let mut st_maxs: [String; 10] = Default::default();
@@ -1055,6 +1159,8 @@ fn parse_item_dnt(
                             overlap_count = val.max(1);
                         } else if Some(col_i) == idx.icon_index {
                             icon_index = val;
+                        } else if Some(col_i) == idx.type_param1 {
+                            type_param1 = val;
                         } else {
                             for slot in 0..10 {
                                 if idx.states[slot].0 == Some(col_i) {
@@ -1148,6 +1254,12 @@ fn parse_item_dnt(
             guild_placeholder: delivery.guild_placeholders.contains_key(&row_id),
             removed_at_login: delivery.instant_items.contains_key(&row_id),
             overlap_count,
+            durability: delivery.durability.get(&row_id).copied().unwrap_or(0),
+            potential_id: if rolls_option(item_type) {
+                type_param1
+            } else {
+                0
+            },
             icon_index,
             need_job_class,
             base_class_mask,
@@ -1347,6 +1459,7 @@ fn parse_skill_dnt(
     let c_job = hdr.col("_NeedJob");
     let c_max = hdr.col("_MaxLevel");
     let c_elem = hdr.col("_Element");
+    let c_icon = hdr.col("_IconImageIndex");
 
     let source_table = path
         .file_name()
@@ -1361,6 +1474,7 @@ fn parse_skill_dnt(
         let mut need_job = 0i32;
         let mut max_level = 0i32;
         let mut element = -1i32;
+        let mut icon = 0i32;
 
         for (i, &ft) in hdr.field_types.iter().enumerate() {
             match ft {
@@ -1380,6 +1494,8 @@ fn parse_skill_dnt(
                         max_level = v;
                     } else if Some(i) == c_elem {
                         element = v;
+                    } else if Some(i) == c_icon {
+                        icon = v;
                     }
                 }
             }
@@ -1414,6 +1530,9 @@ fn parse_skill_dnt(
             job_display,
             max_level,
             element,
+            // Icon 0 is the side kick of the first classes; anywhere else a 0 means "not set".
+            icon: (icon > 0 || icon == 0 && id < 5000 && source_table.contains("character"))
+                .then_some(IconId::Skill(icon)),
             source_table: source_table.clone(),
         });
     }
@@ -1564,7 +1683,33 @@ fn parse_titles(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameTit
     Ok(out)
 }
 
-fn parse_quests(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameQuest>> {
+/// Quest name shown in game: `<qkname>` near the top of the quest's dialogue file.
+fn quest_display_name(path: &Path) -> Option<String> {
+    use std::io::Read as _;
+    let mut head = Vec::with_capacity(4096);
+    std::fs::File::open(path)
+        .ok()?
+        .take(4096)
+        .read_to_end(&mut head)
+        .ok()?;
+    let head = String::from_utf8_lossy(&head);
+    let (_, rest) = head.split_once("<qkname")?;
+    let (_, rest) = rest.split_once('>')?;
+    let (body, _) = rest.split_once("</qkname>")?;
+    let name = body
+        .trim()
+        .trim_start_matches("<![CDATA[")
+        .trim_end_matches("]]>")
+        .trim();
+    (!name.is_empty()).then(|| strip_dn_color_codes(name))
+}
+
+/// `talk_dir` holds the dialogue files, which carry the translated names.
+fn parse_quests(
+    path: &Path,
+    talk_dir: Option<&Path>,
+    uistr: &HashMap<i32, String>,
+) -> Result<Vec<GameQuest>> {
     let raw = std::fs::read(path)?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
@@ -1616,7 +1761,12 @@ fn parse_quests(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameQue
         if id <= 0 {
             continue;
         }
-        let name = if let Ok(mid) = raw_name.trim().parse::<i32>() {
+        let shown = talk_dir
+            .filter(|_| !talk_file.is_empty())
+            .and_then(|dir| quest_display_name(&dir.join(talk_file.to_ascii_lowercase())));
+        let name = if let Some(name) = shown {
+            name
+        } else if let Ok(mid) = raw_name.trim().parse::<i32>() {
             let r_txt = resolve_ui_text(uistr, mid, "");
             if r_txt.is_empty() {
                 format!("Quest #{}", id)
@@ -1679,16 +1829,19 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
 
     // 2. Load lookup tables for parts, weapons, and glyphs
     // Item IDs are unique across all split tables, so one map covers every `partstable*.dnt`.
+    let mut delivery = DeliveryLookups::default();
     let mut parts: HashMap<i32, i32> = HashMap::with_capacity(56_000);
     for p in list_dnt_by_prefix(&ext_dir, "partstable") {
         dnt_count += 1;
         let _ = load_int_lookup(&p, None, "_Parts", &mut parts);
+        let _ = load_int_lookup(&p, None, "_Durability", &mut delivery.durability);
     }
 
     let mut weapons: HashMap<i32, i32> = HashMap::with_capacity(10_000);
     for p in list_dnt_by_prefix(&ext_dir, "weapontable") {
         dnt_count += 1;
         let _ = load_int_lookup(&p, None, "_EquipType", &mut weapons);
+        let _ = load_int_lookup(&p, None, "_Durability", &mut delivery.durability);
     }
 
     let mut glyphs: HashMap<i32, i32> = HashMap::with_capacity(4_000);
@@ -1721,7 +1874,6 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     }
 
     // 2c. Load where delivered items end up, guild tooltip placeholders, and login-removed items
-    let mut delivery = DeliveryLookups::default();
     if let Some(p) = find_file_ci(&ext_dir, "cashinventab.dnt") {
         dnt_count += 1;
         let _ = load_int_lookup(&p, Some("_Item_Type"), "_Tab_Type", &mut delivery.cash_tabs);
@@ -1738,6 +1890,18 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     if let Some(p) = find_file_ci(&ext_dir, "instantitemtable.dnt") {
         dnt_count += 1;
         let _ = load_int_lookup(&p, Some("_ItemID"), "_ItemID", &mut delivery.instant_items);
+    }
+
+    // 2d. Load random option weights and the experience needed for each level
+    let mut potentials: HashMap<i32, Vec<i32>> = HashMap::with_capacity(16_000);
+    for p in list_dnt_by_prefix(&ext_dir, "potentialtable") {
+        dnt_count += 1;
+        let _ = load_potentials(&p, &mut potentials);
+    }
+    let mut level_exp: HashMap<i32, i32> = HashMap::with_capacity(6_500);
+    if let Some(p) = find_file_ci(&ext_dir, "playerleveltable.dnt") {
+        dnt_count += 1;
+        let _ = load_int_lookup(&p, None, "_Experience", &mut level_exp);
     }
 
     // 3. Load all itemtable*.dnt files with joined classification & cash listing metadata
@@ -1820,7 +1984,9 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     // 9. Load Quests
     let quests = if let Some(p) = find_file_ci(&ext_dir, "questtable.dnt") {
         dnt_count += 1;
-        parse_quests(&p, &uistr).unwrap_or_default()
+        let talk_dir =
+            find_dir_ci(&resource_dir, "script").and_then(|dir| find_dir_ci(&dir, "talk_quest"));
+        parse_quests(&p, talk_dir.as_deref(), &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1836,6 +2002,8 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
         jobs,
         titles,
         quests,
+        potentials,
+        level_exp,
         dnt_count,
         uistring_count: uistr.len(),
         load_ms: t0.elapsed().as_millis(),
@@ -1858,8 +2026,14 @@ mod tests {
 
     #[test]
     fn normalizes_dn_release_and_limit_dates() {
-        assert_eq!(normalize_dn_date("2013-07-17").as_deref(), Some("2013-07-17"));
-        assert_eq!(normalize_dn_date("22013-01-01").as_deref(), Some("2013-01-01"));
+        assert_eq!(
+            normalize_dn_date("2013-07-17").as_deref(),
+            Some("2013-07-17")
+        );
+        assert_eq!(
+            normalize_dn_date("22013-01-01").as_deref(),
+            Some("2013-01-01")
+        );
         assert_eq!(normalize_dn_date("07/26/11").as_deref(), Some("2011-07-26"));
         assert_eq!(normalize_dn_date("0"), None);
         assert_eq!(normalize_dn_date(""), None);
@@ -1875,7 +2049,11 @@ mod tests {
             return;
         }
         let cat = load_gameres_catalog(gameres).expect("failed to load Cap 60 GameRes catalog");
-        let dated_items = cat.items.iter().filter(|it| !it.release_date.is_empty()).count();
+        let dated_items = cat
+            .items
+            .iter()
+            .filter(|it| !it.release_date.is_empty())
+            .count();
         let limited_items = cat
             .items
             .iter()
@@ -1899,8 +2077,14 @@ mod tests {
             cat.load_ms
         );
         assert!(cat.items.len() >= 30_000);
-        assert!(dated_items >= 5_000, "expected thousands of cash items with release dates");
-        assert!(limited_items >= 500, "expected limited-sale cash items from cashlimittable.dnt");
+        assert!(
+            dated_items >= 5_000,
+            "expected thousands of cash items with release dates"
+        );
+        assert!(
+            limited_items >= 500,
+            "expected limited-sale cash items from cashlimittable.dnt"
+        );
         assert!(!cat.release_years.is_empty());
         assert!(cat.monsters.len() >= 2_000);
         assert!(cat.maps.len() >= 500);
@@ -1932,6 +2116,34 @@ mod tests {
                 .iter()
                 .any(|it| it.sub_slot == Some(ItemSubSlot::Sword)),
             "expected swords classified via weapontable.dnt"
+        );
+
+        assert_eq!(cat.quests[0].name, "失踪的少女Ⅰ");
+        let broken = cat
+            .quests
+            .iter()
+            .filter(|q| q.name.contains('\u{FFFD}'))
+            .count();
+        assert_eq!(broken, 0, "unreadable quest names");
+
+        // Level edits must also store the matching experience.
+        assert_eq!(cat.exp_for_level(1, 1), Some(0));
+        assert_eq!(cat.exp_for_level(1, 60), Some(218_318_601));
+        assert_eq!(cat.exp_for_level(23, 60), Some(218_318_601));
+
+        // Mailed gear carries the table durability and one of its own options.
+        let sword = cat
+            .items
+            .iter()
+            .find(|it| it.item_type == 0 && it.durability == 24_000 && cat.option_is_random(it))
+            .expect("no weapon with durability and options");
+        for roll in [0, 1, 12_345, u32::MAX] {
+            let option = cat.roll_option(sword, roll) as usize;
+            assert!((1..=cat.option_count(sword)).contains(&option));
+        }
+        println!(
+            "most options on one item: {:?}",
+            cat.items.iter().map(|it| cat.option_count(it)).max()
         );
 
         // Delivery page and guild tooltip placeholders.
@@ -1973,7 +2185,10 @@ mod tests {
             .filter(|it| it.source_table.eq_ignore_ascii_case("itemtable_v739.dnt"))
             .collect();
         if ext.join("itemtable_v739.dnt").is_file() {
-            assert!(!v739.is_empty(), "itemtable_v739.dnt present but no items loaded");
+            assert!(
+                !v739.is_empty(),
+                "itemtable_v739.dnt present but no items loaded"
+            );
             assert!(
                 cat.item_tables
                     .iter()
@@ -1984,7 +2199,11 @@ mod tests {
                 .iter()
                 .filter(|it| !it.name.starts_with("Item #") && !it.name.contains("[MID:"))
                 .count();
-            assert!(named * 100 >= v739.len() * 99, "v739 names unresolved: {named}/{}", v739.len());
+            assert!(
+                named * 100 >= v739.len() * 99,
+                "v739 names unresolved: {named}/{}",
+                v739.len()
+            );
         }
         if ext.join("partstable_v739.dnt").is_file() && ext.join("weapontable_v739.dnt").is_file() {
             for it in v739.iter().filter(|it| matches!(it.item_type, 0 | 1)) {
@@ -2002,7 +2221,11 @@ mod tests {
                 .iter()
                 .filter(|it| it.cash_sn > 0 && it.cash_price > 0)
                 .count();
-            assert!(priced * 4 >= v739.len(), "v739 shop rows not joined: {priced}/{}", v739.len());
+            assert!(
+                priced * 4 >= v739.len(),
+                "v739 shop rows not joined: {priced}/{}",
+                v739.len()
+            );
         }
     }
 }

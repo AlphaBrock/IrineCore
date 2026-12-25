@@ -9,7 +9,7 @@ use anyhow::{Context, Result, bail};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU16, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
-use tiberius::{AuthMethod, Client, Config};
+use tiberius::{AuthMethod, Client, Config, ToSql};
 use tokio::net::TcpStream;
 use tokio::runtime::Runtime;
 use tokio_util::compat::{Compat, TokioAsyncWriteCompatExt};
@@ -51,21 +51,33 @@ fn db_name_or<'a>(name: &'a str, fallback: &'a str) -> &'a str {
 /// Generates a collision-free 64-bit Dragon Nest ItemSerial matching `src/server/shared/Util.h`:
 /// | 2byte(ServerID) | 2byte(Adder) | 4byte(Create Time) |
 /// Uses reserved ServerID `0x7000` for GM Studio to avoid colliding with live village/game servers.
-pub fn make_gm_item_serial(is_cash: bool, cash_days: u32) -> i64 {
+pub fn make_gm_item_serial() -> i64 {
     let server_id: u64 = 0x7000;
     let adder: u64 = SERIAL_COUNTER.fetch_add(1, Ordering::Relaxed) as u64;
-    let mut ts = SystemTime::now()
+    let ts = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(1_700_000_000);
-    if is_cash && cash_days > 0 {
-        ts = ts.saturating_add((cash_days as u64) * 86_400);
-    }
     let serial = ((server_id & 0xFFFF) << 48) | ((adder & 0xFFFF) << 32) | (ts & 0xFFFF_FFFF);
     serial as i64
 }
 
-async fn connect_db(prof: &ServerProfile, database: &str) -> Result<Client<Compat<TcpStream>>> {
+/// Number that is different on every call, for item seeds and option rolls. Not for secrets.
+pub fn random_u32() -> u32 {
+    use std::hash::{BuildHasher, Hasher};
+    // Every `RandomState` has its own random keys.
+    std::hash::RandomState::new().build_hasher().finish() as u32
+}
+
+/// Seed range of `CMtRandom::rand` stays well inside `int`.
+fn random_seed() -> i32 {
+    (random_u32() & 0x7FFF_FFFF) as i32
+}
+
+pub(crate) async fn connect_db(
+    prof: &ServerProfile,
+    database: &str,
+) -> Result<Client<Compat<TcpStream>>> {
     let mut tcfg = Config::new();
     tcfg.host(&prof.db_host);
     tcfg.port(prof.db_port);
@@ -113,10 +125,7 @@ pub async fn test_connection(prof: &ServerProfile) -> Result<(u64, String)> {
     Ok((t0.elapsed().as_millis() as u64, ver))
 }
 
-pub async fn probe_single_endpoint(
-    prof: &ServerProfile,
-    ep: &ServiceEndpoint,
-) -> ServerPortStatus {
+pub async fn probe_single_endpoint(prof: &ServerProfile, ep: &ServiceEndpoint) -> ServerPortStatus {
     let host = prof.resolve_endpoint_host(ep).to_string();
     let port = prof.resolve_endpoint_port(ep);
     let t0 = Instant::now();
@@ -307,11 +316,11 @@ pub async fn create_account(
     level_code: u8,
 ) -> Result<i32> {
     let name = account_name.trim();
-    if name.is_empty() || name.len() > 50 {
+    if name.is_empty() || name.encode_utf16().count() > 50 {
         bail!("账号名长度必须在 1~50 字符之间");
     }
-    if password.is_empty() || password.len() > 12 {
-        bail!("密码长度必须在 1~12 个 ASCII 字符之间（IrineCore P_AddAccount 限制 varchar(12)）");
+    if password.is_empty() || password.len() > 12 || !password.is_ascii() {
+        bail!("密码须为 1 到 12 个英文字母、数字或符号");
     }
 
     let mem_db = db_name_or(&prof.db_membership, "DNMembership");
@@ -356,7 +365,11 @@ pub async fn create_account(
     }
 }
 
-pub async fn set_account_level(prof: &ServerProfile, account_id: i32, level_code: u8) -> Result<()> {
+pub async fn set_account_level(
+    prof: &ServerProfile,
+    account_id: i32,
+    level_code: u8,
+) -> Result<()> {
     let mem_db = db_name_or(&prof.db_membership, "DNMembership");
     let mem_q = safe_db_ident(&prof.db_membership, "DNMembership");
     let world_q = safe_db_ident(&prof.db_world, "DNWorld");
@@ -720,21 +733,31 @@ pub async fn list_characters(
     Ok(out)
 }
 
-/// Safely updates character status directly in `CharacterStatus` (avoids `P_ModCharacterLevel`'s
-/// built-in anti-cheat that auto-deletes normal characters jumping >= 10 levels).
+/// New values for a character; `None` keeps what the database has.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CharacterEdit {
+    /// Level and the experience it starts at. They must change together: the village server
+    /// recomputes the level from the experience, and `P_ModCharacterLevel` flags a normal
+    /// character as deleted when that drops it by 10 levels or more.
+    pub level: Option<(u8, i32)>,
+    pub coin_copper: Option<i64>,
+    pub fatigue: Option<i16>,
+    pub rebirth_coin: Option<u8>,
+    pub skill_point: Option<i16>,
+}
+
+/// Updates `CharacterStatus` directly, because `P_ModCharacterLevel` deletes normal characters
+/// that jump 10 levels or more.
 pub async fn update_character_offline(
     prof: &ServerProfile,
     character_id: i64,
-    level: u8,
-    coin_copper: i64,
-    fatigue: i16,
-    rebirth_coin: u8,
-    skill_point: i16,
+    edit: &CharacterEdit,
 ) -> Result<()> {
-    let clamped_lv = level.clamp(1, 60);
-    let clamped_coin = coin_copper.max(0);
-    let clamped_ftg = fatigue.max(0);
-    let clamped_sp = skill_point.max(0);
+    let level = edit.level.map(|(lv, _)| lv.clamp(1, 60));
+    let exp = edit.level.map(|(_, exp)| exp.max(0));
+    let coin = edit.coin_copper.map(|v| v.max(0));
+    let fatigue = edit.fatigue.map(|v| v.max(0));
+    let skill_point = edit.skill_point.map(|v| v.max(0));
 
     let world_db = db_name_or(&prof.db_world, "DNWorld");
     let world_q = safe_db_ident(&prof.db_world, "DNWorld");
@@ -742,31 +765,39 @@ pub async fn update_character_offline(
     let sql = format!(
         r#"
         UPDATE {world}.dbo.CharacterStatus
-        SET CharacterLevel = @P1,
-            Coin           = @P2,
-            Fatigue        = @P3,
-            RebirthCoin    = @P4,
-            SkillPoint     = @P5
-        WHERE CharacterID = @P6;
+        SET CharacterLevel = COALESCE(@P1, CharacterLevel),
+            CharacterExp   = COALESCE(@P2, CharacterExp),
+            Coin           = COALESCE(@P3, Coin),
+            Fatigue        = COALESCE(@P4, Fatigue),
+            RebirthCoin    = COALESCE(@P5, RebirthCoin),
+            SkillPoint     = COALESCE(@P6, SkillPoint)
+        WHERE CharacterID = @P7;
         "#,
         world = world_q
     );
-    client
+    let changed = client
         .execute(
             sql,
             &[
-                &clamped_lv,
-                &clamped_coin,
-                &clamped_ftg,
-                &rebirth_coin,
-                &clamped_sp,
+                &level,
+                &exp,
+                &coin,
+                &fatigue,
+                &edit.rebirth_coin,
+                &skill_point,
                 &character_id,
             ],
         )
-        .await?;
+        .await?
+        .total();
+    if changed == 0 {
+        bail!("角色 #{character_id} 不存在");
+    }
     Ok(())
 }
 
+/// Hides or restores a character. `DNWorld` holds the character itself, `DNMembership` the slot it
+/// takes on the account, so both rows change together. Nothing the character owns is touched.
 pub async fn set_character_deleted(
     prof: &ServerProfile,
     character_id: i64,
@@ -774,20 +805,87 @@ pub async fn set_character_deleted(
 ) -> Result<()> {
     let world_db = db_name_or(&prof.db_world, "DNWorld");
     let world_q = safe_db_ident(&prof.db_world, "DNWorld");
+    let mem_q = safe_db_ident(&prof.db_membership, "DNMembership");
     let mut client = connect_db(prof, world_db).await?;
-    let sql = if deleted {
+    let body = if deleted {
         format!(
-            "UPDATE {world}.dbo.Characters SET DeleteFlag = 1, DeleteDate = GETDATE(), DeleteByAdminFlag = 1 WHERE CharacterID = @P1",
-            world = world_q
+            r#"
+            UPDATE {world_q}.dbo.Characters
+            SET DeleteFlag = 1, DeleteDate = GETDATE(), DeleteByAdminFlag = 1
+            WHERE CharacterID = @P1;
+            UPDATE {mem_q}.dbo.Characters
+            SET DeleteFlag = 1, DeleteByAdminFlag = 1
+            WHERE CharacterID = @P1;
+            "#
         )
     } else {
+        // Characters below level 10 lose their DNMembership name when the player deletes them.
         format!(
-            "UPDATE {world}.dbo.Characters SET DeleteFlag = 0, DeleteDate = NULL, DeleteByAdminFlag = 0 WHERE CharacterID = @P1",
-            world = world_q
+            r#"
+            UPDATE {world_q}.dbo.Characters
+            SET DeleteFlag = 0, DeleteDate = NULL, DeleteByAdminFlag = NULL
+            WHERE CharacterID = @P1;
+            UPDATE m
+            SET DeleteFlag = 0, DeleteByAdminFlag = NULL,
+                CharacterName = ISNULL(m.CharacterName, w.CharacterName)
+            FROM {mem_q}.dbo.Characters m
+            INNER JOIN {world_q}.dbo.Characters w ON w.CharacterID = m.CharacterID
+            WHERE m.CharacterID = @P1;
+            DELETE {mem_q}.dbo.DeletedCharacters WHERE CharacterID = @P1;
+            "#
         )
     };
-    client.execute(sql, &[&character_id]).await?;
-    Ok(())
+    let sql = format!(
+        "SET QUOTED_IDENTIFIER ON; SET XACT_ABORT ON; BEGIN TRANSACTION; {body} COMMIT TRANSACTION;"
+    );
+    match client.execute(sql, &[&character_id]).await {
+        Ok(_) => Ok(()),
+        Err(e) if matches!(e.code(), Some(2601 | 2627)) => {
+            bail!("角色名已经被另一个角色占用，无法恢复")
+        }
+        Err(e) => Err(e.into()),
+    }
+}
+
+/// Values one mail attachment binds, in the order of [`push_item_args`].
+const ITEM_PARAMS: usize = 7;
+
+/// Named arguments of attachment `n` (1-based); its first value is parameter `first + 1`.
+/// Both mail procedures share these names. Items are permanent, unbound and unsealed.
+fn item_params_sql(n: usize, first: usize) -> String {
+    let p = |offset: usize| format!("@P{}", first + offset);
+    format!(
+        ", @intItemID{n} = {}, @insItemCount{n} = {}, @insItemDurability{n} = {}, \
+         @intRandomSeed{n} = {}, @inyItemLevel{n} = {}, @inyItemPotential{n} = {}, \
+         @bitSoulBoundFlag{n} = 0, @inySealCount{n} = 0, @inyItemOption{n} = {}, \
+         @bitEternityFlag{n} = 1, @intItemLifespan{n} = 0",
+        p(1),
+        p(2),
+        p(3),
+        p(4),
+        p(5),
+        p(6),
+        p(7),
+    )
+}
+
+fn push_item_args<'a>(
+    args: &mut Vec<&'a dyn ToSql>,
+    attachments: &'a [MailAttachment],
+    seeds: &'a [i32],
+) {
+    for (att, seed) in attachments.iter().zip(seeds) {
+        let values: [&'a dyn ToSql; ITEM_PARAMS] = [
+            &att.item_id,
+            &att.count,
+            &att.durability,
+            seed,
+            &att.enchant_level,
+            &att.potential,
+            &att.option,
+        ];
+        args.extend(values);
+    }
 }
 
 /// Sends an immediate system mail to a character (resolved by character name) with attached gold
@@ -825,22 +923,20 @@ pub async fn send_system_mail(
 
     let attach_copper: i64 = attach_gold.max(0).saturating_mul(10_000);
     let any_cash = attachments.iter().any(|a| a.is_cash);
+    let serials: Vec<i64> = attachments.iter().map(|_| make_gm_item_serial()).collect();
+    let seeds: Vec<i32> = attachments.iter().map(|_| random_seed()).collect();
 
-    let mut serials = [0i64; 5];
-    let mut item_ids = [0i32; 5];
-    let mut counts = [0i16; 5];
-    let mut levels = [0u8; 5];
-    let mut eternities = [true; 5];
-
-    for (i, att) in attachments.iter().take(5).enumerate() {
-        serials[i] = make_gm_item_serial(att.is_cash, if att.eternity { 0 } else { 30 });
-        item_ids[i] = att.item_id;
-        counts[i] = att.count.max(1);
-        levels[i] = att.enchant_level;
-        eternities[i] = att.eternity;
+    const FIXED: usize = 6;
+    let mut item_sql = String::new();
+    for ix in 0..attachments.len() {
+        let n = ix + 1;
+        let serial_p = FIXED + attachments.len() * ITEM_PARAMS + n;
+        item_sql.push_str(&format!(", @inbItemSerial{n} = @P{serial_p}"));
+        item_sql.push_str(&item_params_sql(n, FIXED + ix * ITEM_PARAMS));
     }
 
-    let sql = r#"
+    let sql = format!(
+        r#"
         SET QUOTED_IDENTIFIER ON;
         SET NOCOUNT ON;
         DECLARE @Ret INT = 0;
@@ -857,11 +953,7 @@ pub async fn send_system_mail(
             , @nvcSubject = @P3
             , @nvcContent = @P4
             , @inbAttachCoin = @P5
-            , @inbItemSerial1 = @P6,  @intItemID1 = @P7,  @insItemCount1 = @P8,  @insItemDurability1 = 100, @intRandomSeed1 = 0, @inyItemLevel1 = @P9,  @inyItemPotential1 = 0, @bitSoulBoundFlag1 = 0, @inySealCount1 = 0, @inyItemOption1 = 0, @bitEternityFlag1 = @P10, @intItemLifespan1 = 0
-            , @inbItemSerial2 = @P11, @intItemID2 = @P12, @insItemCount2 = @P13, @insItemDurability2 = 100, @intRandomSeed2 = 0, @inyItemLevel2 = @P14, @inyItemPotential2 = 0, @bitSoulBoundFlag2 = 0, @inySealCount2 = 0, @inyItemOption2 = 0, @bitEternityFlag2 = @P15, @intItemLifespan2 = 0
-            , @inbItemSerial3 = @P16, @intItemID3 = @P17, @insItemCount3 = @P18, @insItemDurability3 = 100, @intRandomSeed3 = 0, @inyItemLevel3 = @P19, @inyItemPotential3 = 0, @bitSoulBoundFlag3 = 0, @inySealCount3 = 0, @inyItemOption3 = 0, @bitEternityFlag3 = @P20, @intItemLifespan3 = 0
-            , @inbItemSerial4 = @P21, @intItemID4 = @P22, @insItemCount4 = @P23, @insItemDurability4 = 100, @intRandomSeed4 = 0, @inyItemLevel4 = @P24, @inyItemPotential4 = 0, @bitSoulBoundFlag4 = 0, @inySealCount4 = 0, @inyItemOption4 = 0, @bitEternityFlag4 = @P25, @intItemLifespan4 = 0
-            , @inbItemSerial5 = @P26, @intItemID5 = @P27, @insItemCount5 = @P28, @insItemDurability5 = 100, @intRandomSeed5 = 0, @inyItemLevel5 = @P29, @inyItemPotential5 = 0, @bitSoulBoundFlag5 = 0, @inySealCount5 = 0, @inyItemOption5 = 0, @bitEternityFlag5 = @P30, @intItemLifespan5 = 0
+            {item_sql}
             , @intChannelID = 1
             , @intMapID = 11
             , @intTotalMailCount = @TotalMail OUTPUT
@@ -870,10 +962,11 @@ pub async fn send_system_mail(
             , @intMailID = @MailID OUTPUT
             , @bitNewFlag = 1
             , @intMailLifespan = 43200
-            , @bitAttachCashItem = @P31;
+            , @bitAttachCashItem = @P6;
 
         SELECT @Ret AS RetCode, ISNULL(@MailID, 0) AS MailID;
-    "#;
+    "#
+    );
 
     let sender = if sender_name.trim().is_empty() {
         "[GM] IrineCore"
@@ -891,43 +984,12 @@ pub async fn send_system_mail(
         content.trim()
     };
 
+    let mut args: Vec<&dyn ToSql> =
+        vec![&sender, &char_id, &subj, &body, &attach_copper, &any_cash];
+    push_item_args(&mut args, attachments, &seeds);
+    args.extend(serials.iter().map(|v| v as &dyn ToSql));
     let row = client
-        .query(
-            sql,
-            &[
-                &sender,
-                &char_id,
-                &subj,
-                &body,
-                &attach_copper,
-                &serials[0],
-                &item_ids[0],
-                &counts[0],
-                &levels[0],
-                &eternities[0],
-                &serials[1],
-                &item_ids[1],
-                &counts[1],
-                &levels[1],
-                &eternities[1],
-                &serials[2],
-                &item_ids[2],
-                &counts[2],
-                &levels[2],
-                &eternities[2],
-                &serials[3],
-                &item_ids[3],
-                &counts[3],
-                &levels[3],
-                &eternities[3],
-                &serials[4],
-                &item_ids[4],
-                &counts[4],
-                &levels[4],
-                &eternities[4],
-                &any_cash,
-            ],
-        )
+        .query(sql, &args)
         .await?
         .into_row()
         .await?
@@ -953,20 +1015,14 @@ pub async fn send_broadcast_mail(
     attach_gold: i64,
     attachments: &[MailAttachment],
 ) -> Result<()> {
+    if attachments.len() > 5 {
+        bail!("单封系统邮件最多附加 5 件道具");
+    }
     let world_db = db_name_or(&prof.db_world, "DNWorld");
     let mut client = connect_db(prof, world_db).await?;
     let attach_copper: i64 = attach_gold.max(0).saturating_mul(10_000);
 
-    let mut item_ids = [0i32; 5];
-    let mut counts = [0i16; 5];
-    let mut levels = [0u8; 5];
-    let mut eternities = [true; 5];
-    for (i, att) in attachments.iter().take(5).enumerate() {
-        item_ids[i] = att.item_id;
-        counts[i] = att.count.max(1);
-        levels[i] = att.enchant_level;
-        eternities[i] = att.eternity;
-    }
+    let seeds: Vec<i32> = attachments.iter().map(|_| random_seed()).collect();
 
     let sender = if sender_name.trim().is_empty() {
         "[GM] IrineCore"
@@ -984,7 +1040,12 @@ pub async fn send_broadcast_mail(
         content.trim()
     };
 
-    let sql = r#"
+    const FIXED: usize = 4;
+    let item_sql: String = (0..attachments.len())
+        .map(|ix| item_params_sql(ix + 1, FIXED + ix * ITEM_PARAMS))
+        .collect();
+    let sql = format!(
+        r#"
         SET QUOTED_IDENTIFIER ON;
         SET NOCOUNT ON;
         DECLARE @Ret INT = 0;
@@ -997,46 +1058,17 @@ pub async fn send_broadcast_mail(
             , @nvcContent = @P3
             , @inbAttachCoin = @P4
             , @dtsMailScheduleExpireDate = NULL
-            , @intItemID1 = @P5,  @insItemCount1 = @P6,  @insItemDurability1 = 100, @intRandomSeed1 = 0, @inyItemLevel1 = @P7,  @inyItemPotential1 = 0, @bitSoulBoundFlag1 = 0, @inySealCount1 = 0, @inyItemOption1 = 0, @bitEternityFlag1 = @P8,  @intItemLifespan1 = 0
-            , @intItemID2 = @P9,  @insItemCount2 = @P10, @insItemDurability2 = 100, @intRandomSeed2 = 0, @inyItemLevel2 = @P11, @inyItemPotential2 = 0, @bitSoulBoundFlag2 = 0, @inySealCount2 = 0, @inyItemOption2 = 0, @bitEternityFlag2 = @P12, @intItemLifespan2 = 0
-            , @intItemID3 = @P13, @insItemCount3 = @P14, @insItemDurability3 = 100, @intRandomSeed3 = 0, @inyItemLevel3 = @P15, @inyItemPotential3 = 0, @bitSoulBoundFlag3 = 0, @inySealCount3 = 0, @inyItemOption3 = 0, @bitEternityFlag3 = @P16, @intItemLifespan3 = 0
-            , @intItemID4 = @P17, @insItemCount4 = @P18, @insItemDurability4 = 100, @intRandomSeed4 = 0, @inyItemLevel4 = @P19, @inyItemPotential4 = 0, @bitSoulBoundFlag4 = 0, @inySealCount4 = 0, @inyItemOption4 = 0, @bitEternityFlag4 = @P20, @intItemLifespan4 = 0
-            , @intItemID5 = @P21, @insItemCount5 = @P22, @insItemDurability5 = 100, @intRandomSeed5 = 0, @inyItemLevel5 = @P23, @inyItemPotential5 = 0, @bitSoulBoundFlag5 = 0, @inySealCount5 = 0, @inyItemOption5 = 0, @bitEternityFlag5 = @P24, @intItemLifespan5 = 0
+            {item_sql}
             , @bitNewFlag = 1
             , @intMailLifespan = 43200;
         SELECT @Ret AS RetCode;
-    "#;
+    "#
+    );
+    let mut args: Vec<&dyn ToSql> = vec![&sender, &subj, &body, &attach_copper];
+    push_item_args(&mut args, attachments, &seeds);
 
     let row = client
-        .query(
-            sql,
-            &[
-                &sender,
-                &subj,
-                &body,
-                &attach_copper,
-                &item_ids[0],
-                &counts[0],
-                &levels[0],
-                &eternities[0],
-                &item_ids[1],
-                &counts[1],
-                &levels[1],
-                &eternities[1],
-                &item_ids[2],
-                &counts[2],
-                &levels[2],
-                &eternities[2],
-                &item_ids[3],
-                &counts[3],
-                &levels[3],
-                &eternities[3],
-                &item_ids[4],
-                &counts[4],
-                &levels[4],
-                &eternities[4],
-            ],
-        )
+        .query(sql, &args)
         .await?
         .into_row()
         .await?
@@ -1047,6 +1079,19 @@ pub async fn send_broadcast_mail(
         bail!("创建全服定时邮件失败，返回错误码 {}", ret);
     }
     Ok(())
+}
+
+/// The timed cash tables store UTC; shows it in the time zone of this computer.
+fn utc_to_local(raw: &str) -> String {
+    const FORMAT: &str = "%Y-%m-%d %H:%M:%S";
+    match chrono::NaiveDateTime::parse_from_str(raw, FORMAT) {
+        Ok(utc) => utc
+            .and_utc()
+            .with_timezone(&chrono::Local)
+            .format(FORMAT)
+            .to_string(),
+        Err(_) => raw.to_string(),
+    }
 }
 
 pub async fn fetch_timed_cash(
@@ -1062,10 +1107,7 @@ pub async fn fetch_timed_cash(
         .await?
         .into_row()
         .await?;
-    let exists = exists_row
-        .and_then(|r| r.get::<i32, _>(0))
-        .unwrap_or(0)
-        == 1;
+    let exists = exists_row.and_then(|r| r.get::<i32, _>(0)).unwrap_or(0) == 1;
     if !exists {
         return Ok((TimedCashConfig::default(), Vec::new()));
     }
@@ -1078,7 +1120,7 @@ pub async fn fetch_timed_cash(
                 IntervalSeconds,
                 CashAmount,
                 OnlineOnly,
-                ISNULL(CONVERT(NVARCHAR(19), LastRunAt, 120), N'尚未执行') AS LastRunAt,
+                ISNULL(CONVERT(NVARCHAR(19), LastRunAt, 120), N'') AS LastRunAt,
                 CONVERT(NVARCHAR(19), UpdatedAt, 120) AS UpdatedAt
             FROM dbo.TimedCashRewardConfig WITH (NOLOCK)
             WHERE ConfigID = 1
@@ -1094,8 +1136,8 @@ pub async fn fetch_timed_cash(
             interval_seconds: r.get::<i32, _>(1).unwrap_or(3600),
             cash_amount: r.get::<i32, _>(2).unwrap_or(1000),
             online_only: r.get::<bool, _>(3).unwrap_or(false),
-            last_run_at: r.get::<&str, _>(4).unwrap_or("").to_string(),
-            updated_at: r.get::<&str, _>(5).unwrap_or("").to_string(),
+            last_run_at: utc_to_local(r.get::<&str, _>(4).unwrap_or("")),
+            updated_at: utc_to_local(r.get::<&str, _>(5).unwrap_or("")),
             table_exists: true,
         }
     } else {
@@ -1129,7 +1171,7 @@ pub async fn fetch_timed_cash(
     for r in log_rows {
         logs.push(TimedCashLogRow {
             log_id: r.get::<i64, _>(0).unwrap_or(0),
-            run_at: r.get::<&str, _>(1).unwrap_or("").to_string(),
+            run_at: utc_to_local(r.get::<&str, _>(1).unwrap_or("")),
             interval_seconds: r.get::<i32, _>(2).unwrap_or(0),
             cash_amount: r.get::<i32, _>(3).unwrap_or(0),
             online_only: r.get::<bool, _>(4).unwrap_or(false),
@@ -1164,7 +1206,10 @@ pub async fn save_timed_cash(
             , @bitSelectResult = 0;
     "#;
     client
-        .execute(sql, &[&hours, &seconds, &cash_amount, &enabled, &online_only])
+        .execute(
+            sql,
+            &[&hours, &seconds, &cash_amount, &enabled, &online_only],
+        )
         .await?;
     Ok(())
 }
@@ -1201,8 +1246,8 @@ mod tests {
 
     #[test]
     fn gm_item_serial_matches_irinecore_bit_layout() {
-        let s1 = make_gm_item_serial(false, 0) as u64;
-        let s2 = make_gm_item_serial(true, 30) as u64;
+        let s1 = make_gm_item_serial() as u64;
+        let s2 = make_gm_item_serial() as u64;
         assert_ne!(s1, s2, "consecutive GM item serials must be unique");
         assert_eq!(
             (s1 >> 48) & 0xFFFF,
@@ -1213,8 +1258,43 @@ mod tests {
     }
 
     #[test]
+    fn mail_values_line_up_with_their_parameters() {
+        let att = |item_id| MailAttachment {
+            item_id,
+            item_name: String::new(),
+            count: 1,
+            enchant_level: 0,
+            potential: 0,
+            option: 0,
+            durability: 24_000,
+            is_cash: false,
+            max_count: 1,
+        };
+        let items = [att(10), att(20)];
+        let seeds = [1, 2];
+        let mut args: Vec<&dyn ToSql> = Vec::new();
+        push_item_args(&mut args, &items, &seeds);
+        assert_eq!(args.len(), items.len() * ITEM_PARAMS);
+
+        let second = item_params_sql(2, 6 + ITEM_PARAMS);
+        assert!(second.contains("@intItemID2 = @P14,"), "{second}");
+        assert!(second.contains("@inyItemOption2 = @P20,"), "{second}");
+        assert!(!second.contains("@P21"), "{second}");
+    }
+
+    #[test]
+    fn timed_cash_times_leave_unknown_text_alone() {
+        assert_eq!(utc_to_local(""), "");
+        let local = utc_to_local("2026-12-19 00:00:00");
+        assert_eq!(local.len(), 19);
+    }
+
+    #[test]
     fn sanitizes_database_identifiers() {
-        assert_eq!(safe_db_ident("DNWorld_Custom", "DNWorld"), "[DNWorld_Custom]");
+        assert_eq!(
+            safe_db_ident("DNWorld_Custom", "DNWorld"),
+            "[DNWorld_Custom]"
+        );
         assert_eq!(safe_db_ident("bad; DROP TABLE", "DNWorld"), "[DNWorld]");
         assert_eq!(safe_db_ident("", "DNMembership"), "[DNMembership]");
     }
