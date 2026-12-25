@@ -995,7 +995,9 @@ bool CDNCheatCommand::OnCommand(int nCmdID, std::vector<std::wstring>& tokens)
 
 	case DEL_QUEST:
 		{
-			return false;
+			if (!m_pSession || !m_pSession->GetGMCommand())
+				return false;
+			return m_pSession->GetGMCommand()->CmdDelQuest(tokens);
 		}
 		break;
 

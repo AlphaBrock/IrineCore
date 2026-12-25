@@ -52,6 +52,7 @@ private:
 
 public:
 	bool CmdMakeItem(VecWString& tokens);
+	bool CmdDelQuest(VecWString& tokens);
 	bool CmdTrace( int nType, const VecWString& tokens );
 	bool CmdWarp( const VecWString& tokens );
 	bool CmdRecall( const VecWString& tokens );
