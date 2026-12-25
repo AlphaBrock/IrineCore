@@ -97,6 +97,14 @@ elseif(UNIX)
         "$<$<COMPILE_LANGUAGE:CXX>:-fpermissive>"
         "$<$<COMPILE_LANGUAGE:CXX>:-include;${CMAKE_SOURCE_DIR}/common/platform/linux/LinuxPrefix.h>"
     )
+    # Work around GCC tree-ssa-loop-unswitch wrong-code bugs (PR 117100 / PR 109934,
+    # e.g. Ubuntu 24.04 GCC 13.3.0 at -O3 miscompiling switch-in-loop in CDNMissionSystem).
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        add_compile_options("$<$<COMPILE_LANGUAGE:C>:-fno-unswitch-loops>")
+    endif()
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+        add_compile_options("$<$<COMPILE_LANGUAGE:CXX>:-fno-unswitch-loops>")
+    endif()
     add_link_options(
         -pthread
         $<$<CONFIG:Release>:-Wl,--gc-sections>
