@@ -248,6 +248,7 @@ public:
 	int QueryReadMail( TQReadMail* pQ, TAReadMail* pA );	// Read mail - P_ReadMail
 	int QueryTakeMailAttachCoin(int nMailDBID, int nChannelID, int nMapID, OUT INT64 &biCoin, UINT nGuildDBID, OUT bool &bAddGuildWare);	// Receive attached coin - P_TakeMailAttachCoin
 	int QueryTakeMailAttachItem(int nMailDBID, INT64 biSerial, int nChannelID, int nMapID, const WCHAR* pwszIP, OUT TItemInfo &ItemInfo, UINT nGuildDBID, OUT bool &bAddGuildWare);	// Receive attached item - P_TakeMailAttachItem
+	int QueryTakeMailAttachCashItem(int nMailDBID, INT64 biSerial, int nChannelID, int nMapID, const WCHAR* pwszIP, OUT TItemInfo &ItemInfo);	// Receive attached cash item into the cash inventory - P_TakeMailAttachCashItem
 	int QueryDelMail( TQDelMail* pQ, TADelMail* pA );	// Delete mail - P_DelMail
 	int QueryGetListMailAttachment(TQGetListMailAttachment *pQ, TAGetListMailAttachment *pA);	// Query attached coin and item counts in mail list - P_GetLisMailAttachment
 	int QueryGetListMailAttachmentByMail(int nMailDBID, DBPacket::TAttachMail &MailList);	// P_GetListMailAttachmentByMail

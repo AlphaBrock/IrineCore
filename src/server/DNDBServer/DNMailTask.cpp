@@ -240,12 +240,19 @@ void CDNMailTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 
 					for (int j = 0; j < MAILATTACHITEMMAX; j++){
 						if (pMail->Info[i].biSerial[j] == 0) continue;
+						if (pMail->Info[i].bCashInven[j])
+						{
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachCashItem(pMail->Info[i].nMailDBID, pMail->Info[i].biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMailList[i].TakeItem[j]);
+						}
+						else
+						{
 #ifdef PRE_ADD_JOINGUILD_SUPPORT
-						Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info[i].nMailDBID, pMail->Info[i].biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMailList[i].TakeItem[j], pMail->nGuildDBID, Mail.TakeMailList[i].bAddGuildWare);
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info[i].nMailDBID, pMail->Info[i].biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMailList[i].TakeItem[j], pMail->nGuildDBID, Mail.TakeMailList[i].bAddGuildWare);
 #else		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
-						bool bAddGuildWare = false;
-						Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info[i].nMailDBID, pMail->Info[i].biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMailList[i].TakeItem[j], 0, bAddGuildWare);
+							bool bAddGuildWare = false;
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info[i].nMailDBID, pMail->Info[i].biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMailList[i].TakeItem[j], 0, bAddGuildWare);
 #endif		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
+						}
 						Mail.TakeMailList[i].TakeItem[j].cSlotIndex = pMail->Info[i].cSlotIndex[j];
 					}
 				}
@@ -290,12 +297,19 @@ void CDNMailTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 						}
 						for (int j = 0; j < MAILATTACHITEMMAX; j++){
 							if (pMail->Info.biSerial[j] == 0) continue;
+							if (pMail->Info.bCashInven[j])
+							{
+								Mail.nRetCode = pWorldDB->QueryTakeMailAttachCashItem(pMail->Info.nMailDBID, pMail->Info.biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[j]);
+							}
+							else
+							{
 #ifdef PRE_ADD_JOINGUILD_SUPPORT
-							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[j], pMail->nGuildDBID, Mail.TakeMail.bAddGuildWare);
+								Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[j], pMail->nGuildDBID, Mail.TakeMail.bAddGuildWare);
 #else		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
-							bool bAddGuildWare = false;
-							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[j], 0, bAddGuildWare);
+								bool bAddGuildWare = false;
+								Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[j], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[j], 0, bAddGuildWare);
 #endif		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
+							}
 							Mail.TakeMail.TakeItem[j].cSlotIndex = pMail->Info.cSlotIndex[j];
 						}
 					}
@@ -307,14 +321,21 @@ void CDNMailTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, char* 
 				case 3:
 				case 4:
 					{
+						if (pMail->Info.bCashInven[pMail->Info.cAttachSlotIndex])
+						{
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachCashItem(pMail->Info.nMailDBID, pMail->Info.biSerial[pMail->Info.cAttachSlotIndex], pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex]);
+						}
+						else
+						{
 #ifdef PRE_ADD_JOINGUILD_SUPPORT
-						Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[pMail->Info.cAttachSlotIndex],  
-							pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex], pMail->nGuildDBID, Mail.TakeMail.bAddGuildWare);
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[pMail->Info.cAttachSlotIndex],  
+								pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex], pMail->nGuildDBID, Mail.TakeMail.bAddGuildWare);
 #else		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
-						bool bAddGuildWare = false;
-						Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[pMail->Info.cAttachSlotIndex],  
-							pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex], 0, bAddGuildWare);
+							bool bAddGuildWare = false;
+							Mail.nRetCode = pWorldDB->QueryTakeMailAttachItem(pMail->Info.nMailDBID, pMail->Info.biSerial[pMail->Info.cAttachSlotIndex],  
+								pMail->nChannelID, pMail->nMapID, pMail->wszIP, Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex], 0, bAddGuildWare);
 #endif		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
+						}
 						Mail.TakeMail.TakeItem[pMail->Info.cAttachSlotIndex].cSlotIndex = pMail->Info.cSlotIndex[pMail->Info.cAttachSlotIndex];
 					}
 					break;
