@@ -15,11 +15,11 @@ Account permissions are controlled by `DNMembership.dbo.Accounts.AccountLevelCod
 | `15` | `AccountLevel_Intern` | Intern GM | Moderation + trace/notice | Auto-grants & equips `[GM]` title (or `[GM] ` prefix if title absent) |
 | `20` | `AccountLevel_Monitoring` | Monitoring GM | Extended GM commands | Auto-grants & equips `[GM]` title (or `[GM] ` prefix if title absent) |
 | `30` | `AccountLevel_Master` | Master GM | Full GM commands + `/mute` | Auto-grants & equips `[GM]` title (or `[GM] ` prefix if title absent) |
-| `99` | `AccountLevel_QA` | **QA / Full Admin** | **ALL 157 QA/Cheat commands + ALL 27 GM commands** | Auto-grants & equips `[GM]` title (or `[GM] ` prefix if title absent) |
+| `99` | `AccountLevel_QA` | **QA / Full Admin** | **ALL QA/Cheat commands + ALL GM commands** | Auto-grants & equips `[GM]` title (or `[GM] ` prefix if title absent) |
 | `100` | `AccountLevel_Developer` | Developer | GM commands (`CmdAuth_Developer`) | Auto-grants `[Dev]` title if present in `appellationtable.dnt`, otherwise prepends **`[Dev] `** to character name in-game |
 | `110` | `AccountLevel_DWC` | DWC Account | Standard player | None |
 
-> **Recommended Admin Level:** Use **`AccountLevelCode = 99` (`AccountLevel_QA`)** for full access to every GM and developer/testing command (leveling, spawning items, teleporting, god-mode, clearing stages, managing guilds/quests/missions). Use **`AccountLevelCode = 100`** when you want the `[Dev] ` character name prefix (stock Cap 60 `GameRes` ships `[GM]` title `AppID 1162` but no `[Dev]` title).
+> **Recommended Admin Level:** Use **`AccountLevelCode = 99` (`AccountLevel_QA`)** for full access to every GM and developer/testing command (leveling, spawning items, teleporting, god-mode, managing guilds/quests/missions). Use **`AccountLevelCode = 100`** when you want the `[Dev] ` character name prefix (stock Cap 60 `GameRes` ships `[GM]` title `AppID 1162` but no `[Dev]` title).
 >
 > **Automatic GM Hide Behavior:** Accounts with `AccountLevelCode` `10..99` spawn invisible (`hide`) by default when entering a village. Type **`/hideoff`** to become visible to other players, or **`/hideon`** to hide again.
 >
@@ -57,13 +57,14 @@ Available to GM accounts (`AccountLevelCode` `10..100`) according to each comman
 | `/w_off` | `/w_off <CharacterName>` | `10, 20, 30, 99, 100` | Village / Game | Removes a player from your whisper whitelist |
 | `/hideon` | `/hideon` | `10, 15, 20, 30, 99, 100` | Village / Game | Turns GM invisibility ON (hidden from nearby players) |
 | `/hideoff` | `/hideoff` | `10, 15, 20, 30, 99, 100` | Village / Game | Turns GM invisibility OFF (visible to nearby players) |
-| `/summonmob` | `/summonmob <MonsterID> [Count]` | `20, 30, 99, 100` | Game (Dungeon) | Spawns one or more monsters at your position |
+| `/summonmob` | `/summonmob <MonsterID> <Count>` | `20, 30, 99, 100` | Game (Dungeon) | Spawns monsters at your position. `Count` is required |
 | `/allkillmon` | `/allkillmon` | `20, 30, 99, 100` | Game (Dungeon) | Instantly kills all monsters in the current dungeon room |
-| `/makeitem` | `/makeitem <ItemID> [Count] [Enchant] [Potential] [CashDays]` | `20, 30, 99` | Village / Game | Creates an item in your inventory |
+| `/makeitem` | `/makeitem <ItemID> [Count] [Enchant] [Potential] [Option] [CashDays]` | `20, 30, 99` | Village / Game | Creates an item in your inventory. `CashDays` is the sixth value and only counts for cash items (`0` = permanent). In a dungeon, normal items drop on the ground without enchant, potential or option |
 | `/makecoin` | `/makecoin <CopperAmount>` | `20, 30, 99` | Village / Game | Adds gold/silver/copper (`10000` copper = `1` gold) |
 | `/setlevel` | `/setlevel <Level>` | `10, 20, 30, 99` | Village / Game | Sets your character's level (clamped to server level cap) |
 | `/go` | `/go <MapID> [Difficulty 0-4]` | `10, 20, 30, 99, 100` | Village / Game | Warps to a village or dungeon (`0`=Easy, `1`=Normal, `2`=Hard, `3`=Master, `4`=Abyss) |
-| `/setquest` | `/setquest <QuestID> <0\|1>` | `10, 20, 30, 99` | Village / Game | Marks a quest incomplete (`0`) or complete (`1`) |
+| `/setquest` | `/setquest <QuestID> <0\|1> <0>` | `10, 20, 30` | Village / Game | Finishes an active quest and removes it from the journal; `1` also marks it as completed. The third value is required but ignored. `99` accounts get the QA version (section 3.5) |
+| `/delquest` | `/delquest <QuestID>` | `10, 20, 30, 99, 100` | Village / Game | Deletes one of your active quests without marking it as completed |
 | `/trace` | `/trace <CharacterName>` | `15, 20, 30, 99, 100` | Village / Game | Intrudes silently into the target player's active dungeon or village |
 | `/trace_aid` | `/trace_aid <AccountDBID>` | `15, 20, 30, 99, 100` | Village / Game | Traces a player by numeric Account DB ID |
 | `/trace_cid` | `/trace_cid <CharacterDBID>` | `15, 20, 30, 99, 100` | Village / Game | Traces a player by numeric Character DB ID |
@@ -92,7 +93,7 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/level` | `/level <1..Cap>` | Sets character level (`1`–`60` on `CAP_60`) |
 | `/setjob` | `/setjob <JobID>` | Changes character class/specialization (e.g. `24` Moonlord, `43` Saint, `36` Elestra) |
 | `/setsp` | `/setsp <SkillPoints>` | Sets available Skill Points (SP) |
-| `/addskill` | `/addskill <SkillID> [Level]` | Learns a skill directly |
+| `/addskill` | `/addskill <SkillID>` | Learns a skill directly (Village only) |
 | `/removeskill` | `/removeskill <SkillID>` | Removes a learned skill |
 | `/addskilllevel` | `/addskilllevel <SkillID> <DeltaLevel>` | Adjusts a learned skill's rank |
 | `/setsecondjobskill` | `/setsecondjobskill <SecondJobID>` | Grants 2nd-specialization skill tree |
@@ -101,30 +102,30 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/hp` | `/hp <Value>` | Sets current HP (GameServer) |
 | `/mp` | `/mp <Value>` | Sets current MP (GameServer) |
 | `/full` | `/full` | Restores HP and MP to 100% (GameServer) |
-| `/gethp` | `/gethp` | Displays current and max HP (GameServer) |
+| `/gethp` | `/gethp [CharacterName]` | Displays current and max HP of yourself or a party member (GameServer) |
 | `/ignorect` | `/ignorect` | Toggles zero skill cooldowns ON/OFF (GameServer) |
 | `/ignorehit` | `/ignorehit` | Toggles invincibility / ignore incoming hits ON/OFF (GameServer) |
 | `/addse` | `/addse <BlowID> <DurationMs> <Value>` | Applies a `STATE_BLOW` state effect directly (GameServer) |
-| `/rebirth` | `/rebirth <Normal> [PCBang] [Cash]` | Sets Resurrection Heart counts |
+| `/rebirth` | `/rebirth <Normal> <PCBang> <Cash>` | Sets Resurrection Heart counts. All three values are required; `0` becomes `1` |
 | `/fatigue` | `/fatigue <Daily> <Weekly> <PCBang>` | Sets Daily, Weekly, and PCBang fatigue values |
 | `/cp` | `/cp <Amount>` | Sets stage Combat Points (GameServer) |
-| `/resetsa` | `/resetsa` | Resets character 2nd Password (Secondary Auth) state |
-| `/fcm` | `/fcm` | Displays anti-addiction (FCM) status |
-| `/setfcm` | `/setfcm <OnlineMinutes>` | Overrides FCM online minutes |
+| `/resetsa` | `/resetsa` | **No effect in this build**: the handler is empty |
+| `/fcm` | `/fcm` | **No effect in this build**: the handler is empty |
+| `/setfcm` | `/setfcm <OnlineMinutes>` | **No effect in this build**: the handler is empty |
 | `/cheatset` | `/cheatset <SetName>` | Executes a predefined cheat preset bundle |
 
 ### 3.2 Items, Enhancement, Inventory, Cash & Gifts
 
 | Command | Syntax | Description |
 |---|---|---|
-| `/makeitem` | `/makeitem <ItemID> [Count] [Enchant] [Potential] [CashDays]` | Spawns any item (`itemtable*.dnt`) directly into inventory |
+| `/makeitem` | `/makeitem <ItemID> [Count] [Enchant] [Potential] [Option] [CashDays]` | Same as the GM version in section 2; accepts any ID from `itemtable*.dnt` |
 | `/makecitem` | `/makecitem <CompoundID> [Count]` | Spawns an item from `itemcompoundtable.dnt` |
 | `/makegitem` | `/makegitem <ItemGroupTableID>` | Spawns items from `itemdropgrouptable.dnt` |
 | `/makecoin` | `/makecoin <CopperAmount>` | Adds gold (`10000` = `1g`, `10000000` = `1000g`) |
 | `/enchant` | `/enchant <InvenSlotIdx> <Level> [Potential]` | Sets enhancement level and potential on an inventory item |
 | `/buildupall` | `/buildupall <Level 0..15>` | Enhances all equipped and inventory gear at once |
-| `/potentialall` | `/potentialall` | Rolls potentials onto all equipped items |
-| `/lucky` | `/lucky` | Toggles 100% success rate for enhancing, crafting, and heraldry plates |
+| `/potentialall` | `/potentialall <Potential>` | Applies the given potential value to all equipped items (Village only) |
+| `/lucky` | `/lucky [0\|1]` | Turns 100% success rate for enhancing, crafting, and heraldry plates on (default) or off (`0`) |
 | `/repairall` | `/repairall` | Repairs durability on all items to 100% |
 | `/invencount` | `/invencount <Count>` | Expands inventory slots (up to `50` pages/slots cap) |
 | `/warecount` | `/warecount <Count>` | Expands storage warehouse slots |
@@ -134,7 +135,7 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/specialbox` | `/specialbox <MailID>` | Sends a Special Storage Box reward |
 | `/setpccafeitem` | `/setpccafeitem` | Grants PC-Cafe rental items |
 | `/itemexpiredate` | `/itemexpiredate <ItemSerial>` | Adjusts an item's expiration timestamp |
-| `/mailremain` | `/mailremain <Seconds>` | Adjusts remaining expiration timer on mail items |
+| `/mailremain` | `/mailremain <Value>` | **No effect in this build**: the value is read but not used |
 | `/getlistrepurchase` | `/getlistrepurchase` | Lists NPC shop repurchase items |
 | `/repurchase` | `/repurchase <RepurchaseID>` | Tests repurchasing a sold item |
 | `/cmdtriggerequip` | `/cmdtriggerequip <ItemID> <ShootMode>` | Trigger-equips a weapon/prop item |
@@ -152,8 +153,8 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/changemap` | `/changemap <MapID> [Difficulty 0-4] [GateIdx]` | Alias of `/go` |
 | `/getpos` | `/getpos` | Prints your current `(X, Y, Z)` world coordinates |
 | `/setpos` | `/setpos <X> <Y> <Z>` | Teleports to exact coordinates on the current map |
-| `/clear` | `/clear` | Force-clears the current dungeon stage (GameServer) |
-| `/forcerank` | `/forcerank <Rank>` | Forces dungeon clear grade (`SSS`, `SS`, `S`, `A`, etc.) |
+| `/clear` | `/clear <Rank 0..6>` | **No effect in this build**: the handler is only compiled with `_TEST_CODE_KAL` |
+| `/forcerank` | `/forcerank <Rank>` | **No effect in this build**: the handler is empty |
 | `/nest` | `/nest <NestMapID>` | Marks a Nest cleared / tests Nest clear rewards |
 | `/resetnestcount` | `/resetnestcount` | Resets weekly Nest clear count limits |
 | `/gofarm` | `/gofarm` | Enters the Farm area (Village only) |
@@ -166,9 +167,9 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 |---|---|---|
 | `/killmon` | `/killmon` | Kills all monsters in the current stage (GameServer) |
 | `/genmon` | `/genmon <MonsterID> [Count]` | Spawns monsters by `monstertable.dnt` ID (GameServer) |
-| `/gencmon` | `/gencmon <MonsterCompoundID>` | Spawns a monster group from `monstercompoundtable.dnt` (GameServer) |
+| `/gencmon` | `/gencmon <MonsterCompoundID> <Count>` | Spawns a monster group from `monstercompoundtable.dnt` (GameServer). `Count` is required |
 | `/gennpc` | `/gennpc <NpcID>` | Spawns an NPC at your position |
-| `/reportdps` | `/reportdps` | Toggles DPS measurement report logging |
+| `/reportdps` | `/reportdps <0\|1>` | Stops (`0`) or starts (`1`) DPS measurement report logging (GameServer) |
 | `/initcprank` | `/initcprank <0:All\|1:Legend\|2:Monthly\|3:Personal>` | Resets Stage CP rankings |
 
 ### 3.5 Quests, Missions, Events & Stamps
@@ -176,9 +177,9 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | Command | Syntax | Description |
 |---|---|---|
 | `/showquest` | `/showquest` | Prints active quest journal info |
-| `/setquest` | `/setquest <QuestID> <Type> <Step> <Journal>` | Sets an active quest to a specific step & journal index |
+| `/setquest` | `/setquest <QuestID> <Type> <Step> [Journal]` | Starts the quest if needed and sets its step and journal index. `Type` is required but ignored; `Journal` defaults to `1` |
 | `/completequest` | `/completequest <QuestID> <Mark:1\|0> <Delete:0\|1> <Repeat:0\|1>` | Completes a quest with mark/delete/repeat flags |
-| `/delquest` | `/delquest <QuestID>` | Deletes a single active quest |
+| `/delquest` | `/delquest <QuestID>` | Same as the GM version in section 2 |
 | `/clearquest` | `/clearquest` | Clears ALL active and completed quest records |
 | `/gain_rq` | `/gain_rq <QuestID>` | Acquires a remote quest |
 | `/accept_rq` | `/accept_rq <QuestID>` | Accepts a remote quest |
@@ -196,7 +197,7 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/clearmission` | `/clearmission` | Clears mission progress |
 | `/setperiodquest` | `/setperiodquest <ScheduleID> <0\|1> <Start:End>` | Configures a periodic quest schedule (`yyyymmddhhmm:yyyymmddhhmm`) |
 | `/setworldquest` | `/setworldquest <ScheduleID> <CollectStart> <CollectEnd> <RewardStart>` | Configures a world quest event schedule |
-| `/periodreset` | `/periodreset <Type> [Value]` | Triggers periodic reset (daily/weekly counters) |
+| `/periodreset` | `/periodreset <Type>` | Sets the periodic counter of the given type to `0` |
 | `/addstamp` | `/addstamp <Index 1..8> <Day 1..7>` | Grants an attendance stamp |
 | `/clearstamp` | `/clearstamp` | Clears attendance stamps |
 | `/setrepute` | `/setrepute <NpcID> <Favor> <Disfavor>` | Sets NPC Alliance/Reputation favor & disfavor values |
@@ -217,7 +218,7 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/gcommonachieve` | `/gcommonachieve <MissionID>` | Completes a guild common mission |
 | `/gmissionachieve` | `/gmissionachieve <MissionID>` | Completes a guild war mission |
 | `/makefestivalpoint` | `/makefestivalpoint <Points>` | Adds Guild War festival points |
-| `/guildwarreward` | `/guildwarreward <1:Win\|2:2nd\|3:Top4\|4:Top8\|5:Top16>` | Grants Guild War tournament reward |
+| `/guildwarreward` | `/guildwarreward <1..5>` | **No effect in this build**: the server has no handler |
 | `/setguildwarevent` | `/setguildwarevent <Round> <StartDate> <EventMin> <PrepMin>` | Schedules a Guild War event |
 | `/setprewinguild` | `/setprewinguild` | Sets previous Guild War winner |
 | `/setguildwarfinaltime` | `/setguildwarfinaltime <+Seconds>` | Shifts Guild War finals countdown |
@@ -243,9 +244,9 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | `/setladderhiddengradepoint` | `/setladderhiddengradepoint <Mode> <PreRating>` | Sets hidden Ladder MMR |
 | `/getladderpoint` | `/getladderpoint <Mode>` | Prints Ladder points |
 | `/forcematching` | `/forcematching` | Forces immediate Ladder queue match |
-| `/pvpjoin` | `/pvpjoin` | Joins a PvP room from Village |
-| `/pvpmake` | `/pvpmake` | Creates a PvP room from Village |
-| `/pvpladder` | `/pvpladder` | Connects to Ladder lobby from Village |
+| `/pvpjoin` | `/pvpjoin` | **No effect in this build**: the handler is empty |
+| `/pvpmake` | `/pvpmake` | **No effect in this build**: the server has no handler |
+| `/pvpladder` | `/pvpladder` | **No effect in this build**: the handler is empty |
 | `/quickpvp` | `/quickpvp <OpponentCharName>` | Starts a Quick 1v1 PvP duel |
 | `/pvptimeover` | `/pvptimeover` | Forces PvP match timer expiration |
 | `/destroypvp` | `/destroypvp <PvPIndex> [ForceWinGuildName]` | Force-closes a PvP room |
@@ -284,12 +285,12 @@ All commands below require **`AccountLevelCode = 99` (`AccountLevel_QA`)**.
 | Command | Syntax | Description |
 |---|---|---|
 | `/notice` | `/notice <Message>` | Broadcasts a world-wide notice |
-| `/reloadaction` | `/reloadaction` | Reloads `.act` action files (GameServer) |
+| `/reloadaction` | `/reloadaction` | **No effect in this build**: the server has no handler |
 | `/reloadscript` | `/reloadscript` | Reloads Lua quest/NPC scripts |
 | `/reloadmonsterai` | `/reloadmonsterai` | Reloads Monster AI Lua scripts (GameServer) |
-| `/respawnlogic` | `/respawnlogic <0\|1>` | Toggles PvP respawn point test logic |
+| `/respawnlogic` | `/respawnlogic` | Toggles PvP respawn point test logic. Takes no value |
 | `/setculling` | `/setculling <SyncMs> <Distance>` | Adjusts Village user visibility culling |
-| `/enableshadow` | `/enableshadow` | Toggles shadow test flag |
+| `/enableshadow` | `/enableshadow [0\|1]` | **No effect in this build**: the handler is only compiled with `_SHADOW_TEST` |
 
 ---
 
