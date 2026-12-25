@@ -236,6 +236,16 @@ pub const GM_COMMANDS: &[GmCommandTemplate] = &[
         scope: "主城、副本",
     },
     GmCommandTemplate {
+        id: "delquest",
+        category: "地图与副本",
+        command: "/delquest",
+        syntax: "/delquest <QuestID>",
+        default_args: "1",
+        description: "删除自己当前进行中的任务，不会标记为已完成",
+        levels: "10、20、30、99、100",
+        scope: "主城、副本",
+    },
+    GmCommandTemplate {
         id: "reloadmonsterai",
         category: "地图与副本",
         command: "/reloadmonsterai",

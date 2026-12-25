@@ -56,6 +56,7 @@ enum eGMCommandType
 	GM_SetLevel,		// Level
 	GM_ChangeMap,		// Map move
 	GM_SetQuest,		// Quest state
+	GM_DelQuest,		// Delete active quest
 	GM_ZoneNotice,		// Announce to all channels in the zone where the GM is located
 	GM_Trace,			// Track user
 	GM_Warp,
@@ -93,6 +94,7 @@ __GMCmdLineDefineStruct g_GMCmdList[] =
 	{ GM_SetLevel,		_T("/setlevel"),	CmdAuth_New|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA,						_T("/setlevel (Level)"), _T("/setlevel (Level)") },
 	{ GM_ChangeMap,		_T("/go"),			CmdAuth_New|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA|CmdAuth_Developer,		_T("/go (MapID) (0-4 : Easy, Normal, Hard, Master, Abyss)"), _T("/go (MapID) (0-4 : Easy, Normal, Hard, Master, Abyss)") },
 	{ GM_SetQuest,		_T("/setquest"),	CmdAuth_New|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA,						_T("/setquest (QuestID) (0: Incomplete, 1: Complete)"), _T("/setquest (QuestID) (0: Not Yet, 1:Complete)") },
+	{ GM_DelQuest,		_T("/delquest"),	CmdAuth_New|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA|CmdAuth_Developer,		_T("/delquest (QuestID)"), _T("/delquest (QuestID)") },
 	{ GM_ZoneNotice,	_T("/zone"),		CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA,									_T("/zone (Notice)"), _T("/zone (Notice)") },
 	{ GM_Trace,			_T("/trace"),		CmdAuth_Intern|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA|CmdAuth_Developer,	_T("Usage(/trace CharName), Desc(Intrudes into the dungeon of the specified character.)"), _T("Usage(/trace CharacterName), Description(Trace character's dungeon)") },
 	{ GM_Warp,			_T("/warp"),		CmdAuth_New|CmdAuth_Monitoring|CmdAuth_Master|CmdAuth_QA|CmdAuth_Developer,		_T("/warp CharacterName),Desc(Moves to the entered character's location. GameServer only)") },
@@ -231,6 +233,7 @@ bool CDNGMCommand::OnGMCommand(int nCmdID, VecWString& tokens)
 		case GM_SetLevel: return CmdSetLevel(tokens);		// Level
 		case GM_ChangeMap: return CmdChangeMap(tokens);		// Map move
 		case GM_SetQuest: return CmdSetQuest(tokens);		// Quest state
+		case GM_DelQuest: return CmdDelQuest(tokens);		// Delete active quest
 		case GM_ZoneNotice: return CmdZoneNotice(tokens);
 		case GM_Trace: return CmdTrace(TRACE_CHARACTERNAME, tokens );
 		case GM_Trace_AID: return CmdTrace(TRACE_ACCOUNTDBID, tokens );
@@ -598,6 +601,44 @@ bool CDNGMCommand::CmdSetQuest(VecWString& tokens)
 	if (nResult < 0)
 		g_Log.Log(LogType::_ERROR, m_pSession, L"GM_SetQuest Error: %d CompleteQuest (Ret:%d)", nQuestID, nResult);
 
+	return true;
+}
+
+bool CDNGMCommand::CmdDelQuest(VecWString& tokens)
+{
+	if (!m_pSession || tokens.size() != 2)
+		return false;
+
+	const wstring& wszQuestID = tokens[1];
+	if (wszQuestID.empty() || wszQuestID.size() > 9)
+		return false;
+
+	for (size_t i = 0; i < wszQuestID.size(); ++i)
+	{
+		if (wszQuestID[i] < L'0' || wszQuestID[i] > L'9')
+			return false;
+	}
+
+	int nQuestID = _wtoi(wszQuestID.c_str());
+	if (nQuestID <= 0 || nQuestID >= MAX_QUEST_INDEX)
+		return false;
+
+	CDNUserQuest* pQuest = m_pSession->GetQuest();
+	if (!pQuest)
+		return false;
+
+	if (pQuest->FindPlayingQuest(nQuestID) < 0)
+	{
+		wstring wszMsg = FormatW(L"Quest %d is not in progress.", nQuestID);
+		m_pSession->SendChat(CHATTYPE_SYSTEM, (int)wszMsg.size() * sizeof(WCHAR), m_pSession->GetCharacterName(), (WCHAR*)wszMsg.c_str());
+		return true;
+	}
+
+	pQuest->OnCancelQuest(nQuestID);
+	g_Log.Log(LogType::_NORMAL, m_pSession, L"[GM_DelQuest] QuestID:%d\r\n", nQuestID);
+
+	wstring wszMsg = FormatW(L"Deleted active quest %d.", nQuestID);
+	m_pSession->SendChat(CHATTYPE_SYSTEM, (int)wszMsg.size() * sizeof(WCHAR), m_pSession->GetCharacterName(), (WCHAR*)wszMsg.c_str());
 	return true;
 }
 

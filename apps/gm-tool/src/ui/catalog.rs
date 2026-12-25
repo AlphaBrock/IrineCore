@@ -1258,6 +1258,10 @@ impl GmStudioApp {
                             "完成任务（10、20、30 级）",
                             format!("/setquest {} 1 0", q.id),
                         ),
+                        (
+                            "删除进行中任务",
+                            format!("/delquest {}", q.id),
+                        ),
                     ],
                     facts: vec![
                         ("可重复", if q.repeatable { "是" } else { "否" }.to_string()),
