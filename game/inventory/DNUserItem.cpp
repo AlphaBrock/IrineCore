@@ -225,6 +225,18 @@ void CDNUserItem::LoadUserData(TASelectCharacter *pData)
 
 		case DBDNWorldDef::ItemLocation::Inventory:
 			{
+#if defined(_VILLAGESERVER)
+				// Repair cash items that were stored in the normal inventory by mistake. The client cannot use them there.
+				// The cash inventory is queried after this function on the same DB thread, so it will contain the moved item.
+				// Only at login, because the client receives the cash inventory list only then.
+				const TItem &LoadItem = pData->ItemList[i].ItemInfo.Item;
+				if (m_pSession->GetLastServerType() == SERVERTYPE_LOGIN && IsCashInventoryItem(LoadItem.nItemID)){
+					g_Log.Log(LogType::_FILELOG, m_pSession, L"Move cash item from normal to cash inventory. ItemID:%d Serial:%I64d Slot:%d\r\n", LoadItem.nItemID, LoadItem.nSerial, pData->ItemList[i].ItemInfo.cSlotIndex);
+					m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, LoadItem.nSerial, 0, LoadItem.nItemID, 
+						DBDNWorldDef::ItemLocation::CashInventory, 0, LoadItem.wCount, false, 0, false);
+					continue;
+				}
+#endif	// #if defined(_VILLAGESERVER)
 				if (m_Inventory[pData->ItemList[i].ItemInfo.cSlotIndex].nItemID > 0){
 					VecRemainInven.push_back(pData->ItemList[i].ItemInfo.Item);
 					continue;
@@ -7057,6 +7069,11 @@ int CDNUserItem::DeleteQuestInventory(int nItemID, short wCount, int nQuestID, i
 int CDNUserItem::_CreateInvenItemEx(const TItem &CreateItem, int nLogCode, INT64 biFKey, std::vector<TSaveItemInfo> &VecItemList, bool bInsertList/* = false*/, char cType/* = CREATEINVEN_ETC*/)
 {
 	if ((CreateItem.nItemID <= 0) ||(CreateItem.wCount <= 0)) return ERROR_ITEM_NOTFOUND;
+
+	// Only when this function saves the item itself. Callers that take the item list (or pass no log code) save it as a normal inventory item on their own.
+	if (nLogCode > 0 && !bInsertList && g_pDataManager->IsCashItem(CreateItem.nItemID))
+		return _CreateCashRewardItem(CreateItem, nLogCode, biFKey);
+
 	if (!IsValidSpaceInventorySlot(CreateItem.nItemID, CreateItem.wCount, CreateItem.bSoulbound, CreateItem.cSealCount, CreateItem.bEternity)) return ERROR_ITEM_INVENTORY_NOTENOUGH;	// Check if there is space to insert
 
 	TItemData *pItemData = g_pDataManager->GetItemData(CreateItem.nItemID);
@@ -7255,6 +7272,32 @@ int CDNUserItem::CreateInvenWholeItemByIndex(int nInvenIndex, const TItem &Item)
 	return ERROR_NONE;
 }
 
+int CDNUserItem::_CreateCashRewardItem(const TItem &CreateItem, int nLogCode, INT64 biFKey)
+{
+	const TItemData *pItemData = g_pDataManager->GetItemData(CreateItem.nItemID);
+	if (!pItemData) return ERROR_ITEM_NOTFOUND;
+	if (pItemData->nOverlapCount <= 0) return ERROR_ITEM_FAIL;
+
+	int nPeriod = 0;	// 0: permanent
+	if (!CreateItem.bEternity)
+		nPeriod = max(1, CreateItem.nLifespan / (24 * 60));	// minutes to days
+
+	// Cash items do not merge, so every bundle is a new item
+	int nRemain = CreateItem.wCount;
+	while (nRemain > 0){
+		TItem AddItem = CreateItem;
+		AddItem.nSerial = 0;	// Issue a new serial for each bundle
+		AddItem.wCount = (short)min(nRemain, pItemData->nOverlapCount);
+
+		int nRet = _CreateCashInvenItemEx(0, DBDNWorldDef::PayMethodCode::Coin, nLogCode, biFKey, nPeriod, 0, AddItem);
+		if (nRet != ERROR_NONE) return nRet;
+
+		nRemain -= AddItem.wCount;
+	}
+
+	return ERROR_NONE;
+}
+
 int CDNUserItem::_CreateCashInvenItemEx(int nItemSN, BYTE cPayMethodCode, int nLogCode, INT64 biFKey, int nPeriod, int nPrice, const TItem &CreateItem)
 {
 	if (CreateItem.nItemID <= 0) return ERROR_ITEM_NOTFOUND;
@@ -7350,6 +7393,14 @@ int CDNUserItem::CreateCashInvenItemByCheat(int nItemID, short wCount, int nPeri
 		_CreateCashInvenItemEx(0, DBDNWorldDef::PayMethodCode::Coin, nLogCode, 0, nPeriod, 0, AddItem);
 	}
 	return ERROR_NONE;
+}
+
+bool CDNUserItem::IsCashInventoryItem(int nItemID)
+{
+	const TItemData *pItemData = g_pDataManager->GetItemData(nItemID);
+	if (!pItemData || !pItemData->IsCash) return false;
+
+	return (pItemData->nType != ITEMTYPE_VEHICLE) && (pItemData->nType != ITEMTYPE_PET);
 }
 
 int CDNUserItem::CreateCashInvenWholeItem(const TItem &Item)
@@ -12127,6 +12178,11 @@ void CDNUserItem::ClearReadMail( int iIndex/*=-1*/)
 	memset(&m_ReadMailAttachItem, 0, sizeof(m_ReadMailAttachItem));
 }
 
+bool CDNUserItem::IsVehicleOrPetCashItem(int nItemID)
+{
+	return g_pDataManager->IsCashItem(nItemID) && !IsCashInventoryItem(nItemID);
+}
+
 int CDNUserItem::VerifyAttachItemList(const TAGetListMailAttachment *pMail)
 {
 	int nRet = ERROR_NONE;
@@ -12284,17 +12340,30 @@ int CDNUserItem::VerifyAttachItemList(const TAGetListMailAttachment *pMail)
 				}
 
 #else	// #if defined(PRE_MAILRENEWAL)
-				if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
-				if (nInvenCount != qSlotList.size()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
+				// Cash items go to the cash inventory, so only the other items need a normal slot
+				int nNormalItemCount = 0;
+				for (int j = 0; j < MAILATTACHITEMMAX; j++){
+					const int nItemID = pMail->MailAttachArray[i].Item[j].nItemID;
+					if (nItemID <= 0) continue;
+					if (IsVehicleOrPetCashItem(nItemID)) return ERROR_ITEM_FAIL;	// System mail does not carry the vehicle/pet parts data
+					if (!IsCashInventoryItem(nItemID)) nNormalItemCount++;
+				}
 
-				if (nInvenCount < pMail->MailAttachArray[i].cItemAttachCount){
+				if (nInvenCount < nNormalItemCount){
 					nRet = ERROR_ITEM_INVENTORY_NOTENOUGH;	// Insufficient inven space
 					break;
 				}
-				nInvenCount -= pMail->MailAttachArray[i].cItemAttachCount;
+				nInvenCount -= nNormalItemCount;
 
 				for (int j = 0; j < MAILATTACHITEMMAX; j++){
 					if (pMail->MailAttachArray[i].Item[j].nItemID <= 0) continue;
+
+					if (IsCashInventoryItem(pMail->MailAttachArray[i].Item[j].nItemID)){
+						InfoList[i].biSerial[j] = pMail->MailAttachArray[i].Item[j].nSerial;
+						InfoList[i].bCashInven[j] = true;
+						continue;
+					}
+
 					if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
 
 					InfoList[i].biSerial[j] = pMail->MailAttachArray[i].Item[j].nSerial;
@@ -12434,11 +12503,19 @@ int CDNUserItem::VerifyAttachItem(const CSAttachMail *pMail)
 						}
 
 #else	// #if defined(PRE_MAILRENEWAL)
-						if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
 						if (nInvenCount != qSlotList.size()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
 
 						for (int j = 0; j < MAILATTACHITEMMAX; j++){
-							if (m_ReadMailAttachItem.TakeItem[j].Item.nItemID <= 0) continue;
+							const int nItemID = m_ReadMailAttachItem.TakeItem[j].Item.nItemID;
+							if (nItemID <= 0) continue;
+							if (IsVehicleOrPetCashItem(nItemID)) return ERROR_ITEM_FAIL;	// System mail does not carry the vehicle/pet parts data
+
+							if (IsCashInventoryItem(nItemID)){	// Stored in the cash inventory, no normal slot needed
+								Info.biSerial[j] = m_ReadMailAttachItem.TakeItem[j].Item.nSerial;
+								Info.bCashInven[j] = true;
+								continue;
+							}
+
 							if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
 							m_ReadMailAttachItem.TakeItem[j].cSlotIndex = qSlotList.front();
 							qSlotList.pop();
@@ -12542,14 +12619,22 @@ int CDNUserItem::VerifyAttachItem(const CSAttachMail *pMail)
 						}
 
 #else	// #if defined(PRE_MAILRENEWAL)
-						if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
-						if (nInvenCount != qSlotList.size()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
+						const int nItemID = m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].Item.nItemID;
+						if (IsVehicleOrPetCashItem(nItemID)) return ERROR_ITEM_FAIL;	// System mail does not carry the vehicle/pet parts data
 
-						m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].cSlotIndex = qSlotList.front();
-						qSlotList.pop();
+						if (IsCashInventoryItem(nItemID)){	// Stored in the cash inventory, no normal slot needed
+							Info.bCashInven[pMail->cAttachSlotIndex] = true;
+						}
+						else{
+							if (qSlotList.empty()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
+							if (nInvenCount != qSlotList.size()) return ERROR_ITEM_INVENTORY_NOTENOUGH;
 
+							m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].cSlotIndex = qSlotList.front();
+							qSlotList.pop();
+
+							Info.cSlotIndex[pMail->cAttachSlotIndex] = m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].cSlotIndex;
+						}
 						Info.biSerial[pMail->cAttachSlotIndex] = m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].Item.nSerial;
-						Info.cSlotIndex[pMail->cAttachSlotIndex] = m_ReadMailAttachItem.TakeItem[pMail->cAttachSlotIndex].cSlotIndex;
 #endif	// #if defined(PRE_MAILRENEWAL)
 					}
 				}
@@ -12566,6 +12651,15 @@ int CDNUserItem::VerifyAttachItem(const CSAttachMail *pMail)
 	}
 
 	return ERROR_NONE;
+}
+
+int CDNUserItem::AddAttachItem(const TItemInfo &TakeItem)
+{
+	// Must use the same check as VerifyAttachItem(List), which decided where the DB stored the item
+	if (IsCashInventoryItem(TakeItem.Item.nItemID))
+		return CreateCashInvenWholeItem(TakeItem.Item);
+
+	return CreateInvenWholeItemByIndex(TakeItem.cSlotIndex, TakeItem.Item);
 }
 
 int CDNUserItem::TakeAttachItemList(const TATakeAttachMailList *pMail)
@@ -12589,7 +12683,7 @@ int CDNUserItem::TakeAttachItemList(const TATakeAttachMailList *pMail)
 				CreateInvenWholeItemByIndex(pMail->TakeMailList[i].TakeItem[j].cSlotIndex, pMail->TakeMailList[i].TakeItem[j].Item);
 			}
 #else	// #if defined(PRE_MAILRENEWAL)
-			CreateInvenWholeItemByIndex(pMail->TakeMailList[i].TakeItem[j].cSlotIndex, pMail->TakeMailList[i].TakeItem[j].Item);
+			AddAttachItem(pMail->TakeMailList[i].TakeItem[j]);
 #endif	// #if defined(PRE_MAILRENEWAL)
 		}
 	}
@@ -12620,7 +12714,7 @@ int CDNUserItem::TakeAttachItem(const TATakeAttachMail *pMail)
 					CreateInvenWholeItemByIndex(pMail->TakeMail.TakeItem[j].cSlotIndex, pMail->TakeMail.TakeItem[j].Item);
 				}
 #else	// #if defined(PRE_MAILRENEWAL)
-				CreateInvenWholeItemByIndex(pMail->TakeMail.TakeItem[j].cSlotIndex, pMail->TakeMail.TakeItem[j].Item);
+				AddAttachItem(pMail->TakeMail.TakeItem[j]);
 #endif	// #if defined(PRE_MAILRENEWAL)
 			}
 		}
@@ -12640,7 +12734,7 @@ int CDNUserItem::TakeAttachItem(const TATakeAttachMail *pMail)
 				CreateInvenWholeItemByIndex(pMail->TakeMail.TakeItem[pMail->cAttachSlotIndex].cSlotIndex, pMail->TakeMail.TakeItem[pMail->cAttachSlotIndex].Item);
 			}
 #else	// #if defined(PRE_MAILRENEWAL)
-			CreateInvenWholeItemByIndex(pMail->TakeMail.TakeItem[pMail->cAttachSlotIndex].cSlotIndex, pMail->TakeMail.TakeItem[pMail->cAttachSlotIndex].Item);
+			AddAttachItem(pMail->TakeMail.TakeItem[pMail->cAttachSlotIndex]);
 #endif	// #if defined(PRE_MAILRENEWAL)
 		}
 		break;

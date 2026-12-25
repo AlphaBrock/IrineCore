@@ -80,6 +80,7 @@ namespace DBPacket
 		bool bAttachCoin;
 		INT64 biSerial[MAILATTACHITEMMAX];
 		BYTE cSlotIndex[MAILATTACHITEMMAX];
+		bool bCashInven[MAILATTACHITEMMAX];	// true: store in the cash inventory, cSlotIndex is unused
 	};
 
 	struct TTakeAttachInfo

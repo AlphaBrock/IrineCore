@@ -3780,6 +3780,72 @@ int CDNSQLWorld::QueryTakeMailAttachItem(int nMailDBID, INT64 biSerial, int nCha
 	return iSQLResult;
 }
 
+int CDNSQLWorld::QueryTakeMailAttachCashItem(int nMailDBID, INT64 biSerial, int nChannelID, int nMapID, const WCHAR* pwszIP, OUT TItemInfo &ItemInfo)
+{
+	CQueryTimeLog QueryTimeLog( "P_TakeMailAttachCashItem" );
+
+	if(CheckConnect() < ERROR_NONE)
+	{
+		g_Log.Log(LogType::_ERROR, L"[QueryTakeMailAttachCashItem] Check Connect Fail\r\n");
+		return ERROR_DB;
+	}
+
+	memset(&m_wszQuery, 0, sizeof(m_wszQuery));
+
+	const int nDeleteItem = 0;	// Keep the MaterializedItems row and only change its location
+	swprintf( m_wszQuery, L"{?=CALL dbo.P_TakeMailAttachCashItem(%d,%I64d,%d,%d,N'%s',%d,%d)}", nMailDBID, biSerial, nChannelID, nMapID, pwszIP, nDeleteItem, (int)DBDNWorldDef::ItemLocation::CashInventory );
+
+	int iSQLResult = ERROR_DB;
+
+	SQLRETURN RetCode = SQLPrepare( m_hstmt, m_wszQuery, SQL_NTSL );
+	if( CheckRetCode( RetCode, L"SQLPrepare" ) == ERROR_NONE )
+	{
+		SQLLEN cblen;
+
+		int nPrmNo = 1;
+		SQLBindParameter(m_hstmt, nPrmNo++, SQL_PARAM_OUTPUT, SQL_INTEGER, SQL_INTEGER, sizeof(int), 0, &iSQLResult, sizeof(int), &cblen );	
+
+		RetCode = SQLExecute( m_hstmt );
+		if( CheckRetCode( RetCode, L"SQLExecute" ) == ERROR_NONE )
+		{
+			TIMESTAMP_STRUCT ExpireDate = { 0, };
+
+			int nColNo = 1;
+			SQLBindCol(m_hstmt, nColNo++, SQL_C_SBIGINT, &ItemInfo.Item.nSerial, sizeof(INT64), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_INTEGER,	&ItemInfo.Item.nItemID, sizeof(int), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_SMALLINT,	&ItemInfo.Item.wCount, sizeof(short), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_SMALLINT,	&ItemInfo.Item.wDur, sizeof(USHORT), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_INTEGER,	&ItemInfo.Item.nRandomSeed, sizeof(int), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_INTEGER,	&ItemInfo.Item.nCoolTime, sizeof(int), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TINYINT,	&ItemInfo.Item.cLevel, sizeof(char), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TINYINT,	&ItemInfo.Item.cPotential, sizeof(char), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_BIT,	&ItemInfo.Item.bSoulbound, sizeof(bool), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TINYINT,	&ItemInfo.Item.cSealCount, sizeof(char), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TINYINT,	&ItemInfo.Item.cOption, sizeof(char), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_BIT,	&ItemInfo.Item.bEternity, sizeof(bool), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TIMESTAMP, &ExpireDate, sizeof(TIMESTAMP_STRUCT), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_TINYINT,	&ItemInfo.Item.cPotentialMoveCount, sizeof(char), &cblen);
+			SQLBindCol(m_hstmt, nColNo++, SQL_INTEGER,	&ItemInfo.Item.nLifespan, sizeof(int), &cblen);
+
+			CheckColumnCount(nColNo, "P_TakeMailAttachCashItem");
+			RetCode = SQLFetch(m_hstmt);
+			CheckRetCode(RetCode, L"SQLFetch");
+
+			if(!ItemInfo.Item.bEternity) 
+			{
+				CTimeParamSet ExpireTime(&QueryTimeLog, ItemInfo.Item.tExpireDate, ExpireDate);
+				if (!ExpireTime.IsValid())
+					iSQLResult = ERROR_DB;
+			}
+			else
+				ItemInfo.Item.tExpireDate = 0;
+		}
+	}
+
+	SQLCloseCursor(m_hstmt);
+	return iSQLResult;
+}
+
 int CDNSQLWorld::QueryDelMail( TQDelMail* pQ, TADelMail* pA )
 {
 	CQueryTimeLog QueryTimeLog( "P_DelMail" );

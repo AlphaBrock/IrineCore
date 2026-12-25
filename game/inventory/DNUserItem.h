@@ -344,6 +344,7 @@ private:
 
 	int _CreateInvenItemEx(const TItem &CreateItem, int nLogCode, INT64 biFKey, std::vector<TSaveItemInfo> &VecItemList, bool bInsertList, char cType = CREATEINVEN_ETC);
 	int _CreateCashInvenItemEx(int nItemSN, BYTE cPayMethodCode, int nLogCode, INT64 biFKey, int nPeriod, int nPrice, const TItem &CreateItem);
+	int _CreateCashRewardItem(const TItem &CreateItem, int nLogCode, INT64 biFKey);	// Reward created as a normal item, but stored in the cash inventory
 
 #if defined(PRE_SPECIALBOX)
 	int _ReceiveSpecialBoxCash(int nItemSN, int nOption, bool bCheckCondition);
@@ -422,6 +423,7 @@ public:
 	// Cash, VehicleInven (distinguishes regular cash vs vehicle by ItemType)
 	int CreateCashInvenItem(int nItemID, int nItemCount, int nLogCode, char cOption = -1, int nPeriod = 0, int nPrice = 0, INT64 biFKey = 0, BYTE cPayMethodCode = DBDNWorldDef::PayMethodCode::Coin);	// Creating cash items only with ItemID without ItemSN, like gacha
 	int CreateCashInvenWholeItem(const TItem &Item);	// Just set it directly
+	static bool IsCashInventoryItem(int nItemID);	// Cash item that is stored in the cash inventory (vehicles and pets have their own inventory)
 	int CreateCashInvenItemByCheat(int nItemID, short wCount, int nPeriod, int nLogCode);
 #if defined(PRE_LEVELUPREWARD_DIRECT)
 	bool CreateCashInvenItemByMailID(int nMailID);
@@ -629,8 +631,10 @@ public:
 	void SetReadMail(int nMailDBID, INT64 biCoin, const TItem *MailItemArray);
 #endif		//#ifdef PRE_ADD_JOINGUILD_SUPPORT
 	void ClearReadMail( int iIndex=-1 );
+	static bool IsVehicleOrPetCashItem(int nItemID);
 	int VerifyAttachItemList(const TAGetListMailAttachment *pMail);
 	int VerifyAttachItem(const CSAttachMail *pMail);
+	int AddAttachItem(const TItemInfo &TakeItem);	// Store a received attachment in the inventory it belongs to
 	int TakeAttachItemList(const TATakeAttachMailList *pMail);
 	int TakeAttachItem(const TATakeAttachMail *pMail);
 
