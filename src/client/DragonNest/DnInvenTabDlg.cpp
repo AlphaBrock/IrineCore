@@ -573,9 +573,9 @@ void CDnInvenTabDlg::ResetSlot( MIInventoryItem *pItem )
 				if( pDnItem->IsCashRemoveItem() ) // Deleted cash item.
 					m_pInvenStandByCashRemoveDlg->ResetSlot( pItem->GetSlotIndex() );
 				else
-					m_pInvenCashDlg->ResetSlot( pItem->GetSlotIndex() );
+					m_pInvenCashDlg->ResetSlot( pItem );
 #else
-				m_pInvenCashDlg->ResetSlot( pItem->GetSlotIndex() );
+				m_pInvenCashDlg->ResetSlot( pItem );
 #endif
 				return;
 			}
