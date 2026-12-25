@@ -4,6 +4,7 @@ mod commands;
 mod config;
 mod db;
 mod dnt;
+mod game_files;
 mod icons;
 mod models;
 mod platform;

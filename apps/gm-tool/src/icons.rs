@@ -6,11 +6,11 @@
 //! NPCs have no icon column; their dialogue portrait is found by the name of their dialogue file.
 //! Only the archive tables are read up front; one atlas is inflated the first time an icon on it is shown.
 
+use crate::game_files::{PakEntry, client_dirs, list_paks, scan_pak};
 use anyhow::{Context, Result, bail, ensure};
 use gpui_kit::RenderImage;
 use image::imageops::FilterType;
-use std::collections::{BTreeMap, HashMap};
-use std::io::{Read, Seek, SeekFrom};
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -19,21 +19,10 @@ const ICON_PX: usize = 50;
 const JOB_ICON_PX: usize = 55;
 /// Head and shoulders inside a 256x128 portrait: left, top, side.
 const PORTRAIT_CROP: (usize, usize, usize) = (60, 2, 108);
-const PAK_MAGIC: &[u8] = b"EyedentityGames Packing File";
-const PAK_HEADER_LEN: usize = 272;
-const PAK_ENTRY_LEN: usize = 316;
 /// Atlases are 512 KiB inflated; anything far above that is a damaged table entry.
 const MAX_SHEET_BYTES: usize = 32 << 20;
 const MAX_CACHED_SHEETS: usize = 48;
 const MAX_CACHED_ICONS: usize = 1500;
-
-#[derive(Debug, Clone)]
-pub struct SheetRef {
-    pak: PathBuf,
-    offset: u64,
-    packed_len: usize,
-    len: usize,
-}
 
 /// One picture the UI can ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -158,7 +147,7 @@ const PORTRAIT_ALIASES: &[(&str, &str)] = &[
 #[derive(Debug)]
 pub struct IconIndex {
     pub client_dir: PathBuf,
-    sheets: HashMap<SheetKey, SheetRef>,
+    sheets: HashMap<SheetKey, PakEntry>,
 }
 
 impl IconIndex {
@@ -166,7 +155,7 @@ impl IconIndex {
         self.sheets.len()
     }
 
-    pub fn sheet(&self, key: &SheetKey) -> Option<&SheetRef> {
+    pub fn sheet(&self, key: &SheetKey) -> Option<&PakEntry> {
         self.sheets.get(key)
     }
 
@@ -224,23 +213,10 @@ impl IconIndex {
 
     /// Scans all archives of `client_dir`. The first archive in name order wins, as in `CEtFileSystem`.
     pub fn open(client_dir: &Path) -> Result<Self> {
-        let mut paks: Vec<PathBuf> = std::fs::read_dir(client_dir)
-            .with_context(|| format!("无法读取客户端目录 {}", client_dir.display()))?
-            .flatten()
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("pak")))
-            .collect();
-        ensure!(
-            !paks.is_empty(),
-            "{} 下没有 .pak 文件",
-            client_dir.display()
-        );
-        paks.sort_by_key(|p| p.file_name().map(|n| n.to_ascii_lowercase()));
-
         let mut sheets = HashMap::new();
-        for pak in &paks {
+        for pak in list_paks(client_dir)? {
             // One unreadable archive must not hide the icons of the others.
-            for (key, sheet) in scan_pak(pak).unwrap_or_default() {
+            for (key, sheet) in scan_pak(&pak, MAX_SHEET_BYTES, sheet_key_of).unwrap_or_default() {
                 sheets.entry(key).or_insert(sheet);
             }
         }
@@ -255,22 +231,24 @@ impl IconIndex {
         })
     }
 
-    /// Uses the configured folder, or searches near the tool when the setting is empty.
+    /// Uses the configured folder, or searches this computer when it is empty or does not work.
     pub fn open_configured(configured: &str) -> Result<Self> {
         let configured = configured.trim();
-        if !configured.is_empty() {
-            return Self::open(Path::new(configured));
+        if !configured.is_empty()
+            && let Ok(index) = Self::open(Path::new(configured))
+        {
+            return Ok(index);
         }
-        candidate_client_dirs()
+        client_dirs()
             .iter()
             .find_map(|dir| Self::open(dir).ok())
-            .context("未找到游戏客户端，可在“连接设置 > 资源与外观”中填写客户端目录")
+            .context("这台电脑上没有找到游戏客户端")
     }
 }
 
-fn sheet_key_of(entry_name: &[u8]) -> Option<SheetKey> {
-    let name = String::from_utf8_lossy(entry_name).to_ascii_lowercase();
-    let (dir, file) = name.rsplit_once(['\\', '/'])?;
+/// `path` is lower-case with forward slashes.
+fn sheet_key_of(path: &str) -> Option<SheetKey> {
+    let (dir, file) = path.rsplit_once('/')?;
     let stem = file.strip_suffix(".dds")?;
     let number = |prefix: &str| -> Option<i32> {
         let digits = stem.strip_prefix(prefix)?;
@@ -296,98 +274,6 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-fn scan_pak(pak: &Path) -> Result<BTreeMap<SheetKey, SheetRef>> {
-    let mut f = std::fs::File::open(pak)?;
-    let file_len = f.metadata()?.len();
-    let mut header = [0u8; PAK_HEADER_LEN];
-    f.read_exact(&mut header)?;
-    ensure!(header.starts_with(PAK_MAGIC), "not a Dragon Nest archive");
-    let table_len = u32_at(&header, 260) as u64 * PAK_ENTRY_LEN as u64;
-    ensure!(table_len <= file_len, "truncated archive");
-    let table_at = match u32_at(&header, 264) as u64 {
-        at if at != 0 && at + table_len <= file_len => at,
-        _ => file_len - table_len,
-    };
-    f.seek(SeekFrom::Start(table_at))?;
-    let mut table = vec![0u8; table_len as usize];
-    f.read_exact(&mut table)?;
-
-    let mut out = BTreeMap::new();
-    for e in table.chunks_exact(PAK_ENTRY_LEN) {
-        let name = &e[..256];
-        let name = &name[..name.iter().position(|&b| b == 0).unwrap_or(name.len())];
-        let Some(key) = sheet_key_of(name) else {
-            continue;
-        };
-        let packed_len = u32_at(e, 256) as usize;
-        let len = u32_at(e, 260) as usize;
-        let offset = u32_at(e, 268) as u64;
-        if packed_len < 2 || len == 0 || len > MAX_SHEET_BYTES || packed_len > MAX_SHEET_BYTES {
-            continue;
-        }
-        // Encrypted entries do not start with a zlib header.
-        let mut magic = [0u8; 2];
-        f.seek(SeekFrom::Start(offset))?;
-        f.read_exact(&mut magic)?;
-        if magic[0] & 0x0f != 8 || u16::from_be_bytes(magic) % 31 != 0 {
-            continue;
-        }
-        out.entry(key).or_insert(SheetRef {
-            pak: pak.to_path_buf(),
-            offset,
-            packed_len,
-            len,
-        });
-    }
-    Ok(out)
-}
-
-/// Client folders up to two levels below any parent folder of the tool, nearest first.
-fn candidate_client_dirs() -> Vec<PathBuf> {
-    fn sub_dirs(dir: &Path) -> Vec<PathBuf> {
-        let mut dirs: Vec<PathBuf> = std::fs::read_dir(dir)
-            .into_iter()
-            .flatten()
-            .flatten()
-            .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
-            .map(|e| e.path())
-            .collect();
-        dirs.sort();
-        dirs
-    }
-    let home = std::env::var_os("USERPROFILE")
-        .or_else(|| std::env::var_os("HOME"))
-        .map(PathBuf::from);
-    let mut out: Vec<PathBuf> = Vec::new();
-    let mut push = |dir: &Path| {
-        if dir.join("Resource00.pak").is_file() && !out.iter().any(|d| d == dir) {
-            out.push(dir.to_path_buf());
-        }
-    };
-    let starts = [
-        std::env::current_exe()
-            .ok()
-            .and_then(|p| p.parent().map(Path::to_path_buf)),
-        std::env::current_dir().ok(),
-    ];
-    for start in starts.into_iter().flatten() {
-        for base in start.ancestors() {
-            // Never sweep a whole profile or drive.
-            if home.as_deref() == Some(base) || base.components().count() <= 2 {
-                break;
-            }
-            push(base);
-            for child in sub_dirs(base) {
-                push(&child);
-                for grandchild in sub_dirs(&child) {
-                    push(&grandchild);
-                }
-            }
-        }
-    }
-    out
-}
-
 /// One inflated DXT3/DXT5 atlas.
 pub struct Sheet {
     width: usize,
@@ -397,14 +283,8 @@ pub struct Sheet {
 }
 
 impl Sheet {
-    pub fn load(src: &SheetRef) -> Result<Self> {
-        let mut f = std::fs::File::open(&src.pak)?;
-        f.seek(SeekFrom::Start(src.offset))?;
-        let mut dds = Vec::with_capacity(src.len);
-        flate2::read::ZlibDecoder::new(f.take(src.packed_len as u64))
-            .take(src.len as u64)
-            .read_to_end(&mut dds)?;
-        Self::from_dds(dds)
+    pub fn load(src: &PakEntry) -> Result<Self> {
+        Self::from_dds(src.read()?)
     }
 
     fn from_dds(mut dds: Vec<u8>) -> Result<Self> {
@@ -564,7 +444,7 @@ pub enum IconLookup {
     Missing,
     Pending,
     /// The caller must load this sheet and hand it to [`IconStore::sheet_loaded`].
-    NeedsSheet(SheetKey, SheetRef),
+    NeedsSheet(SheetKey, PakEntry),
 }
 
 /// Bounded cache of inflated atlases and decoded icons.
@@ -694,34 +574,34 @@ mod tests {
 
         let key = sheet_key_of;
         assert_eq!(
-            key(br"\resource\ui\mainbar\ItemIcon01.dds"),
+            key("resource/ui/mainbar/itemicon01.dds"),
             Some(SheetKey::Item(1))
         );
         assert_eq!(
-            key(br"\resource\uitemplatetexture\itemicon11000.dds"),
+            key("resource/uitemplatetexture/itemicon11000.dds"),
             Some(SheetKey::Item(11000))
         );
-        assert_eq!(key(br"\resource\ui\itemicon_bg.dds"), None);
-        assert_eq!(key(br"\resource\ui\itemicon.dds"), None);
+        assert_eq!(key("resource/ui/itemicon_bg.dds"), None);
+        assert_eq!(key("resource/ui/itemicon.dds"), None);
         assert_eq!(
-            key(br"\resource\ui\mainbar\SkillIcon02.dds"),
+            key("resource/ui/mainbar/skillicon02.dds"),
             Some(SheetKey::Skill(2))
         );
         // The `_b` sheets are the greyed-out versions.
-        assert_eq!(key(br"\resource\ui\mainbar\SkillIcon02_b.dds"), None);
+        assert_eq!(key("resource/ui/mainbar/skillicon02_b.dds"), None);
         assert_eq!(
-            key(br"\resource\ui\mainbar\JobIcon_Main.dds"),
+            key("resource/ui/mainbar/jobicon_main.dds"),
             Some(SheetKey::Job)
         );
         assert_eq!(
-            key(br"\resource\ui\npc\npcimage\QN_Rose.dds"),
+            key("resource/ui/npc/npcimage/qn_rose.dds"),
             Some(SheetKey::Portrait("qn_rose".into()))
         );
     }
 
     fn index_with(portraits: &[&str]) -> IconIndex {
-        let sheet = SheetRef {
-            pak: PathBuf::new(),
+        let sheet = PakEntry {
+            pak: Path::new("").into(),
             offset: 0,
             packed_len: 0,
             len: 0,
@@ -801,11 +681,13 @@ mod tests {
             println!("skipped: no GameRes (set IRINE_GAMERES)");
             return;
         }
-        let cat = crate::dnt::load_gameres_catalog(gameres).expect("failed to load GameRes");
+        let data =
+            crate::game_files::GameData::open_folder(gameres).expect("failed to open GameRes");
+        let cat = crate::dnt::load_catalog(&data).expect("failed to load GameRes");
         let mut sheets: HashMap<SheetKey, Option<Sheet>> = HashMap::new();
         // (items, sheet missing, slot empty) per group: native, imported v739.
         let mut stats = [(0usize, 0usize, 0usize); 2];
-        let mut missing = BTreeMap::new();
+        let mut missing = std::collections::BTreeMap::new();
         for it in &cat.items {
             let s = &mut stats[it.source_table.to_ascii_lowercase().contains("v739") as usize];
             s.0 += 1;

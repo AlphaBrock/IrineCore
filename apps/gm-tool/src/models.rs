@@ -14,6 +14,30 @@ pub struct AccountRow {
     pub last_login_date: String,
 }
 
+/// Just enough of a character to pick it from a list.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CharacterRef {
+    pub account_id: i32,
+    pub account_name: String,
+    pub character_id: i64,
+    pub character_name: String,
+    pub class_code: u8,
+    pub level: u8,
+}
+
+impl From<&CharacterRow> for CharacterRef {
+    fn from(ch: &CharacterRow) -> Self {
+        Self {
+            account_id: ch.account_id,
+            account_name: ch.account_name.clone(),
+            character_id: ch.character_id,
+            character_name: ch.character_name.clone(),
+            class_code: ch.class_code,
+            level: ch.level,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct CharacterRow {

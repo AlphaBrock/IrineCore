@@ -9,7 +9,7 @@ use gpui_kit::component::{
     Disableable, Icon,
     button::ButtonVariants,
     h_flex,
-    input::Input,
+    input::{Input, InputState},
     menu::{DropdownMenu, PopupMenuItem},
     switch::Switch,
     tab::{Tab, TabBar},
@@ -21,7 +21,12 @@ use gpui_kit::*;
 impl GmStudioApp {
     /// Copies the form into the active profile. `false` when the port is not a port number.
     fn apply_profile_inputs(&mut self, window: &mut Window, cx: &mut Context<Self>) -> bool {
-        let name = self.cfg_profile_name_input.read(cx).value().trim().to_string();
+        let name = self
+            .cfg_profile_name_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let db_host = self.cfg_db_host_input.read(cx).value().trim().to_string();
         let Some(db_port) = self
             .cfg_db_port_input
@@ -37,12 +42,32 @@ impl GmStudioApp {
         };
         let db_user = self.cfg_db_user_input.read(cx).value().trim().to_string();
         let db_pass = self.cfg_db_pass_input.read(cx).value().to_string();
-        let srv_host = self.cfg_server_host_input.read(cx).value().trim().to_string();
-        let db_mem = self.cfg_db_membership_input.read(cx).value().trim().to_string();
+        let srv_host = self
+            .cfg_server_host_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
+        let db_mem = self
+            .cfg_db_membership_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let db_world = self.cfg_db_world_input.read(cx).value().trim().to_string();
-        let db_log = self.cfg_db_serverlog_input.read(cx).value().trim().to_string();
+        let db_log = self
+            .cfg_db_serverlog_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let db_gsm = self.cfg_db_gsm_input.read(cx).value().trim().to_string();
-        let db_stg = self.cfg_db_staging_input.read(cx).value().trim().to_string();
+        let db_stg = self
+            .cfg_db_staging_input
+            .read(cx)
+            .value()
+            .trim()
+            .to_string();
         let sender = self.cfg_sender_input.read(cx).value().trim().to_string();
         let gameres = self.cfg_gameres_input.read(cx).value().trim().to_string();
 
@@ -94,7 +119,12 @@ impl GmStudioApp {
         true
     }
 
-    fn create_new_profile(&mut self, duplicate_current: bool, window: &mut Window, cx: &mut Context<Self>) {
+    fn create_new_profile(
+        &mut self,
+        duplicate_current: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let idx = self.config.profiles.len() + 1;
         let new_id = format!(
             "profile-{}",
@@ -144,12 +174,7 @@ impl GmStudioApp {
         cx.notify();
     }
 
-    fn toggle_endpoint_enabled(
-        &mut self,
-        ep_id: String,
-        enabled: bool,
-        cx: &mut Context<Self>,
-    ) {
+    fn toggle_endpoint_enabled(&mut self, ep_id: String, enabled: bool, cx: &mut Context<Self>) {
         if let Some(ep) = self
             .config
             .active_profile_mut()
@@ -231,7 +256,10 @@ impl GmStudioApp {
             port: 18443,
             enabled: true,
         };
-        self.config.active_profile_mut().endpoints.push(new_ep.clone());
+        self.config
+            .active_profile_mut()
+            .endpoints
+            .push(new_ep.clone());
         let _ = self.config.save();
         self.load_endpoint_into_editor(&new_ep, window, cx);
         cx.notify();
@@ -275,14 +303,22 @@ impl GmStudioApp {
         let _ = self.config.save();
         self.sync_settings_from_active_profile(window, cx);
         self.probe_ports(cx);
-        let msg = format!("启用 {} 个映射端口，隐藏 {} 个容器内网端口", exposed, internal);
+        let msg = format!(
+            "启用 {} 个映射端口，隐藏 {} 个容器内网端口",
+            exposed, internal
+        );
         self.push_audit("Docker", msg.clone(), true);
         Self::notify_ok(window, cx, "已解析 docker compose ps", msg);
         cx.notify();
     }
 
     fn import_workspace_ports(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let gameres = self.config.gameres_path.clone();
+        let mut gameres = self.config.gameres_path.clone();
+        if gameres.trim().is_empty()
+            && let Some(near) = crate::game_files::gameres_near_tool()
+        {
+            gameres = near.display().to_string();
+        }
         let changed = self
             .config
             .active_profile_mut()
@@ -313,7 +349,12 @@ impl GmStudioApp {
             input.update(cx, |s, cx| s.set_value(value, window, cx));
         }
         self.cfg_trust_cert = true;
-        Self::notify_info(window, cx, "已填入 Docker 默认账号和密码", "点“保存并连接”后生效");
+        Self::notify_info(
+            window,
+            cx,
+            "已填入 Docker 默认账号和密码",
+            "点“保存并连接”后生效",
+        );
         cx.notify();
     }
 
@@ -374,11 +415,7 @@ impl GmStudioApp {
         kit::column_page("settings-scroll", blocks)
     }
 
-    fn render_settings_connection(
-        &self,
-        pal: Palette,
-        cx: &mut Context<Self>,
-    ) -> Vec<AnyElement> {
+    fn render_settings_connection(&self, pal: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let app = cx.entity();
         let only_one = self.config.profiles.len() <= 1;
         let active_name = self.config.active_profile().name.clone();
@@ -414,7 +451,9 @@ impl GmStudioApp {
                             let del = del.clone();
                             kit::confirm(
                                 "删除这个方案？",
-                                format!("「{name}」的连接设置会从本机删除，服务器上的数据不受影响。"),
+                                format!(
+                                    "「{name}」的连接设置会从本机删除，服务器上的数据不受影响。"
+                                ),
                                 "删除",
                                 true,
                                 window,
@@ -520,7 +559,12 @@ impl GmStudioApp {
                     this.show_db_names = !this.show_db_names;
                     cx.notify();
                 }))
-                .child(kit::row_text("数据库名", pal.text, "没有改过名字就不用动", pal))
+                .child(kit::row_text(
+                    "数据库名",
+                    pal.text,
+                    "没有改过名字就不用动",
+                    pal,
+                ))
                 .child(
                     Icon::new(if open {
                         LucideIcon::ChevronDown
@@ -673,18 +717,24 @@ impl GmStudioApp {
                             },
                         ))
                         .separator()
-                        .item(PopupMenuItem::new("粘贴 docker compose ps 的输出").on_click(
-                            move |_, window, cx| {
-                                c.update(cx, |this, cx| {
-                                    this.import_docker_ps_from_clipboard(window, cx)
-                                });
-                            },
-                        ))
-                        .item(PopupMenuItem::new("从 .env 和 INI 读取").on_click(
-                            move |_, window, cx| {
-                                d.update(cx, |this, cx| this.import_workspace_ports(window, cx));
-                            },
-                        ))
+                        .item(
+                            PopupMenuItem::new("粘贴 docker compose ps 的输出").on_click(
+                                move |_, window, cx| {
+                                    c.update(cx, |this, cx| {
+                                        this.import_docker_ps_from_clipboard(window, cx)
+                                    });
+                                },
+                            ),
+                        )
+                        .item(
+                            PopupMenuItem::new("从 .env 和 INI 读取").on_click(
+                                move |_, window, cx| {
+                                    d.update(cx, |this, cx| {
+                                        this.import_workspace_ports(window, cx)
+                                    });
+                                },
+                            ),
+                        )
                     }),
             )
             .child(
@@ -761,7 +811,11 @@ impl GmStudioApp {
             .child(div().size(px(8.)).flex_shrink_0().rounded_full().bg(dot))
             .child(kit::row_text(
                 ep.name.clone(),
-                if ep.enabled { pal.text } else { pal.text_dimmed },
+                if ep.enabled {
+                    pal.text
+                } else {
+                    pal.text_dimmed
+                },
                 address,
                 pal,
             ))
@@ -819,12 +873,11 @@ impl GmStudioApp {
                         Input::new(&self.ep_host_input),
                         pal,
                     ))
-                    .child(
-                        div()
-                            .w(px(104.))
-                            .flex_none()
-                            .child(kit::field("端口", Input::new(&self.ep_port_input), pal)),
-                    ),
+                    .child(div().w(px(104.)).flex_none().child(kit::field(
+                        "端口",
+                        Input::new(&self.ep_port_input),
+                        pal,
+                    ))),
             )
             .child(
                 h_flex()
@@ -886,30 +939,68 @@ impl GmStudioApp {
 
     fn render_settings_resources(&self, pal: Palette, cx: &mut Context<Self>) -> Vec<AnyElement> {
         // Paths are long, so their inputs get the full width below the label.
-        let path_row = |title: &'static str, desc: String, input: &Entity<_>| {
+        let path_row = |id: &'static str,
+                        title: &'static str,
+                        desc: String,
+                        input: &Entity<InputState>,
+                        cx: &mut Context<Self>| {
+            let has_path = !input.read(cx).value().trim().is_empty();
+            let input = input.clone();
             v_flex()
                 .w_full()
                 .px(px(20.))
                 .py(px(14.))
                 .gap(px(10.))
                 .child(kit::row_text(title, pal.text, desc, pal).flex_none())
-                .child(Input::new(input))
+                .child(
+                    h_flex()
+                        .w_full()
+                        .gap(px(10.))
+                        .child(div().flex_1().min_w_0().child(Input::new(&input)))
+                        .when(has_path, |d| {
+                            d.child(
+                                theme::tool_button((id, 0usize))
+                                    .ghost()
+                                    .label("改回自动")
+                                    .on_click(cx.listener(move |this, _, window, cx| {
+                                        input.update(cx, |s, cx| s.set_value("", window, cx));
+                                        this.apply_data_dirs(window, cx);
+                                    })),
+                            )
+                        })
+                        .child(
+                            theme::tool_button((id, 1usize))
+                                .outline()
+                                .label("选择…")
+                                .on_click(cx.listener(|this, _, window, cx| {
+                                    this.pick_data_dir(window, cx);
+                                })),
+                        ),
+                )
                 .into_any_element()
         };
         let files = vec![
-            path_row("GameRes 目录", self.catalog_meta.clone(), &self.cfg_gameres_input),
             path_row(
+                "dir-gameres",
+                "GameRes 目录",
+                format!(
+                    "物品、任务等资料。没有 GameRes 时直接读游戏客户端。{}",
+                    self.catalog_meta
+                ),
+                &self.cfg_gameres_input,
+                cx,
+            ),
+            path_row(
+                "dir-client",
                 "游戏客户端目录",
-                format!("用来显示物品、技能、职业图标和 NPC 头像。{}", self.icon_meta),
+                format!(
+                    "用来显示物品、技能、职业图标和 NPC 头像。{}",
+                    self.icon_meta
+                ),
                 &self.cfg_client_input,
+                cx,
             ),
-            kit::input_row(
-                "邮件默认发件人",
-                "",
-                &self.cfg_sender_input,
-                280.,
-                pal,
-            ),
+            kit::input_row("邮件默认发件人", "", &self.cfg_sender_input, 280., pal),
         ];
         let looks = vec![
             kit::row(

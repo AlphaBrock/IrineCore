@@ -1,5 +1,6 @@
 mod accounts;
 mod catalog;
+mod char_picker;
 mod characters;
 mod cmd_studio;
 mod dashboard;
@@ -14,13 +15,16 @@ use crate::commands::GM_COMMANDS;
 use crate::config::{AppConfig, ServiceEndpoint};
 use crate::db;
 use crate::dnt::{self, LoadedCatalog};
+use crate::game_files::{self, GameData, PickedDir};
 use crate::icons::{IconId, IconIndex, IconLookup, IconStore, Sheet};
 use crate::models::{
-    AccountRow, AuditLogEntry, CharacterRow, DashboardStats, GameItem, ItemFineCategory,
-    ItemSubSlot, MailAttachment, MakeItemArgs, ServerPortStatus, TimedCashConfig, TimedCashLogRow,
+    AccountRow, AuditLogEntry, BagTab, CharacterRef, CharacterRow, DashboardStats, GameItem,
+    ItemFineCategory, ItemSubSlot, MailAttachment, MakeItemArgs, ServerPortStatus, TimedCashConfig,
+    TimedCashLogRow,
 };
 use crate::platform;
 use crate::theme::{self, Palette};
+use char_picker::PickerSlot;
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
     ActiveTheme, Icon, IndexPath, VirtualListScrollHandle, WindowExt,
@@ -35,7 +39,6 @@ use gpui_kit::component::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use std::cell::RefCell;
-use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
 
@@ -267,7 +270,11 @@ pub struct GmStudioApp {
 
     // System mail
     pub mail_broadcast_mode: bool,
-    pub mail_receiver_input: Entity<InputState>,
+    /// Every character that can be picked, latest login first.
+    pub people: Vec<CharacterRef>,
+    people_loading: bool,
+    mail_picker: char_picker::CharPicker,
+    cmd_picker: char_picker::CharPicker,
     pub mail_sender_input: Entity<InputState>,
     pub mail_subject_input: Entity<InputState>,
     pub mail_content_input: Entity<TextareaState>,
@@ -549,7 +556,6 @@ impl GmStudioApp {
         let edit_char_rebirth_input = number_input(0, 0., 255., 1., window, cx);
         let edit_char_sp_input = number_input(0, 0., 32_767., 10., window, cx);
 
-        let mail_receiver_input = cx.new(|cx| InputState::new(window, cx).placeholder("角色名"));
         let mail_sender_input = cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder("发件人名称")
@@ -609,7 +615,7 @@ impl GmStudioApp {
             cx.new(|cx| InputState::new(window, cx).default_value(&prof.db_staging));
         let cfg_gameres_input = cx.new(|cx| {
             InputState::new(window, cx)
-                .placeholder("例如 env/GameRes")
+                .placeholder("留空自动查找")
                 .default_value(&config.gameres_path)
         });
         let cfg_client_input = cx.new(|cx| {
@@ -842,6 +848,11 @@ impl GmStudioApp {
             },
         ));
 
+        let mail_picker =
+            char_picker::CharPicker::new(PickerSlot::Mail, &mut subscriptions, window, cx);
+        let cmd_picker =
+            char_picker::CharPicker::new(PickerSlot::Command, &mut subscriptions, window, cx);
+
         let dark_mode = config.dark_mode;
         let glass_mode = config.glass_mode && platform::supports_glass();
         let trust_cert = prof.trust_cert;
@@ -856,7 +867,7 @@ impl GmStudioApp {
             busy_task: None,
             audit_logs: vec![AuditLogEntry::new(
                 "系统",
-                "GM Studio 已启动，正在加载 GameRes 全量数据表并探测集群端口",
+                "GM Studio 已启动，正在读取游戏数据并检查服务端口",
                 true,
             )],
             profile_select,
@@ -888,7 +899,7 @@ impl GmStudioApp {
             catalog: LoadedCatalog::default(),
             catalog_tab: CatalogTab::Items,
             catalog_loading: false,
-            catalog_meta: "尚未加载 GameRes".to_string(),
+            catalog_meta: "还没有读取游戏数据".to_string(),
             filtered_indices: Vec::new(),
             catalog_row_sizes: Rc::new(Vec::new()),
             catalog_scroll_handle: VirtualListScrollHandle::new(),
@@ -935,7 +946,10 @@ impl GmStudioApp {
             show_item_more: false,
 
             mail_broadcast_mode: false,
-            mail_receiver_input,
+            people: Vec::new(),
+            people_loading: false,
+            mail_picker,
+            cmd_picker,
             mail_sender_input,
             mail_subject_input,
             mail_content_input,
@@ -1172,6 +1186,8 @@ impl GmStudioApp {
         self.config.active_profile_id = prof_id.to_string();
         let _ = self.config.save();
         self.selected_endpoint_id = None;
+        // Characters of the other server must not stay selected.
+        self.set_people(Vec::new(), window, cx);
         self.reset_sql_console(cx);
         self.sync_settings_from_active_profile(window, cx);
         self.sync_profile_select(window, cx);
@@ -1246,29 +1262,36 @@ impl GmStudioApp {
             return;
         }
         self.reload_icons(cx);
-        let path = PathBuf::from(self.config.gameres_path.trim());
+        let gameres = self.config.gameres_path.clone();
+        let client = self.config.client_path.clone();
         self.catalog_loading = true;
-        self.catalog_meta = "正在解析 GameRes 全量 .dnt 数据表...".to_string();
+        self.catalog_meta = "正在查找并读取游戏数据…".to_string();
         cx.notify();
 
-        let task = cx
-            .background_executor()
-            .spawn(async move { dnt::load_gameres_catalog(&path) });
+        let task = cx.background_executor().spawn(async move {
+            let data = GameData::find(&gameres, &client)?;
+            let catalog = dnt::load_catalog(&data)?;
+            anyhow::Ok((catalog, data.origin, data.from_client))
+        });
         cx.spawn_in(window, async move |this, cx| {
             let res = task.await;
             let _ = this.update_in(cx, |app, window, cx| {
                 app.catalog_loading = false;
                 match res {
-                    Ok(cat) => {
+                    Ok((cat, origin, from_client)) => {
                         app.catalog_meta = format!(
-                            "物品 {} · 怪物 {} · 地图 {} · 技能 {} ({}表 / {}文本 / {}ms)",
+                            "已从{}读取 {} 件物品：{}",
+                            if from_client {
+                                "游戏客户端"
+                            } else {
+                                " GameRes "
+                            },
                             cat.items.len(),
-                            cat.monsters.len(),
-                            cat.maps.len(),
-                            cat.skills.len(),
-                            cat.dnt_count,
-                            cat.uistring_count,
-                            cat.load_ms
+                            origin.display()
+                        );
+                        let stats = format!(
+                            "{} 张表，{} 条文本，{} 毫秒",
+                            cat.dnt_count, cat.uistring_count, cat.load_ms
                         );
                         let mut table_opts = vec![FilterOption::new("", "全部所在表")];
                         for t in &cat.item_tables {
@@ -1287,17 +1310,73 @@ impl GmStudioApp {
                         app.f_date_filter.clear();
                         app.catalog = cat;
                         app.rebuild_catalog_filter(cx);
-                        app.push_audit("数据表", format!("已加载 {}", app.catalog_meta), true);
+                        app.push_audit("数据表", format!("{}（{stats}）", app.catalog_meta), true);
                     }
                     Err(e) => {
-                        app.catalog_meta = format!("未加载 ({})", e);
-                        app.push_audit("数据表", format!("加载 GameRes 失败: {}", e), false);
+                        app.catalog_meta = format!("没有读到游戏数据：{e}");
+                        app.push_audit("数据表", app.catalog_meta.clone(), false);
                     }
                 }
                 cx.notify();
             });
         })
         .detach();
+    }
+
+    /// Lets the user pick a GameRes or client folder, saves it and reads the data again.
+    pub fn pick_data_dir(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let picked = cx.prompt_for_paths(PathPromptOptions {
+            files: false,
+            directories: true,
+            multiple: false,
+            prompt: Some("选择".into()),
+        });
+        cx.spawn_in(window, async move |this, cx| {
+            // The sender is dropped, or `None` arrives, when the dialog is closed.
+            let Ok(Ok(Some(paths))) = picked.await else {
+                return;
+            };
+            let Some(dir) = paths.into_iter().next() else {
+                return;
+            };
+            let shown = dir.display().to_string();
+            let found = cx
+                .background_executor()
+                .spawn(async move { game_files::recognise(&dir) })
+                .await;
+            let _ = this.update_in(cx, |app, window, cx| match found {
+                Some(found) => app.use_data_dir(found, window, cx),
+                None => Self::notify_err(
+                    window,
+                    cx,
+                    "这个目录里没有游戏数据",
+                    format!(
+                        "{shown}\n请选择有 Resource00.pak 的游戏客户端目录，或服务器的 GameRes 目录。官方加密客户端不支持。"
+                    ),
+                ),
+            });
+        })
+        .detach();
+    }
+
+    fn use_data_dir(&mut self, found: PickedDir, window: &mut Window, cx: &mut Context<Self>) {
+        let (input, dir) = match found {
+            PickedDir::GameRes(dir) => (&self.cfg_gameres_input, dir),
+            PickedDir::Client(dir) => (&self.cfg_client_input, dir),
+        };
+        let dir = dir.display().to_string();
+        input.update(cx, |s, cx| s.set_value(dir, window, cx));
+        self.apply_data_dirs(window, cx);
+    }
+
+    /// Saves both folder fields and reads the data again.
+    pub fn apply_data_dirs(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        self.config.gameres_path = self.cfg_gameres_input.read(cx).value().trim().to_string();
+        self.config.client_path = self.cfg_client_input.read(cx).value().trim().to_string();
+        if let Err(e) = self.config.save() {
+            Self::notify_err(window, cx, "保存失败", e.to_string());
+        }
+        self.reload_gameres_catalog(window, cx);
     }
 
     pub fn reset_catalog_filters(&mut self, window: &mut Window, cx: &mut Context<Self>) {
@@ -1754,6 +1833,7 @@ impl GmStudioApp {
                         app.timed_cash_cfg = tc_cfg.clone();
                         app.timed_cash_logs = tc_logs;
                         app.sync_timed_cash_inputs(&tc_cfg, window, cx);
+                        app.refresh_people(window, cx);
                         app.push_audit(
                             "数据库",
                             format!("已连接 {}:{} ({}ms)", host, port, latency_ms),
@@ -1901,6 +1981,16 @@ impl GmStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        // The server refuses to hand these out, and one of them blocks "take all" for the mailbox.
+        if item.bag_tab == BagTab::Companion {
+            Self::notify_err(
+                window,
+                cx,
+                "坐骑和宠物不能用邮件发",
+                "角色领取时会失败。请在游戏里用 /makeitem 发放。",
+            );
+            return;
+        }
         let max_count = item.overlap_count.clamp(1, i16::MAX as i32) as i16;
         let add_cnt = args.count.clamp(1, max_count as i32) as i16;
         // Gear does not stack, so a second piece becomes its own attachment.
@@ -2192,8 +2282,11 @@ impl GmStudioApp {
                 .when(!active, |d| {
                     d.hover(move |s| s.bg(pal.hover_bg).text_color(pal.text))
                 })
-                .on_click(cx.listener(move |this, _, _, cx| {
+                .on_click(cx.listener(move |this, _, window, cx| {
                     this.active_page = page;
+                    if matches!(page, NavPage::Mail | NavPage::CommandStudio) {
+                        this.refresh_people(window, cx);
+                    }
                     cx.notify();
                 }))
                 .child(

@@ -1,12 +1,13 @@
 //! Characters: search, edit stored attributes while offline, delete and restore.
 
+use super::char_picker::PickerSlot;
 use super::{FontWeightExt, GmStudioApp, NavPage, kit};
 use crate::db;
-use crate::models::{CharacterRow, class_name, format_copper};
+use crate::models::{CharacterRef, CharacterRow, class_name, format_copper};
 use crate::theme::{self, Palette};
 use gpui_kit::assets::IconName as LucideIcon;
 use gpui_kit::component::{
-    Icon,
+    Disableable, Icon,
     button::ButtonVariants,
     h_flex,
     input::{Input, InputState, NumberInput},
@@ -100,7 +101,7 @@ impl GmStudioApp {
                     window,
                     cx,
                     "暂时不能改等级",
-                    "改等级要同时改经验，经验表在游戏数据里。请先到“设置”读取 GameRes。",
+                    "改等级要同时改经验，经验表在游戏数据里。请先在“设置”里选择游戏数据目录。",
                 );
                 return;
             };
@@ -325,7 +326,7 @@ impl GmStudioApp {
     ) -> AnyElement {
         let cid = ch.character_id;
         let deleted = ch.delete_flag;
-        let mail_name = ch.character_name.clone();
+        let mail_to = CharacterRef::from(&ch);
         let save_name = ch.character_name.clone();
         let del_name = ch.character_name.clone();
 
@@ -396,10 +397,10 @@ impl GmStudioApp {
                     .w_full()
                     .icon(LucideIcon::Mail)
                     .label("给这个角色发邮件")
+                    .disabled(deleted)
                     .on_click(cx.listener(move |this, _, window, cx| {
                         this.mail_broadcast_mode = false;
-                        this.mail_receiver_input
-                            .update(cx, |s, cx| s.set_value(mail_name.clone(), window, cx));
+                        this.choose_character(PickerSlot::Mail, mail_to.clone(), window, cx);
                         this.active_page = NavPage::Mail;
                         cx.notify();
                     })),

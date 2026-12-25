@@ -1,5 +1,6 @@
 //! System mail: who gets it, what it says, what is attached. Sending always asks first.
 
+use super::char_picker::PickerSlot;
 use super::{FontWeightExt, GmStudioApp, kit};
 use crate::db;
 use crate::icons::IconId;
@@ -25,7 +26,8 @@ const MAX_HITS: usize = 6;
 #[derive(Clone)]
 struct OutgoingMail {
     broadcast: bool,
-    receiver: String,
+    /// Character and account name.
+    receiver: (String, String),
     sender: String,
     subject: String,
     content: String,
@@ -37,7 +39,10 @@ impl GmStudioApp {
     /// Checks the form, then asks once more with the full summary before anything is sent.
     fn request_send_mail(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let broadcast = self.mail_broadcast_mode;
-        let receiver = self.mail_receiver_input.read(cx).value().trim().to_string();
+        let receiver = self
+            .picked_character(PickerSlot::Mail)
+            .map(|ch| (ch.character_name.clone(), ch.account_name.clone()))
+            .unwrap_or_default();
         let sender = self.mail_sender_input.read(cx).value().trim().to_string();
         let subject = self.mail_subject_input.read(cx).value().trim().to_string();
         let content = self.mail_content_input.read(cx).value().trim().to_string();
@@ -53,12 +58,12 @@ impl GmStudioApp {
         };
         let attachments = self.mail_attachments.clone();
 
-        if !broadcast && receiver.is_empty() {
+        if !broadcast && receiver.0.is_empty() {
             Self::notify_err(
                 window,
                 cx,
-                "缺少收件角色",
-                "请填写完整的角色名，或改为发给全服",
+                "还没有选收件角色",
+                "请先选择角色，或改为发给全服",
             );
             return;
         }
@@ -70,7 +75,7 @@ impl GmStudioApp {
         let target = if broadcast {
             "全服所有角色".to_string()
         } else {
-            format!("角色「{receiver}」")
+            format!("角色「{}」（账号 {}）", receiver.0, receiver.1)
         };
         let mut parts: Vec<String> = attachments
             .iter()
@@ -91,7 +96,7 @@ impl GmStudioApp {
             parts.join("、")
         };
         let cash_warning = if attachments.iter().any(|a| a.is_cash) {
-            "其中的点券物品会进普通背包，很可能用不了。"
+            "点券物品会进点券背包，但旧版服务端会错放进普通背包、无法使用。"
         } else {
             ""
         };
@@ -127,7 +132,7 @@ impl GmStudioApp {
         let prof = self.config.active_profile().clone();
         let OutgoingMail {
             broadcast,
-            receiver,
+            receiver: (receiver, _),
             sender,
             subject,
             content,
@@ -264,11 +269,17 @@ impl GmStudioApp {
             pal,
         )];
         if !broadcast {
-            to_rows.push(kit::input_row(
-                "角色名",
-                "必须和游戏里完全一致",
-                &self.mail_receiver_input,
-                260.,
+            let (account, character) = self.render_char_picker(PickerSlot::Mail, pal);
+            to_rows.push(kit::row(
+                "账号",
+                "不确定账号时保持“全部账号”，直接搜索角色",
+                div().w(px(300.)).child(account),
+                pal,
+            ));
+            to_rows.push(kit::row(
+                "角色",
+                "",
+                div().w(px(300.)).child(character),
                 pal,
             ));
         }
@@ -365,12 +376,7 @@ impl GmStudioApp {
             .map(|it| theme::rank_color(it.rank, self.dark_mode))
             .unwrap_or(pal.text);
         let place = item.as_ref().map(|it| it.bag_tab.label()).unwrap_or("");
-        // This server puts mailed cash items into the normal bag, where they cannot be used.
-        let sub = if att.is_cash {
-            "从邮件领取会进普通背包，很可能用不了；请改用 /makeitem".to_string()
-        } else {
-            format!("放进 {place}")
-        };
+        let sub = format!("放进 {place}");
         let useless = item
             .as_ref()
             .is_some_and(|it| it.guild_placeholder || it.removed_at_login);
@@ -450,9 +456,7 @@ impl GmStudioApp {
             ))
             .child(kit::row_text(att.item_name.clone(), color, sub, pal))
             .when(useless, |d| d.child(kit::pill("没有用处", pal.status_warn)))
-            .when(att.is_cash, |d| {
-                d.child(kit::pill("点券物品", pal.status_warn))
-            })
+            .when(att.is_cash, |d| d.child(kit::pill("点券物品", pal.accent)))
             .when(can_enchant, |d| {
                 d.child(
                     theme::row_button(("att-enh", ix))

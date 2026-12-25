@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 /// A customizable TCP service endpoint monitored by the cluster health probe.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -226,7 +226,10 @@ impl ServerProfile {
         if let Some(ip) = env_map.get("IRINE_PUBLIC_IP").filter(|s| !s.is_empty()) {
             self.server_host = ip.clone();
         }
-        if let Some(p) = env_map.get("MSSQL_PORT").and_then(|s| s.parse::<u16>().ok()) {
+        if let Some(p) = env_map
+            .get("MSSQL_PORT")
+            .and_then(|s| s.parse::<u16>().ok())
+        {
             self.db_port = p;
             updated += 1;
         }
@@ -260,10 +263,18 @@ impl ServerProfile {
                 ("log", "DNLog.ini", &["AcceptPort", "Port"]),
                 ("db", "DNDB.ini", &["AcceptPort", "Port"]),
                 ("cash", "DNCash.ini", &["AcceptPort", "Port"]),
-                ("master", "DNMaster.ini", &["VillageAcceptPort", "AcceptPort"]),
+                (
+                    "master",
+                    "DNMaster.ini",
+                    &["VillageAcceptPort", "AcceptPort"],
+                ),
                 ("master_game", "DNMaster.ini", &["GameAcceptPort"]),
                 ("login", "DNLogin.ini", &["ClientAcceptPort", "AcceptPort"]),
-                ("village", "DNVillage.ini", &["ClientAcceptPort", "AcceptPort"]),
+                (
+                    "village",
+                    "DNVillage.ini",
+                    &["ClientAcceptPort", "AcceptPort"],
+                ),
                 ("game", "DNGame.ini", &["ClientAcceptPort", "AcceptPort"]),
             ];
             for &(ep_id, ini_name, keys) in ini_specs {
@@ -400,9 +411,10 @@ pub struct AppConfig {
     pub active_profile_id: String,
     #[serde(default)]
     pub profiles: Vec<ServerProfile>,
-    #[serde(default = "detect_default_gameres_path")]
+    /// Server data folder. Empty, or a folder that does not exist here, means search for it.
+    #[serde(default)]
     pub gameres_path: String,
-    /// Game client folder used for item icons; empty means search near the tool.
+    /// Game client folder for pictures, and for the tables without GameRes. Empty means search.
     #[serde(default)]
     pub client_path: String,
     #[serde(default)]
@@ -434,7 +446,7 @@ impl Default for AppConfig {
         Self {
             active_profile_id: default_profile.id.clone(),
             profiles: vec![default_profile],
-            gameres_path: detect_default_gameres_path(),
+            gameres_path: String::new(),
             client_path: String::new(),
             dark_mode: false,
             glass_mode: true,
@@ -494,12 +506,6 @@ impl AppConfig {
                 prof.endpoints = default_service_endpoints();
             }
             prof.sync_mssql_endpoint();
-        }
-        if self.gameres_path.trim().is_empty() || !Path::new(&self.gameres_path).exists() {
-            let detected = detect_default_gameres_path();
-            if !detected.is_empty() {
-                self.gameres_path = detected;
-            }
         }
     }
 
@@ -652,43 +658,6 @@ fn detect_repo_root(gameres_path: &str) -> Option<PathBuf> {
     None
 }
 
-/// Auto-detect IrineCore `env/GameRes` relative to CWD or executable without hardcoding host paths.
-pub fn detect_default_gameres_path() -> String {
-    let mut bases = Vec::new();
-    if let Ok(cwd) = std::env::current_dir() {
-        bases.push(cwd);
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            bases.push(dir.to_path_buf());
-        }
-    }
-
-    let rel_candidates = [
-        "env/GameRes",
-        "../env/GameRes",
-        "../../env/GameRes",
-        "../../../env/GameRes",
-        "../../../../env/GameRes",
-        "GameRes",
-    ];
-
-    for base in bases {
-        for rel in rel_candidates {
-            let p = base.join(rel);
-            if p.join("resource").exists() || p.join("Resource").exists() {
-                if let Ok(canon) = p.canonicalize() {
-                    let s = canon.to_string_lossy().to_string();
-                    return s.strip_prefix(r"\\?\").unwrap_or(&s).to_string();
-                }
-                return p.to_string_lossy().to_string();
-            }
-        }
-    }
-
-    "env/GameRes".to_string()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -713,11 +682,17 @@ mod tests {
     #[test]
     fn parses_env_and_ini_ports() {
         let mut env = HashMap::new();
-        parse_dotenv("MSSQL_PORT=11433\nLOGIN_PORT=\"24300\"\n# comment\n", &mut env);
+        parse_dotenv(
+            "MSSQL_PORT=11433\nLOGIN_PORT=\"24300\"\n# comment\n",
+            &mut env,
+        );
         assert_eq!(env.get("MSSQL_PORT").map(String::as_str), Some("11433"));
         assert_eq!(env.get("LOGIN_PORT").map(String::as_str), Some("24300"));
         assert_eq!(
-            find_ini_port("[Connection]\nClientAcceptPort=14309 ; test\n", &["ClientAcceptPort"]),
+            find_ini_port(
+                "[Connection]\nClientAcceptPort=14309 ; test\n",
+                &["ClientAcceptPort"]
+            ),
             Some(14309)
         );
     }

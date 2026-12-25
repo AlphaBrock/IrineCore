@@ -2,8 +2,8 @@
 
 use crate::config::{ServerProfile, ServiceEndpoint};
 use crate::models::{
-    AccountRow, CharacterRow, DashboardStats, MailAttachment, ServerPortStatus, TimedCashConfig,
-    TimedCashLogRow,
+    AccountRow, CharacterRef, CharacterRow, DashboardStats, MailAttachment, ServerPortStatus,
+    TimedCashConfig, TimedCashLogRow,
 };
 use anyhow::{Context, Result, bail};
 use std::sync::OnceLock;
@@ -731,6 +731,41 @@ pub async fn list_characters(
         });
     }
     Ok(out)
+}
+
+/// Characters that can be picked, latest login first. Deleted ones cannot receive anything.
+pub async fn list_people(prof: &ServerProfile) -> Result<Vec<CharacterRef>> {
+    let world_db = db_name_or(&prof.db_world, "DNWorld");
+    let world_q = safe_db_ident(&prof.db_world, "DNWorld");
+    let mut client = connect_db(prof, world_db).await?;
+    let sql = format!(
+        r#"
+        SELECT TOP 20000
+            c.AccountID,
+            c.AccountName,
+            c.CharacterID,
+            c.CharacterName,
+            c.CharacterClassCode,
+            s.CharacterLevel
+        FROM {world_q}.dbo.Characters c WITH (NOLOCK)
+        INNER JOIN {world_q}.dbo.CharacterStatus s WITH (NOLOCK)
+            ON c.CharacterID = s.CharacterID
+        WHERE c.DeleteFlag = 0
+        ORDER BY s.LastLoginDate DESC, c.CharacterID DESC
+        "#
+    );
+    let rows = client.query(sql, &[]).await?.into_first_result().await?;
+    Ok(rows
+        .iter()
+        .map(|r| CharacterRef {
+            account_id: r.get::<i32, _>(0).unwrap_or(0),
+            account_name: r.get::<&str, _>(1).unwrap_or("").to_string(),
+            character_id: r.get::<i64, _>(2).unwrap_or(0),
+            character_name: r.get::<&str, _>(3).unwrap_or("").to_string(),
+            class_code: r.get::<u8, _>(4).unwrap_or(1),
+            level: r.get::<u8, _>(5).unwrap_or(1),
+        })
+        .collect())
 }
 
 /// New values for a character; `None` keeps what the database has.

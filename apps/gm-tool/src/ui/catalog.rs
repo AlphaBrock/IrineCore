@@ -1,7 +1,7 @@
 //! Game data browser: one search box, optional filters, a quiet list, and a detail panel
 //! that holds everything you can do with the selected entry.
 
-use super::{CatalogTab, FontWeightExt, GmStudioApp, NavPage, SettingsTab, kit};
+use super::{CatalogTab, FontWeightExt, GmStudioApp, kit};
 use crate::icons::{self, IconId};
 use crate::models::{
     BagTab, GameItem, MakeItemArgs, class_name, element_name, job_tier_name, makeitem_command,
@@ -369,15 +369,13 @@ impl GmStudioApp {
                 ("正在读取数据表…".to_string(), None)
             } else if self.catalog.items.is_empty() {
                 (
-                    "还没有读到游戏数据，请先设置 GameRes 目录".to_string(),
+                    "没有找到游戏数据。请选择游戏客户端目录，或服务器的 GameRes 目录".to_string(),
                     Some(
-                        theme::tool_button("cat-goto-resources")
-                            .outline()
-                            .label("去设置")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.active_page = NavPage::Settings;
-                                this.settings_tab = SettingsTab::Resources;
-                                cx.notify();
+                        theme::action_button("cat-pick-dir")
+                            .primary()
+                            .label("选择目录")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.pick_data_dir(window, cx);
                             }))
                             .into_any_element(),
                     ),
@@ -1258,10 +1256,7 @@ impl GmStudioApp {
                             "完成任务（10、20、30 级）",
                             format!("/setquest {} 1 0", q.id),
                         ),
-                        (
-                            "删除进行中任务",
-                            format!("/delquest {}", q.id),
-                        ),
+                        ("删除进行中任务", format!("/delquest {}", q.id)),
                     ],
                     facts: vec![
                         ("可重复", if q.repeatable { "是" } else { "否" }.to_string()),

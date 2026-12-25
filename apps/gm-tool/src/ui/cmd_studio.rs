@@ -1,5 +1,6 @@
 //! GM command library: pick what you want to do, fill in the named fields, copy the command.
 
+use super::char_picker::PickerSlot;
 use super::{FontWeightExt, GmStudioApp, kit};
 use crate::commands::{GM_COMMANDS, GmCommandTemplate};
 use crate::theme::{self, Palette};
@@ -17,6 +18,9 @@ use gpui_kit::*;
 
 /// Most parameters any command in [`GM_COMMANDS`] takes.
 pub const MAX_ARGS: usize = 6;
+
+/// Label of the parameter that takes a character name.
+const CHARACTER_PARAM: &str = "角色名";
 
 const CATEGORIES: &[(&str, Option<&str>)] = &[
     ("全部", None),
@@ -113,10 +117,39 @@ impl GmStudioApp {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let values = default_values(cmd);
+        let mut values = default_values(cmd);
+        // Keep the picked character when switching between commands that need one. Without one
+        // the field stays empty, so that no command with a sample name can be copied.
+        if let Some(ix) = params(cmd.syntax)
+            .iter()
+            .position(|p| p.label == CHARACTER_PARAM)
+        {
+            let picked = self.picked_character(PickerSlot::Command);
+            values[ix] = picked
+                .map(|ch| ch.character_name.clone())
+                .unwrap_or_default();
+        }
         for (ix, input) in self.cmd_arg_inputs.iter().enumerate() {
             let value = values.get(ix).cloned().unwrap_or_default();
             input.update(cx, |s, cx| s.set_value(value, window, cx));
+        }
+    }
+
+    /// Puts a picked character into the parameter that asks for one.
+    pub(super) fn fill_command_character(
+        &mut self,
+        name: String,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(cmd) = GM_COMMANDS.iter().find(|c| c.id == self.selected_cmd_id) else {
+            return;
+        };
+        let at = params(cmd.syntax)
+            .iter()
+            .position(|p| p.label == CHARACTER_PARAM);
+        if let Some(input) = at.and_then(|ix| self.cmd_arg_inputs.get(ix)) {
+            input.update(cx, |s, cx| s.set_value(name, window, cx));
         }
     }
 
@@ -250,6 +283,10 @@ impl GmStudioApp {
             .when(!params.is_empty(), |d| {
                 d.child(v_flex().w_full().gap(px(14.)).children(
                     params.iter().zip(&self.cmd_arg_inputs).map(|(p, input)| {
+                        // Without a character list the name has to be typed.
+                        if p.label == CHARACTER_PARAM && !self.people.is_empty() {
+                            return self.render_char_picker_fields(PickerSlot::Command, pal);
+                        }
                         let label = if p.required {
                             p.label.to_string()
                         } else {

@@ -2,6 +2,7 @@
 //! Parses Items (joined with `partstable*.dnt`, `weapontable*.dnt`, `glyphskilltable.dnt`, and `jobtable.dnt`),
 //! Monsters, Maps, Skills, NPCs, Jobs, Titles (`appellationtable.dnt`), and Quests (`questtable.dnt`).
 
+use crate::game_files::{DataFile, GameData};
 use crate::icons::IconId;
 use crate::models::{
     BagTab, GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
@@ -9,7 +10,6 @@ use crate::models::{
 };
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeSet, HashMap, HashSet};
-use std::path::{Path, PathBuf};
 
 #[derive(Debug, Clone, Default)]
 pub struct LoadedCatalog {
@@ -32,61 +32,8 @@ pub struct LoadedCatalog {
     pub load_ms: u128,
 }
 
-fn find_dir_ci(parent: &Path, target: &str) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(parent).ok()?;
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_dir() {
-            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                if name.eq_ignore_ascii_case(target) {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn find_file_ci(parent: &Path, target: &str) -> Option<PathBuf> {
-    let entries = std::fs::read_dir(parent).ok()?;
-    for e in entries.flatten() {
-        let p = e.path();
-        if p.is_file() {
-            if let Some(name) = p.file_name().and_then(|s| s.to_str()) {
-                if name.eq_ignore_ascii_case(target) {
-                    return Some(p);
-                }
-            }
-        }
-    }
-    None
-}
-
-fn list_dnt_by_prefix(ext_dir: &Path, prefix: &str) -> Vec<PathBuf> {
-    let mut files: Vec<PathBuf> = std::fs::read_dir(ext_dir)
-        .ok()
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_file()
-                && p.file_name()
-                    .and_then(|s| s.to_str())
-                    .map(|n| {
-                        let low = n.to_ascii_lowercase();
-                        low.starts_with(prefix) && low.ends_with(".dnt")
-                    })
-                    .unwrap_or(false)
-        })
-        .collect();
-    files.sort();
-    files
-}
-
-fn load_uistring(xml_path: &Path) -> Result<HashMap<i32, String>> {
-    let bytes = std::fs::read(xml_path)
-        .with_context(|| format!("Failed to read {}", xml_path.display()))?;
+fn load_uistring(file: &DataFile) -> Result<HashMap<i32, String>> {
+    let bytes = file.read()?;
     let text = match String::from_utf8(bytes) {
         Ok(s) => s,
         Err(e) => {
@@ -510,12 +457,12 @@ impl DntHeader {
 
 /// Read a single `i32` lookup column keyed by row ID (or a specified ID column).
 fn load_int_lookup(
-    path: &Path,
+    file: &DataFile,
     key_col: Option<&str>,
     val_col: &str,
     out: &mut HashMap<i32, i32>,
 ) -> Result<()> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let key_idx = key_col.and_then(|k| hdr.col(k));
@@ -591,8 +538,8 @@ fn resolve_job_requirement(raw: &str, job_info: &HashMap<i32, (String, u8)>) -> 
     (mask, display)
 }
 
-fn parse_jobs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>> {
-    let raw = std::fs::read(path)?;
+fn parse_jobs(file: &DataFile, uistr: &HashMap<i32, String>) -> Result<Vec<GameJob>> {
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_JobName");
@@ -678,9 +625,9 @@ struct CashItemMeta {
     cash_tag: String,
 }
 
-fn load_cash_limit_dates(path: &Path) -> HashMap<i32, (String, String)> {
+fn load_cash_limit_dates(file: &DataFile) -> HashMap<i32, (String, String)> {
     let mut map = HashMap::new();
-    let Ok(raw) = std::fs::read(path) else {
+    let Ok(raw) = file.read() else {
         return map;
     };
     let mut r = SliceReader::new(&raw);
@@ -737,11 +684,11 @@ fn load_cash_limit_dates(path: &Path) -> HashMap<i32, (String, String)> {
 }
 
 fn load_cash_commodities(
-    path: &Path,
+    file: &DataFile,
     limit_dates: &HashMap<i32, (String, String)>,
     out: &mut HashMap<i32, CashItemMeta>,
 ) -> Result<()> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
 
@@ -924,8 +871,8 @@ fn rolls_option(item_type: i32) -> bool {
 }
 
 /// Collects option weights the way `CDNGameDataManager::LoadPotentialData` does.
-fn load_potentials(path: &Path, out: &mut HashMap<i32, Vec<i32>>) -> Result<()> {
-    let raw = std::fs::read(path)?;
+fn load_potentials(file: &DataFile, out: &mut HashMap<i32, Vec<i32>>) -> Result<()> {
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let (Some(id_col), Some(ratio_col)) = (hdr.col("_PotentialID"), hdr.col("_PotentialRatio"))
@@ -1010,7 +957,7 @@ impl LoadedCatalog {
 
 #[allow(clippy::too_many_arguments)]
 fn parse_item_dnt(
-    path: &Path,
+    file: &DataFile,
     uistr: &HashMap<i32, String>,
     parts: &HashMap<i32, i32>,
     weapons: &HashMap<i32, i32>,
@@ -1023,7 +970,7 @@ fn parse_item_dnt(
     seen_ids: &mut HashSet<i32>,
     out: &mut Vec<GameItem>,
 ) -> Result<()> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
 
@@ -1090,11 +1037,7 @@ fn parse_item_dnt(
         }
     }
 
-    let source_name = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("itemtable.dnt")
-        .to_string();
+    let source_name = file.name.clone();
 
     for _ in 0..hdr.data_count {
         let row_id = r.read_i32()?;
@@ -1282,12 +1225,12 @@ fn parse_item_dnt(
 }
 
 fn parse_monster_dnt(
-    path: &Path,
+    file: &DataFile,
     uistr: &HashMap<i32, String>,
     seen: &mut HashSet<i32>,
     out: &mut Vec<GameMonster>,
 ) -> Result<()> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_NameID");
@@ -1300,11 +1243,7 @@ fn parse_monster_dnt(
     let c_mdef = hdr.col("_DefM");
     let c_ai = hdr.col("_CustomAI");
 
-    let source_table = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("monstertable.dnt")
-        .to_string();
+    let source_table = file.name.clone();
 
     for _ in 0..hdr.data_count {
         let id = r.read_i32()?;
@@ -1379,8 +1318,8 @@ fn parse_monster_dnt(
     Ok(())
 }
 
-fn parse_maps(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameMap>> {
-    let raw = std::fs::read(path)?;
+fn parse_maps(file: &DataFile, uistr: &HashMap<i32, String>) -> Result<Vec<GameMap>> {
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_MapNameID");
@@ -1445,13 +1384,13 @@ fn parse_maps(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameMap>>
 }
 
 fn parse_skill_dnt(
-    path: &Path,
+    file: &DataFile,
     uistr: &HashMap<i32, String>,
     job_info: &HashMap<i32, (String, u8)>,
     seen: &mut HashSet<i32>,
     out: &mut Vec<GameSkill>,
 ) -> Result<()> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_NameID");
@@ -1461,11 +1400,7 @@ fn parse_skill_dnt(
     let c_elem = hdr.col("_Element");
     let c_icon = hdr.col("_IconImageIndex");
 
-    let source_table = path
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("skilltable.dnt")
-        .to_string();
+    let source_table = file.name.clone();
 
     for _ in 0..hdr.data_count {
         let id = r.read_i32()?;
@@ -1539,8 +1474,8 @@ fn parse_skill_dnt(
     Ok(())
 }
 
-fn parse_npcs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameNpc>> {
-    let raw = std::fs::read(path)?;
+fn parse_npcs(file: &DataFile, uistr: &HashMap<i32, String>) -> Result<Vec<GameNpc>> {
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_NameID");
@@ -1604,8 +1539,8 @@ fn parse_npcs(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameNpc>>
     Ok(out)
 }
 
-fn parse_titles(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameTitle>> {
-    let raw = std::fs::read(path)?;
+fn parse_titles(file: &DataFile, uistr: &HashMap<i32, String>) -> Result<Vec<GameTitle>> {
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_NameID");
@@ -1684,15 +1619,9 @@ fn parse_titles(path: &Path, uistr: &HashMap<i32, String>) -> Result<Vec<GameTit
 }
 
 /// Quest name shown in game: `<qkname>` near the top of the quest's dialogue file.
-fn quest_display_name(path: &Path) -> Option<String> {
-    use std::io::Read as _;
-    let mut head = Vec::with_capacity(4096);
-    std::fs::File::open(path)
-        .ok()?
-        .take(4096)
-        .read_to_end(&mut head)
-        .ok()?;
-    let head = String::from_utf8_lossy(&head);
+fn quest_display_name(file: &DataFile) -> Option<String> {
+    let text = file.read().ok()?;
+    let head = String::from_utf8_lossy(&text[..text.len().min(4096)]);
     let (_, rest) = head.split_once("<qkname")?;
     let (_, rest) = rest.split_once('>')?;
     let (body, _) = rest.split_once("</qkname>")?;
@@ -1704,13 +1633,13 @@ fn quest_display_name(path: &Path) -> Option<String> {
     (!name.is_empty()).then(|| strip_dn_color_codes(name))
 }
 
-/// `talk_dir` holds the dialogue files, which carry the translated names.
+/// The dialogue files in `data` carry the translated names.
 fn parse_quests(
-    path: &Path,
-    talk_dir: Option<&Path>,
+    file: &DataFile,
+    data: &GameData,
     uistr: &HashMap<i32, String>,
 ) -> Result<Vec<GameQuest>> {
-    let raw = std::fs::read(path)?;
+    let raw = file.read()?;
     let mut r = SliceReader::new(&raw);
     let hdr = parse_dnt_header(&mut r)?;
     let c_name = hdr.col("_Name");
@@ -1761,9 +1690,8 @@ fn parse_quests(
         if id <= 0 {
             continue;
         }
-        let shown = talk_dir
-            .filter(|_| !talk_file.is_empty())
-            .and_then(|dir| quest_display_name(&dir.join(talk_file.to_ascii_lowercase())));
+        let talk_path = format!("script/talk_quest/{}", talk_file.to_ascii_lowercase());
+        let shown = data.file(&talk_path).and_then(quest_display_name);
         let name = if let Some(name) = shown {
             name
         } else if let Ok(mid) = raw_name.trim().parse::<i32>() {
@@ -1794,31 +1722,19 @@ fn parse_quests(
     Ok(out)
 }
 
-pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
+pub fn load_catalog(data: &GameData) -> Result<LoadedCatalog> {
     let t0 = std::time::Instant::now();
-    let resource_dir = if find_dir_ci(gameres_root, "ext").is_some() {
-        gameres_root.to_path_buf()
-    } else {
-        find_dir_ci(gameres_root, "resource")
-            .with_context(|| format!("在 {} 下未找到 resource 目录", gameres_root.display()))?
+    let uistr = match data.file("uistring/uistring.xml") {
+        Some(file) => load_uistring(file)?,
+        None => HashMap::new(),
     };
-
-    let ext_dir = find_dir_ci(&resource_dir, "ext")
-        .with_context(|| format!("在 {} 下未找到 ext 目录", resource_dir.display()))?;
-
-    let mut uistr = HashMap::new();
-    if let Some(ui_dir) = find_dir_ci(&resource_dir, "uistring") {
-        if let Some(xml) = find_file_ci(&ui_dir, "uistring.xml") {
-            uistr = load_uistring(&xml)?;
-        }
-    }
 
     let mut dnt_count = 0usize;
 
     // 1. Load jobs first so Items & Skills resolve 1st/2nd job IDs accurately
-    let jobs = if let Some(p) = find_file_ci(&ext_dir, "jobtable.dnt") {
+    let jobs = if let Some(p) = data.file("ext/jobtable.dnt") {
         dnt_count += 1;
-        parse_jobs(&p, &uistr).unwrap_or_default()
+        parse_jobs(p, &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1831,89 +1747,87 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     // Item IDs are unique across all split tables, so one map covers every `partstable*.dnt`.
     let mut delivery = DeliveryLookups::default();
     let mut parts: HashMap<i32, i32> = HashMap::with_capacity(56_000);
-    for p in list_dnt_by_prefix(&ext_dir, "partstable") {
+    for p in data.tables("partstable") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, None, "_Parts", &mut parts);
-        let _ = load_int_lookup(&p, None, "_Durability", &mut delivery.durability);
+        let _ = load_int_lookup(p, None, "_Parts", &mut parts);
+        let _ = load_int_lookup(p, None, "_Durability", &mut delivery.durability);
     }
 
     let mut weapons: HashMap<i32, i32> = HashMap::with_capacity(10_000);
-    for p in list_dnt_by_prefix(&ext_dir, "weapontable") {
+    for p in data.tables("weapontable") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, None, "_EquipType", &mut weapons);
-        let _ = load_int_lookup(&p, None, "_Durability", &mut delivery.durability);
+        let _ = load_int_lookup(p, None, "_EquipType", &mut weapons);
+        let _ = load_int_lookup(p, None, "_Durability", &mut delivery.durability);
     }
 
     let mut glyphs: HashMap<i32, i32> = HashMap::with_capacity(4_000);
-    if let Some(p) = find_file_ci(&ext_dir, "glyphskilltable.dnt") {
+    if let Some(p) = data.file("ext/glyphskilltable.dnt") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, Some("_ID"), "_GlyphType", &mut glyphs);
+        let _ = load_int_lookup(p, Some("_ID"), "_GlyphType", &mut glyphs);
     }
 
     // 2b. Load cash shop listing dates, limited-sale windows, extra goods info, and default periods
-    let limit_dates = if let Some(p) = find_file_ci(&ext_dir, "cashlimittable.dnt") {
+    let limit_dates = if let Some(p) = data.file("ext/cashlimittable.dnt") {
         dnt_count += 1;
-        load_cash_limit_dates(&p)
+        load_cash_limit_dates(p)
     } else {
         HashMap::new()
     };
     let mut cash_meta: HashMap<i32, CashItemMeta> = HashMap::with_capacity(28_000);
-    for p in list_dnt_by_prefix(&ext_dir, "cashcommodity") {
+    for p in data.tables("cashcommodity") {
         dnt_count += 1;
-        let _ = load_cash_commodities(&p, &limit_dates, &mut cash_meta);
+        let _ = load_cash_commodities(p, &limit_dates, &mut cash_meta);
     }
     let mut cash_goods_info: HashMap<i32, i32> = HashMap::with_capacity(32_000);
-    for p in list_dnt_by_prefix(&ext_dir, "cashgoodsinfotable") {
+    for p in data.tables("cashgoodsinfotable") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, Some("_ItemID"), "_StringID", &mut cash_goods_info);
+        let _ = load_int_lookup(p, Some("_ItemID"), "_StringID", &mut cash_goods_info);
     }
     let mut item_periods: HashMap<i32, i32> = HashMap::with_capacity(256);
-    for p in list_dnt_by_prefix(&ext_dir, "itemperiod") {
+    for p in data.tables("itemperiod") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, None, "_Period", &mut item_periods);
+        let _ = load_int_lookup(p, None, "_Period", &mut item_periods);
     }
 
     // 2c. Load where delivered items end up, guild tooltip placeholders, and login-removed items
-    if let Some(p) = find_file_ci(&ext_dir, "cashinventab.dnt") {
+    if let Some(p) = data.file("ext/cashinventab.dnt") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, Some("_Item_Type"), "_Tab_Type", &mut delivery.cash_tabs);
+        let _ = load_int_lookup(p, Some("_Item_Type"), "_Tab_Type", &mut delivery.cash_tabs);
     }
-    if let Some(p) = find_file_ci(&ext_dir, "guildrewardtable.dnt") {
+    if let Some(p) = data.file("ext/guildrewardtable.dnt") {
         dnt_count += 1;
         let _ = load_int_lookup(
-            &p,
+            p,
             Some("_TooltipItemID"),
             "_Type",
             &mut delivery.guild_placeholders,
         );
     }
-    if let Some(p) = find_file_ci(&ext_dir, "instantitemtable.dnt") {
+    if let Some(p) = data.file("ext/instantitemtable.dnt") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, Some("_ItemID"), "_ItemID", &mut delivery.instant_items);
+        let _ = load_int_lookup(p, Some("_ItemID"), "_ItemID", &mut delivery.instant_items);
     }
 
     // 2d. Load random option weights and the experience needed for each level
     let mut potentials: HashMap<i32, Vec<i32>> = HashMap::with_capacity(16_000);
-    for p in list_dnt_by_prefix(&ext_dir, "potentialtable") {
+    for p in data.tables("potentialtable") {
         dnt_count += 1;
-        let _ = load_potentials(&p, &mut potentials);
+        let _ = load_potentials(p, &mut potentials);
     }
     let mut level_exp: HashMap<i32, i32> = HashMap::with_capacity(6_500);
-    if let Some(p) = find_file_ci(&ext_dir, "playerleveltable.dnt") {
+    if let Some(p) = data.file("ext/playerleveltable.dnt") {
         dnt_count += 1;
-        let _ = load_int_lookup(&p, None, "_Experience", &mut level_exp);
+        let _ = load_int_lookup(p, None, "_Experience", &mut level_exp);
     }
 
     // 3. Load all itemtable*.dnt files with joined classification & cash listing metadata
-    let item_files = list_dnt_by_prefix(&ext_dir, "itemtable");
+    let item_files = data.tables("itemtable");
     let mut items = Vec::with_capacity(50_000);
     let mut seen_items = HashSet::with_capacity(50_000);
     let mut item_table_set = BTreeSet::new();
-    for fp in &item_files {
+    for fp in item_files {
         dnt_count += 1;
-        if let Some(fnm) = fp.file_name().and_then(|s| s.to_str()) {
-            item_table_set.insert(fnm.to_string());
-        }
+        item_table_set.insert(fp.name.clone());
         let _ = parse_item_dnt(
             fp,
             &uistr,
@@ -1942,16 +1856,16 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     // 4. Load monsters
     let mut monsters = Vec::with_capacity(10_000);
     let mut seen_monsters = HashSet::with_capacity(10_000);
-    for fp in list_dnt_by_prefix(&ext_dir, "monstertable") {
+    for fp in data.tables("monstertable") {
         dnt_count += 1;
-        let _ = parse_monster_dnt(&fp, &uistr, &mut seen_monsters, &mut monsters);
+        let _ = parse_monster_dnt(fp, &uistr, &mut seen_monsters, &mut monsters);
     }
     monsters.sort_by_key(|m| m.id);
 
     // 5. Load maps
-    let maps = if let Some(p) = find_file_ci(&ext_dir, "maptable.dnt") {
+    let maps = if let Some(p) = data.file("ext/maptable.dnt") {
         dnt_count += 1;
-        parse_maps(&p, &uistr).unwrap_or_default()
+        parse_maps(p, &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -1959,34 +1873,32 @@ pub fn load_gameres_catalog(gameres_root: &Path) -> Result<LoadedCatalog> {
     // 6. Load skills (character, item, pet, monster, totalskill)
     let mut skills = Vec::with_capacity(6_000);
     let mut seen_skills = HashSet::with_capacity(6_000);
-    for fp in list_dnt_by_prefix(&ext_dir, "skilltable_") {
+    for fp in data.tables("skilltable_") {
         dnt_count += 1;
-        let _ = parse_skill_dnt(&fp, &uistr, &job_info, &mut seen_skills, &mut skills);
+        let _ = parse_skill_dnt(fp, &uistr, &job_info, &mut seen_skills, &mut skills);
     }
     skills.sort_by_key(|s| s.id);
 
     // 7. Load NPCs
-    let npcs = if let Some(p) = find_file_ci(&ext_dir, "npctable.dnt") {
+    let npcs = if let Some(p) = data.file("ext/npctable.dnt") {
         dnt_count += 1;
-        parse_npcs(&p, &uistr).unwrap_or_default()
+        parse_npcs(p, &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
 
     // 8. Load Titles (Appellations)
-    let titles = if let Some(p) = find_file_ci(&ext_dir, "appellationtable.dnt") {
+    let titles = if let Some(p) = data.file("ext/appellationtable.dnt") {
         dnt_count += 1;
-        parse_titles(&p, &uistr).unwrap_or_default()
+        parse_titles(p, &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
 
     // 9. Load Quests
-    let quests = if let Some(p) = find_file_ci(&ext_dir, "questtable.dnt") {
+    let quests = if let Some(p) = data.file("ext/questtable.dnt") {
         dnt_count += 1;
-        let talk_dir =
-            find_dir_ci(&resource_dir, "script").and_then(|dir| find_dir_ci(&dir, "talk_quest"));
-        parse_quests(&p, talk_dir.as_deref(), &uistr).unwrap_or_default()
+        parse_quests(p, data, &uistr).unwrap_or_default()
     } else {
         Vec::new()
     };
@@ -2040,15 +1952,50 @@ mod tests {
     }
 
     #[test]
+    fn client_and_gameres_give_the_same_catalog() {
+        let (Ok(gameres), Ok(client)) = (
+            std::env::var("IRINE_GAMERES"),
+            std::env::var("IRINE_CLIENT"),
+        ) else {
+            println!("skipped: set IRINE_GAMERES and IRINE_CLIENT");
+            return;
+        };
+        let folder = GameData::open_folder(gameres.as_ref()).unwrap();
+        let client = GameData::open_client(client.as_ref()).unwrap();
+        let (a, b) = (
+            load_catalog(&folder).unwrap(),
+            load_catalog(&client).unwrap(),
+        );
+        println!("GameRes {} ms, client {} ms", a.load_ms, b.load_ms);
+        assert_eq!(
+            (a.dnt_count, a.uistring_count),
+            (b.dnt_count, b.uistring_count)
+        );
+        assert_eq!(format!("{:?}", a.items), format!("{:?}", b.items));
+        assert_eq!(format!("{:?}", a.monsters), format!("{:?}", b.monsters));
+        assert_eq!(format!("{:?}", a.skills), format!("{:?}", b.skills));
+        assert_eq!(format!("{:?}", a.npcs), format!("{:?}", b.npcs));
+        let differ = a
+            .quests
+            .iter()
+            .zip(&b.quests)
+            .filter(|(x, y)| x.name != y.name);
+        let differ: Vec<_> = differ.map(|(x, y)| (&x.name, &y.name)).collect();
+        println!("quest names that differ: {differ:?}");
+        assert_eq!(a.quests.len(), b.quests.len());
+    }
+
+    #[test]
     fn loads_full_cap60_gameres_when_present() {
         let gameres = std::env::var_os("IRINE_GAMERES")
-            .map(PathBuf::from)
-            .unwrap_or_else(|| PathBuf::from("../../env/GameRes"));
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| "../../env/GameRes".into());
         let gameres = gameres.as_path();
         if !gameres.is_dir() {
             return;
         }
-        let cat = load_gameres_catalog(gameres).expect("failed to load Cap 60 GameRes catalog");
+        let data = GameData::open_folder(gameres).expect("failed to open GameRes");
+        let cat = load_catalog(&data).expect("failed to load Cap 60 GameRes catalog");
         let dated_items = cat
             .items
             .iter()

@@ -157,10 +157,7 @@ pub fn set_window_icon(window: &Window) {
                 .map(|icon| icon.0 as isize)
                 .unwrap_or(0)
             };
-            (
-                load(SM_CXSMICON, SM_CYSMICON),
-                load(SM_CXICON, SM_CYICON),
-            )
+            (load(SM_CXSMICON, SM_CYSMICON), load(SM_CXICON, SM_CYICON))
         });
 
         for (kind, icon) in [(ICON_SMALL, small), (ICON_BIG, big)] {
@@ -174,5 +171,24 @@ pub fn set_window_icon(window: &Window) {
     #[cfg(not(windows))]
     {
         let _ = window;
+    }
+}
+
+/// Root folders of the built-in drives. Network drives are left out because they can hang.
+pub fn local_drives() -> Vec<std::path::PathBuf> {
+    #[cfg(windows)]
+    {
+        use windows::Win32::Storage::FileSystem::GetDriveTypeW;
+        use windows::core::HSTRING;
+        const DRIVE_FIXED: u32 = 3;
+        ('C'..='Z')
+            .map(|letter| format!("{letter}:\\"))
+            .filter(|root| unsafe { GetDriveTypeW(&HSTRING::from(root.as_str())) } == DRIVE_FIXED)
+            .map(Into::into)
+            .collect()
+    }
+    #[cfg(not(windows))]
+    {
+        Vec::new()
     }
 }
