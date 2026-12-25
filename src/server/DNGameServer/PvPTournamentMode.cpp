@@ -9,6 +9,9 @@
 #include "DNAggroSystem.h"
 #include "DNMissionSystem.h"
 #include "DNDBConnection.h"
+#ifdef IRINE_MOD_PLAYER_BOTS
+#include "PlayerBotsModule.h"
+#endif
 
 #if defined(PRE_ADD_PVP_TOURNAMENT)
 CPvPTournamentMode::CPvPTournamentMode( CDNGameRoom* pGameRoom, const TPvPGameModeTable* pPvPGameModeTable, const MAGAPVP_GAMEMODE* pPacket )
@@ -90,6 +93,10 @@ void CPvPTournamentMode::_BeforeProcess( LOCAL_TIME LocalTime, float fDelta )
 
 	if( m_pState->GetState() == eState::None )
 	{
+#if defined( IRINE_MOD_PLAYER_BOTS ) && defined( PRE_WORLDCOMBINE_PVP )
+		if( GetGameRoom()->bIsPvPBotRoom() )
+			SetBotTournamentUserInfo();
+#endif
 		SendTournamentMatchList();
 #if defined( PRE_PVP_GAMBLEROOM )
 		if(GetGameRoom() && GetGameRoom()->GetGambleRoomDBID() > 0 )
@@ -250,6 +257,34 @@ void CPvPTournamentMode::SetTournamentUserInfo( int nIndex, CDNUserSession* pGam
 		memcpy(&m_sTournamentMatchInfo[nIndex].sTournamentUserInfo, &UserInfo, sizeof(STournamentUserInfo));	
 	}	
 }
+
+#if defined( IRINE_MOD_PLAYER_BOTS )
+// The master server's bracket only knows the real players. Draw it again with the bots and
+// keep the players apart, so that they do not all meet in the first matches.
+void CPvPTournamentMode::SetBotTournamentUserInfo()
+{
+	std::vector<CDNUserSession*> vEntries;
+	for( int nPass=0; nPass<2; ++nPass )
+	{
+		for( DWORD i=0; i<GetGameRoom()->GetUserCount(); i++ )
+		{
+			CDNUserSession* pSession = GetGameRoom()->GetUserData(i);
+			if( pSession == NULL || pSession->bIsGMTrace() || pSession->GetTeam() == PvPCommon::Team::Observer )
+				continue;
+			if( pSession->bIsAIBot() == ( nPass == 1 ) )
+				vEntries.push_back( pSession );
+		}
+	}
+
+	const std::vector<int> vSlots = Irine::Modules::BotStrategyUtil::MakePvPBracketOrder( m_cTournamentType, (int)vEntries.size() );
+	memset( m_sTournamentMatchInfo, 0, sizeof(m_sTournamentMatchInfo) );
+	for( size_t i=0; i<vSlots.size(); ++i )
+	{
+		if( vSlots[i] < PvPCommon::Common::PvPTournamentUserMax )
+			SetTournamentUserInfo( vSlots[i], vEntries[i] );
+	}
+}
+#endif // #if defined( IRINE_MOD_PLAYER_BOTS )
 
 void CPvPTournamentMode::SetTournamentUserInfo()
 {
@@ -529,7 +564,7 @@ void CPvPTournamentMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool
 		return;	
 
 	char cIndex = GetTournamentActorIndex(TeamIndex);	
-	if( cIndex != -1)		
+	if( cIndex != -1 && !GetGameRoom()->bIsPvPBotRoom() )	// Bot matches never advance missions
 	{	
 		pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Tournament,
 			EventSystem::PvPTournamentType, m_cTournamentType, EventSystem::PvPTournamentAdvance, m_sTournamentMatchInfo[cIndex].cTournamentStep,
@@ -743,13 +778,33 @@ void CPvPTournamentMode::SendLastResult()
 	// Send to participants up to 4th place.
 	SendTournamentTop4();
 	// Insert log into DB
+	STournamentMatchInfo* pMatchInfo = &m_sTournamentMatchInfo[0];
+	STournamentMatchInfo sRealMatchInfo[PvPCommon::Common::PvPTournamentUserMax];
+	if( GetGameRoom()->bIsPvPBotRoom() )
+	{
+		// AI bots have no character in the DB: save the real players only
+		memset( sRealMatchInfo, 0, sizeof(sRealMatchInfo) );
+		int nCount = 0;
+		for( int i=0; i<PvPCommon::Common::PvPTournamentUserMax; ++i )
+		{
+			if( m_sTournamentMatchInfo[i].sTournamentUserInfo.uiAccountDBID == 0 )
+				continue;
+			CDNUserSession* pSession = GetGameRoom()->GetUserSession( m_sTournamentMatchInfo[i].sTournamentUserInfo.uiSessionID );
+			if( pSession && pSession->bIsAIBot() )
+				continue;
+			sRealMatchInfo[nCount++] = m_sTournamentMatchInfo[i];
+		}
+		if( nCount == 0 )
+			return;
+		pMatchInfo = sRealMatchInfo;
+	}
 	CDNDBConnection* pDBCon = GetGameRoom()->GetDBConnection();
 	if( pDBCon )
 	{
 #if defined( PRE_PVP_GAMBLEROOM )
-		pDBCon->QueryAddTournamentResult(GetGameRoom()->GetDBThreadID(), GetGameRoom()->GetWorldSetID(), &m_sTournamentMatchInfo[0], GetGameRoom()->GetGambleRoomDBID());
+		pDBCon->QueryAddTournamentResult(GetGameRoom()->GetDBThreadID(), GetGameRoom()->GetWorldSetID(), pMatchInfo, GetGameRoom()->GetGambleRoomDBID());
 #else
-		pDBCon->QueryAddTournamentResult(GetGameRoom()->GetDBThreadID(), GetGameRoom()->GetWorldSetID(), &m_sTournamentMatchInfo[0]);
+		pDBCon->QueryAddTournamentResult(GetGameRoom()->GetDBThreadID(), GetGameRoom()->GetWorldSetID(), pMatchInfo);
 #endif
 	}
 }

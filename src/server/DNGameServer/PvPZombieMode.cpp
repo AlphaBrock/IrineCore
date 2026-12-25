@@ -184,6 +184,11 @@ void CPvPZombieMode::OnLeaveUser( DnActorHandle hActor )
 	if( pPlayer )
 	{		
 		CDNUserSession* pSession = pPlayer->GetUserSession();
+		if( pSession->bIsAIBot() )	// AI bots have no character in the DB
+		{
+			pSession->ClearAddGhoulScore();
+			return;
+		}
 		if( pSession->GetAddGhoulScore(GhoulMode::PointType::GhoulKill) || pSession->GetAddGhoulScore(GhoulMode::PointType::HumanKill) || pSession->GetAddGhoulScore(GhoulMode::PointType::HolyWaterUse) )
 		{
 			pSession->GetDBConnection()->QueryAddPVPGhoulScores(pSession);
@@ -246,6 +251,14 @@ void CPvPZombieMode::_OnStartRound()
 
 void CPvPZombieMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool bIsWin, UINT uiWinTeam, PvPCommon::FinishReason::eCode Reason )
 {
+	// AI bots have no character in the DB
+	if( pSession->bIsAIBot() )
+	{
+		pSession->ClearAddGhoulScore();
+		return;
+	}
+	const bool bMission = !GetGameRoom()->bIsPvPBotRoom();	// Bot matches never advance missions
+
 	if( bIsWin )
 	{					
 		switch(Reason)
@@ -253,7 +266,8 @@ void CPvPZombieMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool bIs
 			case PvPCommon::FinishReason::TimeOver : // Time over 
 			{
 				pSession->AddGhoulScore(GhoulMode::PointType::TimeOver);	
-				pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
+				if( bMission )
+					pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
 													   EventSystem::PvPTeam, PvPCommon::Team::Human, EventSystem::PvPWinCondition, PvPCommon::FinishReason::TimeOver,
 													   EventSystem::GhoulModeWin, pSession->GetTotalGhoulScore(GhoulMode::PointType::TimeOver));
 				break;
@@ -263,7 +277,8 @@ void CPvPZombieMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool bIs
 				if( uiWinTeam == PvPCommon::Team::Human ) // All zombies are dead.
 				{
 					pSession->AddGhoulScore(GhoulMode::PointType::HumanWin);
-					pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
+					if( bMission )
+						pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
 														   EventSystem::PvPTeam, PvPCommon::Team::Human, EventSystem::PvPWinCondition, PvPCommon::FinishReason::OpponentTeamAllDead,
 														   EventSystem::GhoulModeWin, pSession->GetTotalGhoulScore(GhoulMode::PointType::HumanWin));
 				}
@@ -274,14 +289,16 @@ void CPvPZombieMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool bIs
 				if( uiWinTeam == PvPCommon::Team::Human )
 				{
 					pSession->AddGhoulScore(GhoulMode::PointType::HumanWin);
-					pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
+					if( bMission )
+						pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
 														   EventSystem::PvPTeam, PvPCommon::Team::Human, EventSystem::PvPWinCondition, PvPCommon::FinishReason::OpponentTeamAllGone,
 														   EventSystem::GhoulModeWin, pSession->GetTotalGhoulScore(GhoulMode::PointType::HumanWin));
 				}
 				else if( uiWinTeam == PvPCommon::Team::Zombie )
 				{
 					pSession->AddGhoulScore(GhoulMode::PointType::GhoulWin);
-					pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
+					if( bMission )
+						pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 4, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
 														   EventSystem::PvPTeam, PvPCommon::Team::Zombie, EventSystem::PvPWinCondition, PvPCommon::FinishReason::OpponentTeamAllGone,
 														   EventSystem::GhoulModeWin, pSession->GetTotalGhoulScore(GhoulMode::PointType::GhoulWin));
 				}
@@ -295,7 +312,8 @@ void CPvPZombieMode::_ProcessFinishRoundMode( CDNUserSession* pSession, bool bIs
 		pSession->ClearAddGhoulScore();
 
 		// Ghoul mode round count
-		pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 2, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
+		if( bMission )
+			pSession->GetEventSystem()->OnEvent( EventSystem::OnRoundFinished, 2, EventSystem::PvPGameMode, PvPCommon::GameMode::PvP_Zombie_Survival,
 											   EventSystem::PvPRoundCount, pSession->GetTotalGhoulScore(GhoulMode::PointType::PlayCount));
 	}		
 }

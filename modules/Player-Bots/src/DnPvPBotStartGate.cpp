@@ -16,6 +16,12 @@
 namespace Irine {
 namespace Modules {
 
+static_assert(PVP_BOT_MODE_RESPAWN == PvPCommon::GameMode::PvP_Respawn && PVP_BOT_MODE_ROUND == PvPCommon::GameMode::PvP_Round &&
+              PVP_BOT_MODE_CAPTAIN == PvPCommon::GameMode::PvP_Captain && PVP_BOT_MODE_FREE_FOR_ALL == PvPCommon::GameMode::PvP_IndividualRespawn &&
+              PVP_BOT_MODE_GHOUL == PvPCommon::GameMode::PvP_Zombie_Survival && PVP_BOT_MODE_OCCUPATION == PvPCommon::GameMode::PvP_Occupation &&
+              PVP_BOT_MODE_ALL_KILL == PvPCommon::GameMode::PvP_AllKill && PVP_BOT_MODE_TOURNAMENT == PvPCommon::GameMode::PvP_Tournament,
+              "PvPBotModeEnum must match PvPCommon::GameMode");
+
 bool ShouldStartPvPRoomWithBots(unsigned int uiAccountDBID)
 {
     const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
@@ -38,14 +44,19 @@ bool ShouldStartPvPRoomWithBots(unsigned int uiAccountDBID)
     pRoom->GetStartMemberCount(uiReadyA, uiReadyB, uiNotReady);
 
     PvPBotStartRequest req;
-    req.isSupportedMode = pModeTable->uiGameMode == PvPCommon::GameMode::PvP_Respawn
-        || pModeTable->uiGameMode == PvPCommon::GameMode::PvP_Round;
+    const int nGameMode = static_cast<int>(pModeTable->uiGameMode);
+    req.isSupportedMode = BotStrategyUtil::IsPvPBotModeEnabled(nGameMode, cfg);
+    req.fillByTotal = BotStrategyUtil::IsPvPTotalFillMode(nGameMode);
     req.isOrdinaryRoom = pRoom->GetEventRoomIndex() <= 0 && !pRoom->IsGuildWarSystem();
 #if defined(PRE_WORLDCOMBINE_PVP)
     req.isOrdinaryRoom = req.isOrdinaryRoom && pRoom->GetWorldPvPRoomType() == 0;
 #endif
     req.isWaiting = (pRoom->GetRoomState() & ~PvPCommon::RoomState::Password) == PvPCommon::RoomState::None;
-    req.normalStartAllowed = pStartTable->Check(uiReadyA, uiReadyB, pRoom->bIsRandomTeam()) == ERROR_NONE;
+    // Same rules as CDNPvP::StartPvP on the master server
+    if (req.fillByTotal)
+        req.normalStartAllowed = uiReadyA + uiReadyB >= pStartTable->uiMinTeamPlayerNum * 2;
+    else
+        req.normalStartAllowed = pStartTable->Check(uiReadyA, uiReadyB, pRoom->bIsRandomTeam()) == ERROR_NONE;
     req.maxUser = static_cast<int>(pRoom->GetMaxUser());
     req.readyTeamA = static_cast<int>(uiReadyA);
     req.readyTeamB = static_cast<int>(uiReadyB);

@@ -305,10 +305,30 @@ private:
 		float fFeintTimer;		// > 0 while stepping in to bait an attack
 		float fFeintCooldown;
 
+		// Special goals of the arena modes
+		bool bCaptain;			// Captain mode: the round is lost when this bot dies
+		bool bGhoul;			// Ghoul mode: transformed, so it hunts without holding back
+		bool bKite;				// Ghoul mode: still human, one mistake means infection
+		EtVector3 vFlee;		// Away from the ghouls close by, weighted by distance
+		int nFleeFrom;
+		EtVector3 vWander;
+		float fWanderTimer;
+		float fNearestEnemy;
+		int nGoalArea;			// Occupation mode: point this bot looks after, 0 = none
+		EtVector3 vGoal;
+		bool bGoalCapture;		// The point can be taken right now
+		bool bIgnoreTarget;		// The point matters more than the distant target
+		int nCaptureArea;		// Point this bot is taking at the moment
+		float fCaptureDangerSec;
+
 		PvPState()
 			: bActive( false ), uSeed( 0 ), vEvadeDest( 0.f, 0.f, 0.f ), fEvadeTimer( 0.f ), fNeutralTimer( 0.f )
 			, fSupportTimer( 0.f ), fDisabledSec( 0.f ), bWillRecover( false ), dwLastAttackedTick( 0 )
 			, bHoldOuter( false ), fFeintTimer( 0.f ), fFeintCooldown( 0.f )
+			, bCaptain( false ), bGhoul( false ), bKite( false ), vFlee( 0.f, 0.f, 0.f ), nFleeFrom( 0 )
+			, vWander( 0.f, 0.f, 0.f ), fWanderTimer( 0.f ), fNearestEnemy( 100000.f )
+			, nGoalArea( 0 ), vGoal( 0.f, 0.f, 0.f ), bGoalCapture( false ), bIgnoreTarget( false )
+			, nCaptureArea( 0 ), fCaptureDangerSec( 0.f )
 		{}
 	};
 
@@ -330,11 +350,14 @@ private:
 		INT64 nDamageDealt;
 		int nDodges;
 		int nPunishes;
+		int nCaptures;
+		bool bWasTransformed;
 
 		PvPMemory()
 			: bStyleChosen( false ), fPauseScale( 1.f ), fExtraRange( 0.f ), fPressure( 0.f ), fPendingLoss( 0.f )
 			, nCastSkillID( 0 ), fCastTimer( 0.f ), fSinceHitSec( 99.f ), dwLastHitUID( 0 )
 			, bLogged( false ), nDamageDealt( 0 ), nDodges( 0 ), nPunishes( 0 )
+			, nCaptures( 0 ), bWasTransformed( false )
 		{}
 	};
 
@@ -515,6 +538,12 @@ private:
 	void UpdatePvPReads( float fDelta );
 	void AnalyzePvPThreat( CDnPlayerActor* pEnemy, PvPEnemyRead& read ) const;
 	void ScanPvPArena( LOCAL_TIME LocalTime );
+	void ChoosePvPGoal();
+	bool TryStartPvPCapture( LOCAL_TIME LocalTime );
+	bool ContinuePvPCapture( float fDelta, float fReactionSec );
+	void EndPvPCapture( bool bCancel );
+	bool SteerToPvPGoal( float fDelta, bool& bOutWantsToMove );
+	void WanderPvP( LOCAL_TIME LocalTime, float fDelta, bool& bOutWantsToMove );
 	const PvPEnemyRead* FindPvPRead( DnActorHandle hEnemy ) const;
 	PvPOpportunity GetPvPOpportunity( const PvPEnemyRead* pRead ) const;
 	bool TryPvPEvade( LOCAL_TIME LocalTime );

@@ -317,6 +317,10 @@ UINT CPvPScoreSystem::CalcXPScore( CDNUserSession* pGameSession, const UINT uiWi
 	if( Type != PvPCommon::QueryUpdatePvPDataType::FinishGameMode )
 		return 0;
 
+	// Matches filled with AI bots are recorded but give no EXP.
+	if( pGameSession->GetGameRoom()->bIsPvPBotRoom() )
+		return 0;
+
 	// Password-protected rooms do not grant EXP.
 	bool IsPwRoom = static_cast<CDNPvPGameRoom*>(pGameSession->GetGameRoom())->bIsPWRoom();
 	if( IsPwRoom )
@@ -480,6 +484,10 @@ bool CPvPScoreSystem::QueryUpdatePvPData( const UINT uiWinTeam, CDNUserSession* 
 	if( !hActor )
 		return false;
 
+	// AI bots have no character in the DB
+	if( pGameSession->bIsAIBot() )
+		return false;
+
 	// Prevent duplicate queries
 	if( std::find( m_listQueryCharacterDBID.begin(), m_listQueryCharacterDBID.end(), pGameSession->GetCharacterDBID() ) != m_listQueryCharacterDBID.end() )
 		return true;
@@ -541,7 +549,7 @@ bool CPvPScoreSystem::_QueryUpdatePvPData( CDNDBConnection* pDBCon, CDNUserSessi
 
 	// Password-protected rooms do not grant EXP.
 	bool IsPwRoom = static_cast<CDNPvPGameRoom*>(pGameSession->GetGameRoom())->bIsPWRoom();
-	if( IsPwRoom )
+	if( IsPwRoom || pGameSession->GetGameRoom()->bIsPvPBotRoom() )
 		uiAddXP = 0;
 
 	int nEventID = 0;
@@ -676,6 +684,13 @@ bool CPvPScoreSystem::_QueryUpdatePvPData( CDNDBConnection* pDBCon, CDNUserSessi
 
 	if( bQuery )
 		m_listQueryCharacterDBID.push_back( pGameSession->GetCharacterDBID() );
+
+	// Matches filled with AI bots only leave the result: no fatigue, medals or items
+	if( pGameSession->GetGameRoom()->bIsPvPBotRoom() )
+	{
+		_QueryPvPEndLog( pDBCon, pGameSession, pPvPGameMode, pMyScore, Type );
+		return true;
+	}
 
 	const TPvPGameModeTable* pPvPGameModeTable = pPvPGameMode->GetPvPGameModeTable();
 	int nSubmitCount = 0;

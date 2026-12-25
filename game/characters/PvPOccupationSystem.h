@@ -50,6 +50,10 @@ public:
 	void SendOccupationrealTimeScore(int nTeam);
 	UINT GetRespawnSec();
 
+#if defined( IRINE_MOD_PLAYER_BOTS )
+	const std::list<CPvPOccupationPoint*> & GetOccupationPointList() const { return m_lOccupationPointList; }
+#endif
+
 	//Exception
 	bool SetForceWinGuild(UINT nWinGuildDBID);
 	void OccupationReportLog(PvPCommon::FinishReason::eCode Reason, int nWinGuildDBID, int nLoseGuildID);

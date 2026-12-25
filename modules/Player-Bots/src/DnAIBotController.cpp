@@ -2184,7 +2184,7 @@ float CDnAIBotController::GetDesiredCombatRange( float fTargetRadius, float fMyR
 		}
 	}
 
-	if( m_Role == AIBot::RoleType::Tank )
+	if( m_Role == AIBot::RoleType::Tank || ( m_pActor && m_pActor->IsTransformMode() ) )
 		return 65.f;
 
 	if( !bRangedBasic )
@@ -4354,7 +4354,13 @@ bool CDnAIBotController::ResolveBasicAttackAction( int nComboStep, const char** 
 			candidates[nCandCount++] = szName;
 	};
 
-	if( nBaseClass == 2 )
+	if( m_pActor->IsTransformMode() )
+	{
+		// Ghoul mode replaces the whole action set
+		addCand( ( nStep == 1 ) ? "Attack2_ArmSlash" : "Attack1_ArmAttack" );
+		addCand( "Attack1_ArmAttack" );
+	}
+	else if( nBaseClass == 2 )
 	{
 		bRanged = true;
 		if( nEquipType == CDnWeapon::BigBow ) addCand( "Shoot_Stand_BigBow" );

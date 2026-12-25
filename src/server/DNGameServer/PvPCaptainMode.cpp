@@ -122,7 +122,7 @@ void CPvPCaptainMode::OnDie( DnActorHandle hActor, DnActorHandle hHitter )
 
 	if( bIsCaptain( hActor ) )
 	{
-		if( hHitter && hHitter->IsPlayerActor() )
+		if( hHitter && hHitter->IsPlayerActor() && !GetGameRoom()->bIsPvPBotRoom() )	// Bot matches never advance missions
 		{
 			CDnPlayerActor* pPlayer = static_cast<CDnPlayerActor*>(hHitter.GetPointer());
 

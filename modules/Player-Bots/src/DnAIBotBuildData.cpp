@@ -2834,8 +2834,9 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 
 	CDNPvPGameRoom* pPvPRoom = static_cast<CDNPvPGameRoom*>( this );
 	const UINT uiMode = pPvPRoom->GetPvPGameModeCode();
-	if( uiMode != PvPCommon::GameMode::PvP_Respawn && uiMode != PvPCommon::GameMode::PvP_Round )
+	if( !Irine::Modules::BotStrategyUtil::IsPvPBotModeEnabled( (int)uiMode, activeCfg ) )
 		return false;
+	const bool bFillByTotal = Irine::Modules::BotStrategyUtil::IsPvPTotalFillMode( (int)uiMode );
 
 	int nReal[2] = { 0, 0 };
 	CDNUserSession* pLeader = NULL;
@@ -2858,7 +2859,7 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 
 	const int nMaxUser = GetPvPMaxUser();
 	int nWanted[2] = { 0, 0 };
-	Irine::Modules::BotStrategyUtil::ComputePvPFillCounts( nMaxUser, nReal[0], nReal[1], nWanted[0], nWanted[1] );
+	Irine::Modules::BotStrategyUtil::ComputePvPFillCounts( nMaxUser, nReal[0], nReal[1], bFillByTotal, nWanted[0], nWanted[1] );
 	if( nWanted[0] + nWanted[1] <= 0 )
 		return false;
 
@@ -2869,7 +2870,8 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 	const int nJobTier = Irine::Modules::BotStrategyUtil::ResolveUnlockedJobTier( nBotLevel, buildCfg.unlockJobByLevel );
 
 	std::vector<const AIBot::BotJobSpec*> vecSpecs[2];
-	AIBot::SelectPvPSpecs( nWanted[0], nWanted[1], nMaxUser / 2, nJobTier, timeGetTime() ^ ( GetRoomID() * 2654435761U ), vecSpecs[0], vecSpecs[1] );
+	// Without fixed teams there is nobody to heal, just like 1v1
+	AIBot::SelectPvPSpecs( nWanted[0], nWanted[1], bFillByTotal ? 1 : nMaxUser / 2, nJobTier, timeGetTime() ^ ( GetRoomID() * 2654435761U ), vecSpecs[0], vecSpecs[1] );
 
 	int k = 0;
 	for( int nTeam = 0; nTeam < 2; ++nTeam )

@@ -138,7 +138,7 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
                 req = solo; req.notReadyPlayers = 1;
                 refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
-                req = solo; req.maxUser = 16;
+                req = solo; req.maxUser = 32;
                 refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
                 req = solo; req.readyTeamA = 0;
                 refused = refused && !BotStrategyUtil::ShouldStartPvPWithBots(req, cfg);
@@ -154,15 +154,67 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                       "PvP bots: EnablePvPBots=0 and Enabled=0 restore the original start rule");
 
                 int botsA = -1, botsB = -1;
-                BotStrategyUtil::ComputePvPFillCounts(2, 1, 0, botsA, botsB);
+                BotStrategyUtil::ComputePvPFillCounts(2, 1, 0, false, botsA, botsB);
                 bool fill = botsA == 0 && botsB == 1;
-                BotStrategyUtil::ComputePvPFillCounts(2, 0, 1, botsA, botsB);
+                BotStrategyUtil::ComputePvPFillCounts(2, 0, 1, false, botsA, botsB);
                 fill = fill && botsA == 1 && botsB == 0;
-                BotStrategyUtil::ComputePvPFillCounts(8, 2, 1, botsA, botsB);
+                BotStrategyUtil::ComputePvPFillCounts(8, 2, 1, false, botsA, botsB);
                 fill = fill && botsA == 2 && botsB == 3;
-                BotStrategyUtil::ComputePvPFillCounts(4, 3, 2, botsA, botsB);
+                BotStrategyUtil::ComputePvPFillCounts(4, 3, 2, false, botsA, botsB);
                 fill = fill && botsA == 0 && botsB == 0;
                 check(fill, "PvP bots: both teams are filled to half of the room size");
+
+                PvPBotStartRequest ffa = solo;
+                ffa.fillByTotal = true;
+                ffa.maxUser = 4;
+                bool ffaOk = BotStrategyUtil::ShouldStartPvPWithBots(ffa, cfg);
+                ffa.readyTeamA = 3;     // Uneven seats do not matter without teams
+                ffaOk = ffaOk && BotStrategyUtil::ShouldStartPvPWithBots(ffa, cfg);
+                ffa.readyTeamB = 1;     // Full room
+                ffaOk = ffaOk && !BotStrategyUtil::ShouldStartPvPWithBots(ffa, cfg);
+                BotStrategyUtil::ComputePvPFillCounts(4, 1, 0, true, botsA, botsB);
+                ffaOk = ffaOk && botsA == 1 && botsB == 2;
+                BotStrategyUtil::ComputePvPFillCounts(4, 3, 0, true, botsA, botsB);
+                ffaOk = ffaOk && botsA == 0 && botsB == 1;
+                BotStrategyUtil::ComputePvPFillCounts(4, 3, 1, true, botsA, botsB);
+                ffaOk = ffaOk && botsA == 0 && botsB == 0;
+                check(ffaOk, "PvP bots: a free-for-all room may start alone and is filled up to its size");
+
+                // Every room size up to 16 players
+                bool sizesOk = true;
+                const int sizes[] = { 2, 4, 6, 8, 10, 12, 14, 16 };
+                for (int size : sizes)
+                {
+                    PvPBotStartRequest big = solo;
+                    big.maxUser = size;
+                    sizesOk = sizesOk && BotStrategyUtil::ShouldStartPvPWithBots(big, cfg);
+                    BotStrategyUtil::ComputePvPFillCounts(size, 1, 0, false, botsA, botsB);
+                    sizesOk = sizesOk && botsA == size / 2 - 1 && botsB == size / 2;
+                    BotStrategyUtil::ComputePvPFillCounts(size, 1, 0, true, botsA, botsB);
+                    sizesOk = sizesOk && 1 + botsA + botsB == size;
+                }
+                check(sizesOk, "PvP bots: rooms from 2 to 16 players start alone and are filled completely");
+
+                const int modes[] = { PVP_BOT_MODE_RESPAWN, PVP_BOT_MODE_ROUND, PVP_BOT_MODE_CAPTAIN, PVP_BOT_MODE_FREE_FOR_ALL,
+                                      PVP_BOT_MODE_GHOUL, PVP_BOT_MODE_OCCUPATION, PVP_BOT_MODE_ALL_KILL, PVP_BOT_MODE_TOURNAMENT };
+                bool modesOk = true;
+                for (int mode : modes)
+                    modesOk = modesOk && BotStrategyUtil::IsPvPBotModeEnabled(mode, cfg);
+                const int otherModes[] = { 6, 7, 12, 15, 17 };     // Defense, survival, guild war, racing, combo exercise
+                for (int mode : otherModes)
+                    modesOk = modesOk && !BotStrategyUtil::IsPvPBotModeEnabled(mode, cfg);
+                PlayerBotsConfig noGhoul = cfg;
+                noGhoul.pvpModeGhoul = false;
+                modesOk = modesOk && !BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_GHOUL, noGhoul) &&
+                          BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_CAPTAIN, noGhoul);
+                check(modesOk, "PvP bots: eight arena modes are supported and can be switched off one by one");
+
+                // Bracket: 1v1 pairs are (0,1), (2,3), ... and halves meet in the final
+                const std::vector<int> bracket = BotStrategyUtil::MakePvPBracketOrder(8, 8);
+                bool bracketOk = bracket == std::vector<int>({ 0, 4, 2, 6, 1, 5, 3, 7 });
+                bracketOk = bracketOk && BotStrategyUtil::MakePvPBracketOrder(4, 3) == std::vector<int>({ 0, 2, 1 });
+                bracketOk = bracketOk && BotStrategyUtil::MakePvPBracketOrder(16, 16).size() == 16 && BotStrategyUtil::MakePvPBracketOrder(8, 0).empty();
+                check(bracketOk, "PvP bots: tournament players are kept apart and the bracket has no gaps");
 
                 PlayerBotsConfig diff = cfg;
                 diff.pvpDifficulty = PVP_BOT_EASY;

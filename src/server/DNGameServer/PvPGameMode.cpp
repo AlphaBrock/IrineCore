@@ -748,8 +748,8 @@ void CPvPGameMode::_FinishGameMode( CDNUserSession* pGameSession, PvPCommon::Fin
 		if( hActor )
 			hActor->CDnActor::AddStateBlow( STATE_BLOW::BLOW_099, NULL, -1, "-1" );
 
-		// Bot matches show the result screen but give no XP, record, or mission progress.
-		if( Reason == PvPCommon::FinishReason::LadderNoGame || GetGameRoom()->bIsPvPBotRoom() )
+		// AI bots have no character in the DB, so nothing may be saved for them.
+		if( Reason == PvPCommon::FinishReason::LadderNoGame || pGameSession->bIsAIBot() )
 		{
 			static_cast<CPvPScoreSystem*>(m_pScoreSystem)->PushQueryCharacterDBID( pGameSession->GetCharacterDBID() );
 			SendFinishGameMode( pGameSession );
@@ -787,7 +787,8 @@ void CPvPGameMode::_FinishGameMode( CDNUserSession* pGameSession, PvPCommon::Fin
 			//static_cast<CPvPScoreSystem*>(m_pScoreSystem)->PushQueryCharacterDBID( pGameSession->GetCharacterDBID() );
 		//}
 
-		if( hActor && bIsLadderRoom == false )
+		// Bot matches count as results but never advance missions
+		if( hActor && bIsLadderRoom == false && GetGameRoom()->bIsPvPBotRoom() == false )
 		{
 			// OnMissionEvent
 			if( m_uiWinTeam != PvPCommon::Team::Max )
@@ -903,7 +904,7 @@ void CPvPGameMode::_OnKillPlayer( DnActorHandle hHitter )
 		return;
 
 	CDNUserSession* pGameSession = m_pGameRoom->GetUserSession(hHitter->GetSessionID());
-	if( !pGameSession )
+	if( !pGameSession || pGameSession->bIsAIBot() )
 		return;
 
 	switch (m_pPvPGameModeTable->uiGameMode) // PvPCommon::GameMode

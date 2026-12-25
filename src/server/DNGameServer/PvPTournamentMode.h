@@ -39,6 +39,9 @@ public:
 	virtual void	SetTournamentUserInfo();
 	void			SendTournamentUserInfo();
 	bool			CheckTournamentTeam();
+#if defined( IRINE_MOD_PLAYER_BOTS )
+	void			SetBotTournamentUserInfo();
+#endif
 #endif
 
 #if defined( PRE_PVP_GAMBLEROOM )

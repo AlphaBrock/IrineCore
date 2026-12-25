@@ -14,6 +14,10 @@
 #include "DNUserSession.h"
 #include "EtActionSignal.h"
 #include "PvPGameMode.h"
+#include "PvPAllKillMode.h"
+#include "PvPCaptainMode.h"
+#include "PvPOccupationPoint.h"
+#include "PvPOccupationSystem.h"
 
 #include <cfloat>
 #include <cmath>
@@ -32,6 +36,8 @@ namespace
 	const float TUMBLE_COOLDOWN = 3.5f;
 	const float LONG_COOLDOWN = 30.f;	// Skills at or above this are kept for a real opening
 	const int MAX_ATTACKERS_PER_HUMAN = 2;
+	const int GHOUL_EXPLODE_SKILL = 78011;	// The ghoul dies with it
+	const char* const CAPTURE_ACTION = "GuildWar_Switch";
 	const size_t HABIT_LENGTH = 8;
 
 	// What the bots of one room share: the combo budget of every fighter and who attacks whom.
@@ -91,14 +97,22 @@ namespace
 		int CountOtherClaims( UINT uiRoomID, DWORD dwBotUID, DWORD dwTargetUID, DWORD dwNow )
 		{
 			std::lock_guard<std::mutex> lock( m_Mutex );
-			const std::map<DWORD, SClaim>& mapClaim = Touch( uiRoomID, dwNow ).mapClaim;
-			int nCount = 0;
-			for( std::map<DWORD, SClaim>::const_iterator it = mapClaim.begin(); it != mapClaim.end(); ++it )
-			{
-				if( it->first != dwBotUID && it->second.dwTargetUID == dwTargetUID && dwNow - it->second.dwLastMs <= CLAIM_MS )
-					++nCount;
-			}
-			return nCount;
+			return CountOthers( Touch( uiRoomID, dwNow ).mapClaim, dwBotUID, dwTargetUID, dwNow );
+		}
+
+		// Capture points, so that a team spreads over the map. The key holds the team and the point.
+		void NoteGoal( UINT uiRoomID, DWORD dwBotUID, DWORD dwGoalKey, DWORD dwNow )
+		{
+			std::lock_guard<std::mutex> lock( m_Mutex );
+			SClaim& mine = Touch( uiRoomID, dwNow ).mapGoal[dwBotUID];
+			mine.dwTargetUID = dwGoalKey;
+			mine.dwLastMs = dwNow;
+		}
+
+		int CountOtherGoals( UINT uiRoomID, DWORD dwBotUID, DWORD dwGoalKey, DWORD dwNow )
+		{
+			std::lock_guard<std::mutex> lock( m_Mutex );
+			return CountOthers( Touch( uiRoomID, dwNow ).mapGoal, dwBotUID, dwGoalKey, dwNow );
 		}
 
 		float GetWorstComboLoss( UINT uiRoomID, DWORD dwTargetUID, DWORD dwNow )
@@ -123,8 +137,20 @@ namespace
 			DWORD dwLastMs;
 			std::map<DWORD, Irine::Modules::PvPComboBudget> mapCombo;
 			std::map<DWORD, SClaim> mapClaim;
+			std::map<DWORD, SClaim> mapGoal;
 			SRoom() : dwLastMs( 0 ) {}
 		};
+
+		static int CountOthers( const std::map<DWORD, SClaim>& mapClaim, DWORD dwBotUID, DWORD dwTargetUID, DWORD dwNow )
+		{
+			int nCount = 0;
+			for( std::map<DWORD, SClaim>::const_iterator it = mapClaim.begin(); it != mapClaim.end(); ++it )
+			{
+				if( it->first != dwBotUID && it->second.dwTargetUID == dwTargetUID && dwNow - it->second.dwLastMs <= CLAIM_MS )
+					++nCount;
+			}
+			return nCount;
+		}
 
 		// Room IDs are reused, so an idle entry belongs to an older match
 		SRoom& Touch( UINT uiRoomID, DWORD dwNow )
@@ -230,10 +256,37 @@ namespace
 		return false;
 	}
 
-	bool IsLivingPlayerEnemy( CDnPlayerActor* pEnemy, int nMyTeam )
+	// All-kill and Tournament: one fighter per side, everybody else watches from the edge
+	CPvPAllKillMode* GetDuelMode( CDNGameRoom* pRoom )
+	{
+		CPvPGameMode* pMode = pRoom->GetPvPGameMode();
+		return ( pMode && ( pMode->bIsAllKillMode() || pMode->bIsTournamentMode() ) ) ? static_cast<CPvPAllKillMode*>( pMode ) : NULL;
+	}
+
+	bool IsLivingPlayerEnemy( CDnPlayerActor* pEnemy, int nMyTeam, CPvPAllKillMode* pDuel )
 	{
 		return pEnemy && !pEnemy->IsDie() && !pEnemy->IsGhost() && !pEnemy->bIsObserver() &&
-			pEnemy->IsShow() && pEnemy->GetTeam() != nMyTeam;
+			pEnemy->IsShow() && pEnemy->GetTeam() != nMyTeam && ( !pDuel || pDuel->bIsActiveActor( pEnemy->GetActorHandle() ) );
+	}
+
+	CPvPOccupactionSystem* GetCaptureSystem( CDNGameRoom* pRoom )
+	{
+		CPvPGameMode* pMode = pRoom->GetPvPGameMode();
+		return ( pMode && pMode->bIsOccupationMode() ) ? pMode->GetOccupationSystem() : NULL;
+	}
+
+	CPvPOccupationPoint* FindCapturePoint( CDNGameRoom* pRoom, int nAreaID )
+	{
+		CPvPOccupactionSystem* pSystem = GetCaptureSystem( pRoom );
+		if( !pSystem || nAreaID <= 0 )
+			return NULL;
+		const std::list<CPvPOccupationPoint*>& listPoint = pSystem->GetOccupationPointList();
+		for( std::list<CPvPOccupationPoint*>::const_iterator it = listPoint.begin(); it != listPoint.end(); ++it )
+		{
+			if( *it && ( *it )->GetID() == nAreaID )
+				return *it;
+		}
+		return NULL;
 	}
 }
 
@@ -270,6 +323,13 @@ void CDnAIBotController::ResetPvPState( LOCAL_TIME LocalTime )
 	m_fSkillDelayTimer = 0.15f + PvPRand01() * 0.45f;
 	m_nBasicComboStep = 0;
 
+	// Skills are measured with the action set of the current body
+	if( m_PvPMemory.bWasTransformed != m_pActor->IsTransformMode() )
+	{
+		m_PvPMemory.bWasTransformed = m_pActor->IsTransformMode();
+		m_mapSkillProfiles.clear();
+	}
+
 	if( !m_PvPMemory.bStyleChosen )
 	{
 		// Aggressive, balanced or defensive
@@ -288,13 +348,14 @@ void CDnAIBotController::UpdatePvPMemory( float fDelta )
 	int nClose = 0;
 	const EtVector3 vMyPos = *m_pActor->GetPosition();
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	CPvPAllKillMode* pDuel = GetDuelMode( pRoom );
 	for( UINT i = 0; i < pRoom->GetUserCount(); ++i )
 	{
 		CDNUserSession* pSession = pRoom->GetUserData( i );
 		if( !pSession || !pSession->GetActorHandle() )
 			continue;
 		CDnPlayerActor* pEnemy = static_cast<CDnPlayerActor*>( pSession->GetActorHandle().GetPointer() );
-		if( IsLivingPlayerEnemy( pEnemy, m_pActor->GetTeam() ) && XZDist( vMyPos, *pEnemy->GetPosition() ) < 350.f )
+		if( IsLivingPlayerEnemy( pEnemy, m_pActor->GetTeam(), pDuel ) && XZDist( vMyPos, *pEnemy->GetPosition() ) < 350.f )
 			++nClose;
 	}
 	m_PvPMemory.fPressure = Irine::Modules::BotStrategyUtil::StepPvPPressure(
@@ -348,8 +409,8 @@ void CDnAIBotController::LogPvPMatch()
 	CDNUserSession* pSession = m_pActor->GetUserSession();
 	const float fWorst = CPvPRoomBoard::Get().GetWorstComboLoss( pRoom->GetRoomID(), m_pActor->GetUniqueID(), timeGetTime() );
 	g_Log.Log( LogType::_NORMAL, pSession->GetWorldSetID(), pSession->GetAccountDBID(), pSession->GetCharacterDBID(), pSession->GetSessionID(),
-		L"[AIBot] PvPResult Bot=%s Team=%d Damage=%d Dodges=%d Punishes=%d WorstComboTaken=%d%% Pause=%.2f\n",
-		m_pActor->GetName(), m_pActor->GetTeam(), (int)m_PvPMemory.nDamageDealt, m_PvPMemory.nDodges, m_PvPMemory.nPunishes,
+		L"[AIBot] PvPResult Bot=%s Team=%d Damage=%d Dodges=%d Punishes=%d Captures=%d WorstComboTaken=%d%% Pause=%.2f\n",
+		m_pActor->GetName(), m_pActor->GetTeam(), (int)m_PvPMemory.nDamageDealt, m_PvPMemory.nDodges, m_PvPMemory.nPunishes, m_PvPMemory.nCaptures,
 		(int)( fWorst * 100.f + 0.5f ), m_PvPMemory.fPauseScale );
 
 	// The first bot also reports the real players: how much the bots took from them in one combo
@@ -367,22 +428,25 @@ void CDnAIBotController::LogPvPMatch()
 void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 {
 	CPvPGameMode* pMode = m_pActor->GetGameRoom()->GetPvPGameMode();
-	const bool bCanFight = pMode && pMode->bIsPlaying() &&
+	CPvPAllKillMode* pDuel = GetDuelMode( m_pActor->GetGameRoom() );
+	const bool bMyTurn = !pDuel || ( pDuel->bIsActiveActor( m_pActor->GetActorHandle() ) && !m_pActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_230 ) );
+	const bool bCanFight = pMode && pMode->bIsPlaying() && bMyTurn &&
 		!m_pActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_070 ) &&
 		!m_pActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_071 );
 	if( !bCanFight )
 	{
-		// Countdown, end of a round, or locked by a state effect
+		// Countdown, end of a round, watching a duel, or locked by a state effect
+		EndPvPCapture( true );
 		if( m_eMoveState == MoveState_Moving )
 			SendStopPacket();
-		if( !pMode || !pMode->bIsPlaying() )
+		if( !pMode || !pMode->bIsPlaying() || !bMyTurn )
 			m_PvP.bActive = false;
 		// The base class flag marks the end of the match, not just of a round
 		if( pMode && pMode->CPvPGameMode::bIsFinishFlag() )
 			LogPvPMatch();
 		return;
 	}
-	if( !m_PvP.bActive )
+	if( !m_PvP.bActive || m_PvPMemory.bWasTransformed != m_pActor->IsTransformMode() )
 		ResetPvPState( LocalTime );
 
 	const float fReaction = (float)Irine::Modules::BotStrategyUtil::ResolvePvPTuning(
@@ -401,6 +465,7 @@ void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 	if( IsHelplessState( m_pActor ) )
 	{
 		CancelSprintPassiveIfActive( false );
+		EndPvPCapture( true );
 		if( m_eMoveState == MoveState_Moving )
 			m_eMoveState = MoveState_Stopped;
 		if( m_PvP.fDisabledSec <= 0.f )
@@ -429,6 +494,8 @@ void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 	}
 	if( !m_pActor->IsBattleMode() )
 		ToggleBattleState( true );
+	if( ContinuePvPCapture( fDelta, fReaction ) )
+		return;
 
 	// 3. Committed to a skill: only its own follow-ups are possible, exactly as for a player
 	if( m_pActor->IsProcessSkill() )
@@ -447,6 +514,8 @@ void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 	if( TryPvPEvade( LocalTime ) )
 		return;
 	if( m_pActor->IsAttack() )
+		return;
+	if( TryStartPvPCapture( LocalTime ) )
 		return;
 
 	// 5. Attack, heal or buff
@@ -470,6 +539,7 @@ void CDnAIBotController::UpdatePvPReads( float fDelta )
 		Irine::Modules::PlayerBotsModule::GetActiveConfig() );
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
 	const int nMyTeam = m_pActor->GetTeam();
+	CPvPAllKillMode* pDuel = GetDuelMode( pRoom );
 	std::set<DWORD> setAlive;
 
 	for( UINT i = 0; i < pRoom->GetUserCount(); ++i )
@@ -478,7 +548,7 @@ void CDnAIBotController::UpdatePvPReads( float fDelta )
 		if( !pSession || !pSession->GetActorHandle() )
 			continue;
 		CDnPlayerActor* pEnemy = static_cast<CDnPlayerActor*>( pSession->GetActorHandle().GetPointer() );
-		if( !IsLivingPlayerEnemy( pEnemy, nMyTeam ) )
+		if( !IsLivingPlayerEnemy( pEnemy, nMyTeam, pDuel ) )
 			continue;
 
 		setAlive.insert( pEnemy->GetUniqueID() );
@@ -706,6 +776,16 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 	const EtVector3 vMyPos = *m_pActor->GetPosition();
 	const int nMyTeam = m_pActor->GetTeam();
 	const DWORD dwNow = timeGetTime();
+	CPvPGameMode* pMode = pRoom->GetPvPGameMode();
+	CPvPAllKillMode* pDuel = GetDuelMode( pRoom );
+	CPvPCaptainMode* pCaptainMode = pMode->bIsCaptainMode() ? static_cast<CPvPCaptainMode*>( pMode ) : NULL;
+
+	m_PvP.bCaptain = pCaptainMode && pCaptainMode->bIsCaptain( m_pActor->GetActorHandle() );
+	m_PvP.bGhoul = pMode->bIsZombieMode() && m_pActor->IsTransformMode();
+	m_PvP.bKite = pMode->bIsZombieMode() && !m_PvP.bGhoul;
+	m_PvP.vFlee = EtVector3( 0.f, 0.f, 0.f );
+	m_PvP.nFleeFrom = 0;
+	m_PvP.fNearestEnemy = 100000.f;
 
 	ArenaScanResult res;
 	res.bHasAnyEnemy = true;	// Keeps the shared steering code from starting a travel sprint
@@ -716,6 +796,7 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 	std::vector<CDnPlayerActor*> vecAllies;
 	std::vector<CDnPlayerActor*> vecEnemies;
 	float fNearestAlly = FLT_MAX;
+	CDnPlayerActor* pMyCaptain = NULL;
 	m_PvP.hAlly.Identity();
 	for( UINT i = 0; i < pRoom->GetUserCount(); ++i )
 	{
@@ -723,15 +804,25 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 		if( !pSession || !pSession->GetActorHandle() )
 			continue;
 		CDnPlayerActor* pPlayer = static_cast<CDnPlayerActor*>( pSession->GetActorHandle().GetPointer() );
-		if( IsLivingPlayerEnemy( pPlayer, nMyTeam ) )
+		if( IsLivingPlayerEnemy( pPlayer, nMyTeam, pDuel ) )
 		{
 			vecEnemies.push_back( pPlayer );
+			const float fEnemyDist = XZDist( vMyPos, *pPlayer->GetPosition() );
+			if( fEnemyDist < m_PvP.fNearestEnemy )
+				m_PvP.fNearestEnemy = fEnemyDist;
+			if( m_PvP.bKite && fEnemyDist < 320.f )
+			{
+				m_PvP.vFlee += FlatDir( *pPlayer->GetPosition(), vMyPos ) * ( 1.1f - fEnemyDist / 320.f );
+				++m_PvP.nFleeFrom;
+			}
 			continue;
 		}
-		if( pPlayer->GetTeam() != nMyTeam || pPlayer->IsDie() )
+		if( pPlayer->GetTeam() != nMyTeam || pPlayer->IsDie() || ( pDuel && pPlayer != m_pActor ) )
 			continue;
 
 		vecAllies.push_back( pPlayer );
+		if( pCaptainMode && pPlayer != m_pActor && pCaptainMode->bIsCaptain( pPlayer->GetActorHandle() ) )
+			pMyCaptain = pPlayer;
 		if( !pSession->bIsAIBot() && !res.hHumanLeader )
 			res.hHumanLeader = pPlayer->GetActorHandle();
 		const float fRatio = HpRatio( pPlayer );
@@ -748,6 +839,22 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 			fNearestAlly = fDist;
 			m_PvP.hAlly = pPlayer->GetActorHandle();
 		}
+	}
+
+	// Every third bot stays around its captain
+	const bool bGuard = pMyCaptain && ( m_nBotSlotIndex % 3 ) == 0;
+	if( bGuard )
+		m_PvP.hAlly = pMyCaptain->GetActorHandle();
+
+	ChoosePvPGoal();
+	DWORD dwCapturingUID = 0;
+	if( CPvPOccupationPoint* pPoint = FindCapturePoint( pRoom, m_PvP.nGoalArea ) )
+	{
+		PvPCommon::OccupationStateInfo info;
+		memset( &info, 0, sizeof( info ) );
+		pPoint->GetPointState( info );
+		if( info.nOccupationState & PvPCommon::OccupationState::Try )
+			dwCapturingUID = info.nTryUniqueID;
 	}
 
 	DnActorHandle hBest;
@@ -772,6 +879,14 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 			fScore -= 900.f;
 		if( IsHelplessState( pEnemy ) )
 			fScore += 120.f;
+		if( pCaptainMode && pCaptainMode->bIsCaptain( hEnemy ) )
+			fScore += 240.f;
+		if( bGuard )
+			fScore -= XZDist( vEnemyPos, *pMyCaptain->GetPosition() ) * 0.35f;
+		if( m_PvP.nGoalArea > 0 && XZDist( vEnemyPos, m_PvP.vGoal ) < 420.f )
+			fScore += 150.f;
+		if( dwCapturingUID != 0 && dwCapturingUID == pEnemy->GetUniqueID() )
+			fScore += 450.f;
 
 		// Spread out over the enemy team
 		fScore -= 130.f * (float)CPvPRoomBoard::Get().CountOtherClaims( pRoom->GetRoomID(), m_pActor->GetUniqueID(), pEnemy->GetUniqueID(), dwNow );
@@ -792,7 +907,7 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 			if( vecAllies[k] == m_pActor || XZDist( vEnemyPos, *vecAllies[k]->GetPosition() ) > 350.f )
 				continue;
 			if( AngleDeg( FlatDir( EtVector3( 0.f, 0.f, 0.f ), pEnemy->GetMatEx()->m_vZAxis ), FlatDir( vEnemyPos, *vecAllies[k]->GetPosition() ) ) < 50.f )
-				fScore += 90.f + ( 1.f - HpRatio( vecAllies[k] ) ) * 160.f;
+				fScore += ( 90.f + ( 1.f - HpRatio( vecAllies[k] ) ) * 160.f ) * ( ( vecAllies[k] == pMyCaptain ) ? 2.f : 1.f );
 		}
 
 		if( fScore > fBest )
@@ -838,7 +953,11 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 	m_hTargetActor = hBest;
 	m_LastScan = res;
 	m_PvP.bHoldOuter = false;
-	if( hBest )
+	// A distant opponent is not worth leaving the capture point for, unless it is shooting at this bot
+	m_PvP.bIgnoreTarget = m_PvP.nGoalArea > 0 && hBest && XZDist( vMyPos, *hBest->GetPosition() ) > 420.f &&
+		XZDist( *hBest->GetPosition(), m_PvP.vGoal ) > 420.f &&
+		!( hBest == m_PvP.hLastAttacker && dwNow - m_PvP.dwLastAttackedTick < 2500 );
+	if( hBest && !m_PvP.bIgnoreTarget )
 	{
 		const int nBefore = CPvPRoomBoard::Get().Claim( pRoom->GetRoomID(), m_pActor->GetUniqueID(), hBest->GetUniqueID(), dwNow );
 		m_PvP.bHoldOuter = nBefore >= MAX_ATTACKERS_PER_HUMAN && hBest->IsPlayerActor() &&
@@ -853,6 +972,170 @@ void CDnAIBotController::ScanPvPArena( LOCAL_TIME LocalTime )
 			L"[AIBot] PvPTarget Bot=%s Team=%d Target=%s Dist=%.1f LOS=%d\n",
 			m_pActor->GetName(), nMyTeam, hBest->GetName(), XZDist( vMyPos, *hBest->GetPosition() ), res.bTargetHasLOS ? 1 : 0 );
 	}
+}
+
+// Occupation mode: which point to take or to defend. Points nobody else looks after come first.
+void CDnAIBotController::ChoosePvPGoal()
+{
+	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	CPvPOccupactionSystem* pSystem = GetCaptureSystem( pRoom );
+	const int nOldGoal = m_PvP.nGoalArea;
+	m_PvP.nGoalArea = 0;
+	m_PvP.bGoalCapture = false;
+	if( !pSystem )
+		return;
+
+	const int nMyTeam = m_pActor->GetTeam();
+	const DWORD dwMyUID = m_pActor->GetUniqueID();
+	const DWORD dwNow = timeGetTime();
+	const EtVector3 vMyPos = *m_pActor->GetPosition();
+	const std::list<CPvPOccupationPoint*>& listPoint = pSystem->GetOccupationPointList();
+	float fBest = -FLT_MAX;
+	for( std::list<CPvPOccupationPoint*>::const_iterator it = listPoint.begin(); it != listPoint.end(); ++it )
+	{
+		if( !*it )
+			continue;
+		PvPCommon::OccupationStateInfo info;
+		memset( &info, 0, sizeof( info ) );
+		( *it )->GetPointState( info );
+		const bool bTry = ( info.nOccupationState & PvPCommon::OccupationState::Try ) != 0;
+		const bool bOurs = ( ( info.nOccupationState & PvPCommon::OccupationState::Own ) && info.nOwnedTemID == nMyTeam ) ||
+			( ( info.nOccupationState & PvPCommon::OccupationState::MoveWait ) && info.nMoveWaitTeamID == nMyTeam );
+
+		float fScore = 1000.f - XZDist( vMyPos, ( *it )->GetCenter() ) * 0.35f;
+		if( bTry && info.nTryTeamID != nMyTeam )
+			fScore += 300.f;	// Stop them
+		else if( !bOurs )
+			fScore += 450.f;
+		if( bTry && info.nTryTeamID == nMyTeam )
+			fScore += ( info.nTryUniqueID == dwMyUID ) ? 2000.f : -350.f;
+		if( info.nAreaID == nOldGoal )
+			fScore += 120.f;
+		fScore -= 300.f * (float)CPvPRoomBoard::Get().CountOtherGoals( pRoom->GetRoomID(), dwMyUID, ( (DWORD)nMyTeam << 16 ) ^ (DWORD)info.nAreaID, dwNow );
+		if( fScore > fBest )
+		{
+			fBest = fScore;
+			m_PvP.nGoalArea = info.nAreaID;
+			m_PvP.vGoal = ( *it )->GetCenter();
+			m_PvP.bGoalCapture = !bOurs && !bTry;
+		}
+	}
+	if( m_PvP.nGoalArea > 0 )
+		CPvPRoomBoard::Get().NoteGoal( pRoom->GetRoomID(), dwMyUID, ( (DWORD)nMyTeam << 16 ) ^ (DWORD)m_PvP.nGoalArea, dwNow );
+}
+
+// Starts taking the point, the same request a player sends by clicking the flag.
+bool CDnAIBotController::TryStartPvPCapture( LOCAL_TIME LocalTime )
+{
+	if( !m_PvP.bGoalCapture || m_PvP.fEvadeTimer > 0.f || m_PvP.fNearestEnemy < 320.f || !( m_pActor->IsStay() || m_pActor->IsMove() ) )
+		return false;
+	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	CPvPOccupationPoint* pPoint = FindCapturePoint( pRoom, m_PvP.nGoalArea );
+	EtVector3 vPos = *m_pActor->GetPosition();
+	if( !pPoint || !pPoint->CheckInside( vPos ) )
+		return false;
+	PvPCommon::OccupationStateInfo info;
+	memset( &info, 0, sizeof( info ) );
+	pPoint->GetPointState( info );
+	if( info.nOccupationState & PvPCommon::OccupationState::CantTryMask )
+		return false;	// Somebody was faster
+
+	if( m_eMoveState == MoveState_Moving )
+		SendStopPacket();
+	if( !GetCaptureSystem( pRoom )->OnTryAcquirePoint( m_pActor->GetActorHandle(), m_PvP.nGoalArea, LocalTime ) )
+		return false;
+	m_PvP.nCaptureArea = m_PvP.nGoalArea;
+	m_PvP.fCaptureDangerSec = 0.f;
+	FacePosition( m_PvP.vGoal );
+	if( m_pActor->GetElementIndex( CAPTURE_ACTION ) != -1 )
+	{
+		m_pActor->CmdAction( CAPTURE_ACTION, 0, 3.f );
+		SendActionPacket( CAPTURE_ACTION, 0, 3.f, false );
+	}
+	return true;
+}
+
+// True while the bot keeps standing at the point
+bool CDnAIBotController::ContinuePvPCapture( float fDelta, float fReactionSec )
+{
+	if( m_PvP.nCaptureArea <= 0 )
+		return false;
+	CPvPOccupationPoint* pPoint = FindCapturePoint( m_pActor->GetGameRoom(), m_PvP.nCaptureArea );
+	PvPCommon::OccupationStateInfo info;
+	memset( &info, 0, sizeof( info ) );
+	if( pPoint )
+		pPoint->GetPointState( info );
+	if( !( info.nOccupationState & PvPCommon::OccupationState::Try ) || info.nTryUniqueID != m_pActor->GetUniqueID() )
+	{
+		// Taken, or interrupted by a hit
+		if( ( info.nOccupationState & PvPCommon::OccupationState::Own ) && info.nOwnedTemID == m_pActor->GetTeam() )
+			++m_PvPMemory.nCaptures;
+		EndPvPCapture( false );
+		return false;
+	}
+
+	// Let go in time to defend: an enemy walks up, or an attack was read
+	m_PvP.fCaptureDangerSec = ( m_PvP.fNearestEnemy < 230.f ) ? m_PvP.fCaptureDangerSec + fDelta : 0.f;
+	bool bLetGo = m_PvP.fCaptureDangerSec > fReactionSec;
+	for( std::map<DWORD, PvPEnemyRead>::const_iterator it = m_PvP.mapReads.begin(); !bLetGo && it != m_PvP.mapReads.end(); ++it )
+		bLetGo = it->second.Threat.bBotCurrentlyInDanger && it->second.bWillDodge && it->second.fSeenSec >= it->second.fReactSec;
+	if( bLetGo )
+		EndPvPCapture( true );
+	return !bLetGo;
+}
+
+void CDnAIBotController::EndPvPCapture( bool bCancel )
+{
+	if( m_PvP.nCaptureArea <= 0 )
+		return;
+	m_PvP.nCaptureArea = 0;
+	m_PvP.fCaptureDangerSec = 0.f;
+	m_PvP.bGoalCapture = false;	// The next look around decides again
+	CPvPOccupactionSystem* pSystem = GetCaptureSystem( m_pActor->GetGameRoom() );
+	if( bCancel && pSystem )
+		pSystem->OnCancelAcquirePoint( m_pActor->GetActorHandle() );
+	const char* szAction = m_pActor->GetCurrentAction();
+	if( szAction && strcmp( szAction, CAPTURE_ACTION ) == 0 )
+	{
+		m_pActor->CmdAction( "Stand", 0, 3.f );
+		SendActionPacket( "Stand", 0, 3.f, false );
+	}
+}
+
+// Walks to the point, or waits next to one that is already held
+bool CDnAIBotController::SteerToPvPGoal( float fDelta, bool& bOutWantsToMove )
+{
+	if( m_PvP.nGoalArea <= 0 )
+		return false;
+	SteerToward( m_PvP.vGoal, m_PvP.bGoalCapture ? 35.f : 180.f, fDelta, bOutWantsToMove );
+	return true;
+}
+
+// Nobody to fight yet: keep moving and keep away from the others instead of standing in a crowd
+void CDnAIBotController::WanderPvP( LOCAL_TIME LocalTime, float fDelta, bool& bOutWantsToMove )
+{
+	const EtVector3 vMyPos = *m_pActor->GetPosition();
+	m_PvP.fWanderTimer -= fDelta;
+	if( m_PvP.fWanderTimer <= 0.f )
+	{
+		m_PvP.fWanderTimer = 2.0f + PvPRand01() * 2.5f;
+		m_PvP.vWander = vMyPos;
+		EtVector3 vBase = RotateFlatDeg( EtVector3( 0.f, 0.f, 1.f ), PvPRand01() * 360.f );
+		if( m_PvP.hAlly && XZDist( vMyPos, *m_PvP.hAlly->GetPosition() ) < 350.f )
+			vBase = RotateFlatDeg( FlatDir( *m_PvP.hAlly->GetPosition(), vMyPos ), ( PvPRand01() - 0.5f ) * 120.f );
+		for( int nTry = 0; nTry < 5; ++nTry )
+		{
+			static const float s_fTurn[5] = { 0.f, 70.f, -70.f, 140.f, -140.f };
+			const EtVector3 vTry = RotateFlatDeg( vBase, s_fTurn[nTry] );
+			PathObstacle obstacle;
+			if( !ProbePathObstacle( vMyPos, EtVector2( vTry.x, vTry.z ), 220.f, true, LocalTime, obstacle ) )
+			{
+				m_PvP.vWander = vMyPos + vTry * ( 220.f + PvPRand01() * 330.f );
+				break;
+			}
+		}
+	}
+	SteerToward( m_PvP.vWander, 40.f, fDelta, bOutWantsToMove );
 }
 
 // Reacts to the soonest attack this bot has noticed: walk out of it, jump, tumble or use an escape skill.
@@ -1021,7 +1304,7 @@ bool CDnAIBotController::UpdatePvPDecision( LOCAL_TIME LocalTime )
 		}
 	}
 
-	if( fCenterDist == FLT_MAX )
+	if( fCenterDist == FLT_MAX || m_PvP.bIgnoreTarget )
 		return false;
 	// Out of reach for now: invulnerable or in the invulnerable part of a dodge
 	if( IsProtected( m_hTargetActor.GetPointer() ) || !m_hTargetActor->CDnActorState::IsHittable() )
@@ -1060,7 +1343,7 @@ bool CDnAIBotController::UpdatePvPDecision( LOCAL_TIME LocalTime )
 	if( bActed && eOpp == PvPOpp_Punish )
 		++m_PvPMemory.nPunishes;
 	if( bActed && eOpp == PvPOpp_Neutral )
-		m_PvP.fNeutralTimer = ( 0.25f + fReaction * ( 0.8f + PvPRand01() * 1.6f ) ) * m_PvPMemory.fPauseScale;
+		m_PvP.fNeutralTimer = ( 0.25f + fReaction * ( 0.8f + PvPRand01() * 1.6f ) ) * m_PvPMemory.fPauseScale * ( m_PvP.bGhoul ? 0.6f : 1.f );
 	return bActed;
 }
 
@@ -1090,6 +1373,8 @@ bool CDnAIBotController::TryCastPvPSkill( PvPOpportunity eOpp, const PvPEnemyRea
 		if( !hSkill || !IsOffensiveActiveSkill( hSkill.GetPointer() ) || hSkill->CanExecute() != CDnSkill::UsingResult::Success )
 			continue;
 		CDnSkill* pSkill = hSkill.GetPointer();
+		if( pSkill->GetClassID() == GHOUL_EXPLODE_SKILL && m_LastScan.fMyHpRatio > 0.25f )
+			continue;
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange && !prof.bIsDebuffOrArmorBreak )
 			continue;
@@ -1192,11 +1477,13 @@ void CDnAIBotController::UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, 
 	const EtVector3 vMyPos = *m_pActor->GetPosition();
 	if( !m_hTargetActor || m_hTargetActor->IsDie() )
 	{
+		if( SteerToPvPGoal( fDelta, bOutWantsToMove ) )
+			return;
 		// Everybody is down or waiting to revive: stay with the team
-		if( m_PvP.hAlly && !m_PvP.hAlly->IsDie() )
+		if( m_PvP.hAlly && !m_PvP.hAlly->IsDie() && !m_PvP.bKite )
 			SteerToward( *m_PvP.hAlly->GetPosition(), 220.f, fDelta, bOutWantsToMove );
-		else if( m_eMoveState == MoveState_Moving )
-			SendStopPacket();
+		else
+			WanderPvP( LocalTime, fDelta, bOutWantsToMove );
 		return;
 	}
 
@@ -1206,6 +1493,8 @@ void CDnAIBotController::UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, 
 		SteerToward( m_PvP.vEvadeDest, 20.f, fDelta, bOutWantsToMove, true, &vTargetPos );
 		return;
 	}
+	if( m_PvP.bIgnoreTarget && SteerToPvPGoal( fDelta, bOutWantsToMove ) )
+		return;
 
 	const PvPEnemyRead* pRead = FindPvPRead( m_hTargetActor );
 	const PvPOpportunity eOpp = GetPvPOpportunity( pRead );
@@ -1218,6 +1507,26 @@ void CDnAIBotController::UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, 
 	const bool bOpening = !bStandOff && ( eOpp == PvPOpp_Combo || eOpp == PvPOpp_Punish );
 	float fDesired = GetDesiredCombatRange( fTargetRadius, GetActorEffectiveRadius( m_pActor ) ) + fTargetRadius;
 
+	// A human surrounded by ghouls runs, and only turns around once there is room again
+	if( m_PvP.nFleeFrom >= 2 || ( m_PvP.nFleeFrom == 1 && !bOpening && ( bRanged || m_PvP.fNeutralTimer > 0.f ) && m_PvP.fNearestEnemy < 170.f ) )
+	{
+		const EtVector3 vAway = FlatDir( EtVector3( 0.f, 0.f, 0.f ), m_PvP.vFlee );
+		EtVector3 vRun = vAway;
+		for( int nTry = 0; nTry < 5; ++nTry )
+		{
+			static const float s_fTurn[5] = { 0.f, 55.f, -55.f, 100.f, -100.f };
+			const EtVector3 vTry = RotateFlatDeg( vAway, s_fTurn[nTry] * m_fStrafeSign );
+			PathObstacle obstacle;
+			if( !ProbePathObstacle( vMyPos, EtVector2( vTry.x, vTry.z ), 220.f, true, LocalTime, obstacle ) )
+			{
+				vRun = vTry;
+				break;
+			}
+		}
+		SteerToward( vMyPos + vRun * 260.f, 20.f, fDelta, bOutWantsToMove );
+		return;
+	}
+
 	if( !m_LastScan.bTargetHasLOS )
 	{
 		SteerToward( vTargetPos, 90.f + fTargetRadius, fDelta, bOutWantsToMove, false, &vTargetPos );
@@ -1226,7 +1535,7 @@ void CDnAIBotController::UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, 
 
 	// Badly hurt: fall back towards the team while the target is not open to attack
 	const float fTargetHp = HpRatio( m_hTargetActor.GetPointer() );
-	const bool bRetreat = m_LastScan.fMyHpRatio < 0.25f && fTargetHp > m_LastScan.fMyHpRatio + 0.10f && !bOpening && fDist < 550.f;
+	const bool bRetreat = !m_PvP.bGhoul && m_LastScan.fMyHpRatio < ( m_PvP.bCaptain ? 0.50f : 0.25f ) && fTargetHp > m_LastScan.fMyHpRatio + 0.10f && !bOpening && fDist < 550.f;
 	if( bRetreat && m_PvP.hAlly && !m_PvP.hAlly->IsDie() && XZDist( vMyPos, *m_PvP.hAlly->GetPosition() ) > 260.f )
 	{
 		SteerToward( *m_PvP.hAlly->GetPosition(), 200.f, fDelta, bOutWantsToMove, true, &vTargetPos );

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Irine {
 namespace Modules {
@@ -63,6 +64,22 @@ enum PvPBotDifficultyEnum : int
     PVP_BOT_NORMAL = 1,
     PVP_BOT_HARD   = 2,
 };
+
+// Arena modes that bots can play. Same numbers as PvPCommon::GameMode (checked in DnPvPBotStartGate.cpp).
+enum PvPBotModeEnum : int
+{
+    PVP_BOT_MODE_RESPAWN      = 0,
+    PVP_BOT_MODE_ROUND        = 1,
+    PVP_BOT_MODE_CAPTAIN      = 2,
+    PVP_BOT_MODE_FREE_FOR_ALL = 3,
+    PVP_BOT_MODE_GHOUL        = 11,
+    PVP_BOT_MODE_OCCUPATION   = 13,
+    PVP_BOT_MODE_ALL_KILL     = 14,
+    PVP_BOT_MODE_TOURNAMENT   = 16,
+};
+
+// Largest arena room bots can fill
+constexpr int PVP_BOT_MAX_ROOM_USERS = 16;
 
 struct PlayerBotsConfig
 {
@@ -166,8 +183,16 @@ struct PlayerBotsConfig
     bool allowBotChatCommands     = true;
     bool enableTacticalCallouts   = true;
 
-    // [PvP] - bots that fill short-handed player-made Round / Respawn rooms
+    // [PvP] - bots that fill short-handed player-made arena rooms
     bool enablePvPBots            = true;
+    bool pvpModeRound             = true;
+    bool pvpModeRespawn           = true;
+    bool pvpModeFreeForAll        = true;
+    bool pvpModeCaptain           = true;
+    bool pvpModeOccupation        = true;
+    bool pvpModeAllKill           = true;
+    bool pvpModeGhoul             = true;
+    bool pvpModeTournament        = true;
     int  pvpDifficulty            = PVP_BOT_NORMAL;
     int  pvpReactionMs            = -1; // -1 = take the value from pvpDifficulty
     int  pvpDodgeChancePercent    = -1;
@@ -218,7 +243,8 @@ struct BotSurvivalRules
 // Room snapshot used to decide whether a short-handed PvP room may start with bots
 struct PvPBotStartRequest
 {
-    bool isSupportedMode   = false; // Round or Respawn
+    bool isSupportedMode   = false; // Bots can play this mode and it is switched on
+    bool fillByTotal       = false; // Teams are set during the match: only the total number of players matters
     bool isOrdinaryRoom    = false; // Not an event / guild war / cross-world / ladder room
     bool isWaiting         = false; // Room has not started yet
     bool normalStartAllowed = false; // The original start condition already passes
@@ -247,8 +273,17 @@ namespace BotStrategyUtil
 
     // PvP rooms
     bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept;
-    // Bots needed per team so both teams reach maxUser / 2 (0 when a team is already full)
-    void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, int& outBotsA, int& outBotsB) noexcept;
+    // True for an arena mode that bots can play and that is not switched off in the .ini
+    bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept;
+    // Free-for-all, Ghoul and Tournament rooms have no fixed teams
+    bool IsPvPTotalFillMode(int gameMode) noexcept;
+    // Bracket slots in the order they should be given out, so that the first entries meet as late as possible.
+    // Holds 0..entries-1 once each; slotCount is the bracket size (4, 8 or 16).
+    std::vector<int> MakePvPBracketOrder(int slotCount, int entries);
+    // Bots needed per team so both teams reach maxUser / 2 (0 when a team is already full).
+    // Rooms without fixed teams also seat players as A or B until the match sets the teams itself.
+    // There the bots fill the room up to maxUser, however the players are split.
+    void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, bool fillByTotal, int& outBotsA, int& outBotsB) noexcept;
     PvPBotTuning ResolvePvPTuning(const PlayerBotsConfig& cfg) noexcept;
     // One reaction delay. roll01 adds human spread; the result never drops below PVP_MIN_REACTION_MS.
     int ComputePvPReactionMs(int reactionMs, float roll01, float scale) noexcept;

@@ -271,8 +271,9 @@ void CPvPOccupationPoint::_SendOccupationPointState()
 void CPvPOccupationPoint::_OnOccupyArea()
 {
 	CDNUserSession* pGameSession = m_pGameRoom->GetUserSession(m_nOccupantUniqueID);
-	if( !pGameSession ) 
+	if( !pGameSession || pGameSession->bIsAIBot() )
 		return;
+	const bool bMission = !m_pGameRoom->bIsPvPBotRoom();	// Bot matches never advance missions
 
 	CPvPGameMode * pGameMode = m_pGameRoom->GetPvPGameMode();
 	if( !pGameMode )
@@ -285,12 +286,14 @@ void CPvPOccupationPoint::_OnOccupyArea()
 			if (m_nOccupantTeamID == 0)		// Capture
 			{
 				pGameSession->IncCommonVariableData(CommonVariable::Type::PvPOccupation_OccupyArea);
-				pGameSession->GetEventSystem()->OnEvent(EventSystem::OnOccupyArea);
+				if( bMission )
+					pGameSession->GetEventSystem()->OnEvent(EventSystem::OnOccupyArea);
 			}
 			else	// Conquest
 			{
 				pGameSession->IncCommonVariableData(CommonVariable::Type::PvPOccupation_StealArea);
-				pGameSession->GetEventSystem()->OnEvent(EventSystem::OnStealArea);
+				if( bMission )
+					pGameSession->GetEventSystem()->OnEvent(EventSystem::OnStealArea);
 			}
 		}
 		break;

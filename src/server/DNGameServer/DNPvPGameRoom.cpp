@@ -383,7 +383,7 @@ void CDNPvPGameRoom::OnLeaveUser( const UINT uiSessionID )
 			DnActorHandle hActor = pStruct->pSession ? pStruct->pSession->GetActorHandle() : CDnActor::Identity();
 			if( hActor && hActor->GetTeam() == PvPCommon::Team::Observer )
 				bQuery = false;
-			if( bIsPvPBotRoom() )		// Bot matches are never recorded
+			if( pStruct->pSession && pStruct->pSession->bIsAIBot() )		// AI bots have no character in the DB
 				bQuery = false;
 			IScoreSystem* pScoreSystem = m_pPvPGameMode->GetScoreSystem();
 			if( bQuery && pScoreSystem )
@@ -458,7 +458,7 @@ bool CDNPvPGameRoom::bIsPvPBotRoom()
 {
 #ifdef IRINE_MOD_PLAYER_BOTS
 	// Only the village start gate of the Player-Bots module clears the start condition bit.
-	// Judge by that marker alone, so the match stays unrewarded even if this server's config differs.
+	// Judge by that marker alone, so the match gives no EXP or items even if this server's config differs.
 	if( !m_pPvPGameMode || m_bIsLadderRoom || m_nEventRoomIndex > 0 || bIsGuildWarSystem() )
 		return false;
 #if defined( PRE_WORLDCOMBINE_PVP )

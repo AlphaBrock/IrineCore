@@ -16,6 +16,9 @@ public:
 	int GetID() { return m_OccupationInfo.nAreaID; }
 	bool CheckInside(EtVector3 &Position);
 	void GetPointState(PvPCommon::OccupationStateInfo &Info);
+#if defined( IRINE_MOD_PLAYER_BOTS )
+	const EtVector3 & GetCenter() const { return m_OBB.Center; }
+#endif
 
 	bool TryAcquirePoint(DnActorHandle hActor, LOCAL_TIME LocalTime);
 	bool CancelAcquirePoint(DnActorHandle hActor);

@@ -367,14 +367,61 @@ int ComputeRaidFillBots(int realPlayers, int minParty, int maxParty, const Playe
     return (realPlayers + bots >= minParty) ? bots : 0;
 }
 
+bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept
+{
+    switch (gameMode)
+    {
+    case PVP_BOT_MODE_RESPAWN:      return cfg.pvpModeRespawn;
+    case PVP_BOT_MODE_ROUND:        return cfg.pvpModeRound;
+    case PVP_BOT_MODE_CAPTAIN:      return cfg.pvpModeCaptain;
+    case PVP_BOT_MODE_FREE_FOR_ALL: return cfg.pvpModeFreeForAll;
+    case PVP_BOT_MODE_GHOUL:        return cfg.pvpModeGhoul;
+    case PVP_BOT_MODE_OCCUPATION:   return cfg.pvpModeOccupation;
+    case PVP_BOT_MODE_ALL_KILL:     return cfg.pvpModeAllKill;
+    case PVP_BOT_MODE_TOURNAMENT:   return cfg.pvpModeTournament;
+    }
+    return false;
+}
+
+bool IsPvPTotalFillMode(int gameMode) noexcept
+{
+    return gameMode == PVP_BOT_MODE_FREE_FOR_ALL || gameMode == PVP_BOT_MODE_GHOUL || gameMode == PVP_BOT_MODE_TOURNAMENT;
+}
+
+std::vector<int> MakePvPBracketOrder(int slotCount, int entries)
+{
+    // 0; 0 1; 0 2 1 3; 0 4 2 6 1 5 3 7; ... keeps neighbours in opposite halves of the bracket
+    std::vector<int> order(1, 0);
+    while (static_cast<int>(order.size()) < slotCount)
+    {
+        const size_t half = order.size();
+        for (size_t i = 0; i < half; ++i)
+            order[i] *= 2;
+        for (size_t i = 0; i < half; ++i)
+            order.push_back(order[i] + 1);
+    }
+
+    if (entries < 0)
+        entries = 0;
+    if (entries < static_cast<int>(order.size()))
+        order.resize(entries);
+
+    // The match list has no room for empty slots, so close the gaps
+    std::vector<int> packed(order.size(), 0);
+    for (size_t i = 0; i < order.size(); ++i)
+        for (size_t j = 0; j < order.size(); ++j)
+            packed[i] += (order[j] < order[i]) ? 1 : 0;
+    return packed;
+}
+
 bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept
 {
     if (!cfg.enabled || !cfg.enablePvPBots)
         return false;
     if (!req.isSupportedMode || !req.isOrdinaryRoom || !req.isWaiting || req.normalStartAllowed)
         return false;
-    // 1v1 up to 4v4
-    if (req.maxUser < 2 || req.maxUser > 8 || (req.maxUser % 2) != 0)
+    // 1v1 up to 8v8
+    if (req.maxUser < 2 || req.maxUser > PVP_BOT_MAX_ROOM_USERS || (req.maxUser % 2) != 0)
         return false;
     // Everyone who takes part must be ready, exactly as in a normal start
     if (req.notReadyPlayers > 0)
@@ -382,12 +429,22 @@ bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfi
 
     const int perTeam = req.maxUser / 2;
     const int real = req.readyTeamA + req.readyTeamB;
-    return real >= 1 && real < req.maxUser && req.readyTeamA <= perTeam && req.readyTeamB <= perTeam;
+    if (real < 1 || real >= req.maxUser)
+        return false;
+    return req.fillByTotal || (req.readyTeamA <= perTeam && req.readyTeamB <= perTeam);
 }
 
-void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, int& outBotsA, int& outBotsB) noexcept
+void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, bool fillByTotal, int& outBotsA, int& outBotsB) noexcept
 {
-    const int perTeam = ClampInt(maxUser, 0, 8) / 2;
+    if (fillByTotal)
+    {
+        outBotsA = outBotsB = 0;
+        for (int left = ClampInt(maxUser, 0, PVP_BOT_MAX_ROOM_USERS) - realTeamA - realTeamB; left > 0; --left)
+            ++((realTeamA + outBotsA <= realTeamB + outBotsB) ? outBotsA : outBotsB);
+        return;
+    }
+
+    const int perTeam = ClampInt(maxUser, 0, PVP_BOT_MAX_ROOM_USERS) / 2;
     outBotsA = ClampInt(perTeam - realTeamA, 0, perTeam);
     outBotsB = ClampInt(perTeam - realTeamB, 0, perTeam);
 }
@@ -709,6 +766,14 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
 
     // [PvP]
     m_config.enablePvPBots          = (ReadIniInt(L"PvP", L"EnablePvPBots", 1, path) != 0);
+    m_config.pvpModeRound           = (ReadIniInt(L"PvP", L"ModeRound", 1, path) != 0);
+    m_config.pvpModeRespawn         = (ReadIniInt(L"PvP", L"ModeRespawn", 1, path) != 0);
+    m_config.pvpModeFreeForAll      = (ReadIniInt(L"PvP", L"ModeFreeForAll", 1, path) != 0);
+    m_config.pvpModeCaptain         = (ReadIniInt(L"PvP", L"ModeCaptain", 1, path) != 0);
+    m_config.pvpModeOccupation      = (ReadIniInt(L"PvP", L"ModeOccupation", 1, path) != 0);
+    m_config.pvpModeAllKill         = (ReadIniInt(L"PvP", L"ModeAllKill", 1, path) != 0);
+    m_config.pvpModeGhoul           = (ReadIniInt(L"PvP", L"ModeGhoul", 1, path) != 0);
+    m_config.pvpModeTournament      = (ReadIniInt(L"PvP", L"ModeTournament", 1, path) != 0);
     m_config.pvpDifficulty          = ClampInt(ReadIniSignedInt(L"PvP", L"Difficulty", PVP_BOT_NORMAL, path), PVP_BOT_EASY, PVP_BOT_HARD);
     m_config.pvpReactionMs          = ClampInt(ReadIniSignedInt(L"PvP", L"ReactionMs", -1, path), -1, 2000);
     m_config.pvpDodgeChancePercent  = ClampInt(ReadIniSignedInt(L"PvP", L"DodgeChancePercent", -1, path), -1, 100);
