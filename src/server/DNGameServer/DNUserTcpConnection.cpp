@@ -51,18 +51,19 @@ void CDNTcpConnection::TcpConnected(char * pData, int iLen)
 			}
 			else
 			{
-				if (pSession->TCPConnected(this))
+				// Set the owner first: once TCPConnected() publishes this connection, another thread may kick the session.
+				if (SetSession(pSession))
 				{
-					if (SetSession(pSession))
+					if (pSession->TCPConnected(this))
 					{
 						m_bAttachVerify = true;
 						return;
 					}
-					else
-						g_Log.Log(LogType::_ERROR, L"Connect|Session Attached Already\n");
+					m_pSession = NULL;
+					g_Log.Log(LogType::_ERROR, L"Connect|RUDP Connect Notyet\n");
 				}
 				else
-					g_Log.Log(LogType::_ERROR, L"Connect|RUDP Connect Notyet\n");
+					g_Log.Log(LogType::_ERROR, L"Connect|Session Attached Already\n");
 			}
 #else
 			if (pSession->GetTcpConnection() != NULL)	

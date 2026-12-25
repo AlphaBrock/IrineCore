@@ -497,7 +497,8 @@ void CDNIocpManager::OnDisconnected(CSocketContext *pSocketContext)
 				CDNTcpConnection * pCon = (CDNTcpConnection*)pSocketContext->GetParam();
 				if (pCon == NULL) return;
 
-				if (pCon->IsAttachedToSession())
+				// A session owns the connection from TcpConnected() on, before SetAttachSession(), and frees it in FinalUser().
+				if (pCon->GetUserSession() != NULL)
 				{
 					std::wstring wstrDetachReason;
 					pSocketContext->GetDetachReason(wstrDetachReason);
@@ -648,10 +649,12 @@ void CDNIocpManager::OnReceive(CSocketContext *pSocketContext, DWORD dwBytesTran
 			else
 			{
 				g_Log.Log(LogType::_ERROR, L"TcpConnect Err" );
-				if( pTcpCon->GetUserSession() && pTcpCon->GetUserSession()->GetTcpConnection() == pTcpCon )
-					pTcpCon->GetUserSession()->SetTcpConnection(NULL);
 				pSocketContext->SetDetachReason(L"TcpConnect Err");
 				DelSocket(pSocketContext);
+
+				// Already handed to a session: attach it, so the room sees IN_DISCONNECT and frees it once.
+				if (pTcpCon->GetAttachVerify())
+					pTcpCon->SetAttachSession();
 			}
 		}
 	}
