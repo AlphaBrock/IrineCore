@@ -226,9 +226,15 @@ void CDNMissionTask::OnRecvMessage(int nThreadID, int nMainCmd, int nSubCmd, cha
 			if (pWorldDB){
 				nRet = pWorldDB->QueryModDailyWeeklyMissionDetail(pUpdate->biCharacterDBID, pUpdate->cDailyMissionType, pUpdate->cMissionIndex, pUpdate->Mission, pUpdate->nMissionScore);
 				if (nRet != ERROR_NONE){
-					g_Log.Log(LogType::_ERROR, pUpdate->cWorldSetID, pUpdate->nAccountDBID, pUpdate->biCharacterDBID, 0, L"[CDBID:%lld] [QUERY_MODDAILYWEEKLYMISSION:%d] Query Error Ret:%d\r\n", pUpdate->biCharacterDBID, pUpdate->cWorldSetID, nRet);
+					g_Log.Log(LogType::_ERROR, pUpdate->cWorldSetID, pUpdate->nAccountDBID, pUpdate->biCharacterDBID, 0,
+						L"[CDBID:%I64d] [QUERY_MODDAILYWEEKLYMISSION:%d] Query Error Ret:%d Type:%d Index:%d MissionID:%d Counter:%d Achieve:%d Score:%d\r\n",
+						pUpdate->biCharacterDBID, static_cast<int>(pUpdate->cWorldSetID), nRet,
+						static_cast<int>(pUpdate->cDailyMissionType), static_cast<int>(pUpdate->cMissionIndex),
+						pUpdate->Mission.nMissionID, pUpdate->Mission.nCounter,
+						pUpdate->Mission.bAchieve ? 1 : 0, pUpdate->nMissionScore);
 
-					m_pConnection->QueryResultError(pUpdate->nAccountDBID, nRet, nMainCmd, nSubCmd);	// DB returned some error value, so just disconnect
+					if (nRet != 103157)
+						m_pConnection->QueryResultError(pUpdate->nAccountDBID, nRet, nMainCmd, nSubCmd);	// DB returned some error value, so just disconnect
 				}
 			}
 			else{

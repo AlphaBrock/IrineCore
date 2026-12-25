@@ -7749,6 +7749,13 @@ int CDNSQLWorld::QueryModDailyWeeklyMissionDetail(INT64 biCharacterDBID, char cD
 		CheckRetCode( RetCode, L"SQLExecute" );
 	}
 
+	if (iSQLResult != ERROR_NONE)
+	{
+		g_Log.Log(LogType::_ERROR, 0, 0, biCharacterDBID, 0,
+			L"[QueryModDailyWeeklyMissionDetail] Ret:%d Query:%s Score:%d\r\n",
+			iSQLResult, m_wszQuery, nMissionScore);
+	}
+
 	return iSQLResult;
 }
 
