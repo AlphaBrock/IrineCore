@@ -111,10 +111,11 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             }
 
             // PvP bots: config template, start rule, team filling, difficulty and fairness
-            check(cfg.enablePvPBots && cfg.pvpDifficulty == PVP_BOT_NORMAL && cfg.pvpReactionMs == -1 &&
+            check(cfg.enablePvPBots && cfg.pvpModeGuildWar && cfg.pvpModeRacing &&
+                  cfg.pvpDifficulty == PVP_BOT_NORMAL && cfg.pvpReactionMs == -1 &&
                   cfg.pvpDodgeChancePercent == -1 && cfg.pvpPunishChancePercent == -1 && cfg.pvpBotDamagePercent == -1 &&
                   cfg.pvpComboMaxHpPercent == -1 && cfg.pvpComboMaxSkills == -1 && !cfg.strictPlayerMatch,
-                  "Player-Bots [PvP] config loaded (Normal difficulty, no overrides)");
+                  "Player-Bots [PvP] config loaded (Normal difficulty, Guild War & Racing enabled, no overrides)");
             {
                 PvPBotStartRequest solo;
                 solo.isSupportedMode = solo.isOrdinaryRoom = solo.isWaiting = true;
@@ -196,18 +197,51 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 check(sizesOk, "PvP bots: rooms from 2 to 16 players start alone and are filled completely");
 
                 const int modes[] = { PVP_BOT_MODE_RESPAWN, PVP_BOT_MODE_ROUND, PVP_BOT_MODE_CAPTAIN, PVP_BOT_MODE_FREE_FOR_ALL,
-                                      PVP_BOT_MODE_GHOUL, PVP_BOT_MODE_OCCUPATION, PVP_BOT_MODE_ALL_KILL, PVP_BOT_MODE_TOURNAMENT };
+                                      PVP_BOT_MODE_GHOUL, PVP_BOT_MODE_GUILD_WAR, PVP_BOT_MODE_OCCUPATION, PVP_BOT_MODE_ALL_KILL,
+                                      PVP_BOT_MODE_RACING, PVP_BOT_MODE_TOURNAMENT };
                 bool modesOk = true;
                 for (int mode : modes)
                     modesOk = modesOk && BotStrategyUtil::IsPvPBotModeEnabled(mode, cfg);
-                const int otherModes[] = { 6, 7, 12, 15, 17 };     // Defense, survival, guild war, racing, combo exercise
+                const int otherModes[] = { 6, 7, 17 };     // Defense, survival, combo exercise
                 for (int mode : otherModes)
                     modesOk = modesOk && !BotStrategyUtil::IsPvPBotModeEnabled(mode, cfg);
                 PlayerBotsConfig noGhoul = cfg;
                 noGhoul.pvpModeGhoul = false;
+                noGhoul.pvpModeGuildWar = false;
+                noGhoul.pvpModeRacing = false;
                 modesOk = modesOk && !BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_GHOUL, noGhoul) &&
+                          !BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_GUILD_WAR, noGhoul) &&
+                          !BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_RACING, noGhoul) &&
                           BotStrategyUtil::IsPvPBotModeEnabled(PVP_BOT_MODE_CAPTAIN, noGhoul);
-                check(modesOk, "PvP bots: eight arena modes are supported and can be switched off one by one");
+                check(modesOk, "PvP bots: ten arena modes (including Guild War and Racing) are supported and toggled individually");
+
+                // Guild War (32-player 16v16) and Racing (8-player total-fill) start & fill rules
+                PvPBotStartRequest gw = solo;
+                gw.maxUser = 32;
+                gw.maxAllowedUsers = BotStrategyUtil::GetPvPBotMaxRoomUsers(PVP_BOT_MODE_GUILD_WAR);
+                bool gwOk = BotStrategyUtil::GetPvPBotMaxRoomUsers(PVP_BOT_MODE_GUILD_WAR) == 32 &&
+                            BotStrategyUtil::GetPvPBotMaxRoomUsers(PVP_BOT_MODE_RESPAWN) == 16 &&
+                            !BotStrategyUtil::IsPvPTotalFillMode(PVP_BOT_MODE_GUILD_WAR) &&
+                            BotStrategyUtil::ShouldStartPvPWithBots(gw, cfg);
+                gw.maxUser = 34;
+                gw.maxAllowedUsers = 48;
+                gwOk = gwOk && !BotStrategyUtil::ShouldStartPvPWithBots(gw, cfg);
+                BotStrategyUtil::ComputePvPFillCounts(32, 1, 0, false, botsA, botsB);
+                gwOk = gwOk && botsA == 15 && botsB == 16;
+                BotStrategyUtil::ComputePvPFillCounts(32, 5, 3, false, botsA, botsB);
+                gwOk = gwOk && botsA == 11 && botsB == 13;
+                check(gwOk, "PvP bots: 32-player Guild War starts short-handed and fills both 16-player teams");
+
+                PvPBotStartRequest race = solo;
+                race.fillByTotal = BotStrategyUtil::IsPvPTotalFillMode(PVP_BOT_MODE_RACING);
+                race.maxUser = 8;
+                race.maxAllowedUsers = BotStrategyUtil::GetPvPBotMaxRoomUsers(PVP_BOT_MODE_RACING);
+                bool raceOk = race.fillByTotal && BotStrategyUtil::ShouldStartPvPWithBots(race, cfg);
+                race.readyTeamA = 8;
+                raceOk = raceOk && !BotStrategyUtil::ShouldStartPvPWithBots(race, cfg);
+                BotStrategyUtil::ComputePvPFillCounts(8, 1, 0, true, botsA, botsB);
+                raceOk = raceOk && (1 + botsA + botsB == 8);
+                check(raceOk, "PvP bots: 8-player Racing starts solo and fills all remaining seats");
 
                 // Bracket: 1v1 pairs are (0,1), (2,3), ... and halves meet in the final
                 const std::vector<int> bracket = BotStrategyUtil::MakePvPBracketOrder(8, 8);

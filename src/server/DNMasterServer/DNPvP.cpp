@@ -1009,7 +1009,8 @@ short CDNPvP::StartPvP( CDNVillageConnection* pVillageCon, const VIMAPVP_START* 
 	{
 		if ( IsMode( PvPCommon::GameMode::PvP_GuildWar ) == true )
 		{
-			if (_CheckReadyGuildWarMaster() == false)
+			if ( (pPacket->sCSPVP_START.unCheck & PvPCommon::Check::CheckStartConditionTable) &&
+				 _CheckReadyGuildWarMaster() == false )
 				return ERROR_PVP_STARTPVP_FAIL_READYMASTER;
 		}
 		if (!bIsCaptain(pPacket->uiAccountDBID))

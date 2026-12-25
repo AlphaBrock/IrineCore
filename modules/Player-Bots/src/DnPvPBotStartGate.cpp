@@ -18,8 +18,9 @@ namespace Modules {
 
 static_assert(PVP_BOT_MODE_RESPAWN == PvPCommon::GameMode::PvP_Respawn && PVP_BOT_MODE_ROUND == PvPCommon::GameMode::PvP_Round &&
               PVP_BOT_MODE_CAPTAIN == PvPCommon::GameMode::PvP_Captain && PVP_BOT_MODE_FREE_FOR_ALL == PvPCommon::GameMode::PvP_IndividualRespawn &&
-              PVP_BOT_MODE_GHOUL == PvPCommon::GameMode::PvP_Zombie_Survival && PVP_BOT_MODE_OCCUPATION == PvPCommon::GameMode::PvP_Occupation &&
-              PVP_BOT_MODE_ALL_KILL == PvPCommon::GameMode::PvP_AllKill && PVP_BOT_MODE_TOURNAMENT == PvPCommon::GameMode::PvP_Tournament,
+              PVP_BOT_MODE_GHOUL == PvPCommon::GameMode::PvP_Zombie_Survival && PVP_BOT_MODE_GUILD_WAR == PvPCommon::GameMode::PvP_GuildWar &&
+              PVP_BOT_MODE_OCCUPATION == PvPCommon::GameMode::PvP_Occupation && PVP_BOT_MODE_ALL_KILL == PvPCommon::GameMode::PvP_AllKill &&
+              PVP_BOT_MODE_RACING == PvPCommon::GameMode::PvP_Racing && PVP_BOT_MODE_TOURNAMENT == PvPCommon::GameMode::PvP_Tournament,
               "PvPBotModeEnum must match PvPCommon::GameMode");
 
 bool ShouldStartPvPRoomWithBots(unsigned int uiAccountDBID)
@@ -57,7 +58,11 @@ bool ShouldStartPvPRoomWithBots(unsigned int uiAccountDBID)
         req.normalStartAllowed = uiReadyA + uiReadyB >= pStartTable->uiMinTeamPlayerNum * 2;
     else
         req.normalStartAllowed = pStartTable->Check(uiReadyA, uiReadyB, pRoom->bIsRandomTeam()) == ERROR_NONE;
+    // Player-made Guild War also requires both teams to have a ready captain for a normal start.
+    if (nGameMode == PVP_BOT_MODE_GUILD_WAR && (uiReadyA == 0 || uiReadyB == 0))
+        req.normalStartAllowed = false;
     req.maxUser = static_cast<int>(pRoom->GetMaxUser());
+    req.maxAllowedUsers = BotStrategyUtil::GetPvPBotMaxRoomUsers(nGameMode);
     req.readyTeamA = static_cast<int>(uiReadyA);
     req.readyTeamB = static_cast<int>(uiReadyB);
     req.notReadyPlayers = static_cast<int>(uiNotReady);

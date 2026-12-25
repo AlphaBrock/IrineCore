@@ -675,7 +675,11 @@ void CDNUserItem::LoadUserData(TASelectCharacter *pData)
 
 void CDNUserItem::RemoveInstantItemData( bool bSend )
 {
-	CDNDBConnection* pDBCon = m_pSession->GetDBConnection();
+	bool bSkipDB = false;
+#if defined(_GAMESERVER)
+	bSkipDB = (m_pSession && m_pSession->bIsAIBot());
+#endif
+	CDNDBConnection* pDBCon = bSkipDB ? NULL : m_pSession->GetDBConnection();
 
 	// Equipment window
 	for( UINT i=0 ; i<_countof(m_Equip) ; ++i )
@@ -684,7 +688,7 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 			continue;
 		if( g_pDataManager->bIsInstantItem( m_Equip[i].nItemID ) == true )
 		{
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Equip[i].nSerial, m_Equip[i].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Equip[i].nSerial, m_Equip[i].wCount, true );
 			_PopEquipSlot( i, m_Equip[i].wCount, bSend );
 		}
 	}
@@ -696,7 +700,7 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 			continue;
 		if( g_pDataManager->bIsInstantItem( m_Inventory[i].nItemID ) == true )
 		{
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Inventory[i].nSerial, m_Inventory[i].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Inventory[i].nSerial, m_Inventory[i].wCount, true );
 			_PopInventorySlotItem( i, m_Inventory[i].wCount );
 			m_pSession->SendRefreshInven( i, &m_Inventory[i] );
 		}
@@ -709,7 +713,7 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 			continue;
 		if( g_pDataManager->bIsInstantItem( m_QuestInventory[i].nItemID ) == true )
 		{
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_QuestInventory[i].nSerial, m_QuestInventory[i].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_QuestInventory[i].nSerial, m_QuestInventory[i].wCount, true );
 			_PopQuestInventorySlot( i, m_QuestInventory[i].wCount );
 			m_pSession->SendRefreshQuestInven( i, m_QuestInventory[i] );
 		}
@@ -722,7 +726,7 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 			continue;
 		if( g_pDataManager->bIsInstantItem( m_Glyph[i].nItemID ) == true )
 		{
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Glyph[i].nSerial, m_Glyph[i].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Glyph[i].nSerial, m_Glyph[i].wCount, true );
 			_PopGlyphSlot( i, m_Glyph[i].wCount, bSend );
 		}
 	}
@@ -734,7 +738,7 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 			continue;
 		if( g_pDataManager->bIsInstantItem( m_Talisman[i].nItemID ) == true )
 		{
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Talisman[i].nSerial, m_Talisman[i].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_Talisman[i].nSerial, m_Talisman[i].wCount, true );
 			_PopTalismanSlot( i, m_Talisman[i].wCount, bSend );
 		}
 	}
@@ -747,16 +751,16 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 		{
 			if( m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nSerial);
 				_PopVehicleEquipSlot( Vehicle::Slot::Saddle, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].wCount, bSend );
 			}
 			if( m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nSerial);
 				_PopVehicleEquipSlot( Vehicle::Slot::Hair, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].wCount, bSend );
 			}
 
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, true );
 			_PopVehicleEquipSlot( Vehicle::Slot::Body, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, bSend );
 		}
 	}
@@ -767,16 +771,16 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 		{
 			if( m_PetEquip.Vehicle[Pet::Slot::Accessory1].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment(m_pSession, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Accessory1].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment(m_pSession, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Accessory1].nSerial);
 				_PopVehicleEquipSlot( Pet::Slot::Accessory1, m_PetEquip.Vehicle[Pet::Slot::Accessory1].wCount, bSend );
 			}
 			if( m_PetEquip.Vehicle[Pet::Slot::Accessory2].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment(m_pSession, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Accessory2].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment(m_pSession, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Accessory2].nSerial);
 				_PopVehicleEquipSlot( Pet::Slot::Accessory2, m_PetEquip.Vehicle[Pet::Slot::Accessory2].wCount, bSend );
 			}
 
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Body].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_PetEquip.Vehicle[Pet::Slot::Body].nSerial, m_PetEquip.Vehicle[Pet::Slot::Body].wCount, true );
 			_PopPetEquipSlot( Pet::Slot::Body, m_PetEquip.Vehicle[Pet::Slot::Body].wCount, bSend );
 		}
 	}
@@ -784,7 +788,11 @@ void CDNUserItem::RemoveInstantItemData( bool bSend )
 
 void CDNUserItem::RemoveInstantVehicleItemData( bool bSend )
 {
-	CDNDBConnection* pDBCon = m_pSession->GetDBConnection();
+	bool bSkipDB = false;
+#if defined(_GAMESERVER)
+	bSkipDB = (m_pSession && m_pSession->bIsAIBot());
+#endif
+	CDNDBConnection* pDBCon = bSkipDB ? NULL : m_pSession->GetDBConnection();
 
 	TMapVehicle Temp = m_MapVehicleInventory;
 
@@ -795,14 +803,14 @@ void CDNUserItem::RemoveInstantVehicleItemData( bool bSend )
 
 		if( (*itor).second.Vehicle[Vehicle::Slot::Saddle].nItemID > 0 )
 		{
-			pDBCon->QueryDelPetEquipment(m_pSession, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Saddle].nSerial);
+			if( pDBCon ) pDBCon->QueryDelPetEquipment(m_pSession, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Saddle].nSerial);
 		}
 		if( (*itor).second.Vehicle[Vehicle::Slot::Hair].nItemID > 0 )
 		{
-			pDBCon->QueryDelPetEquipment(m_pSession, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Hair].nSerial);
+			if( pDBCon ) pDBCon->QueryDelPetEquipment(m_pSession, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Hair].nSerial);
 		}
 
-		pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Body].wCount, true );
+		if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, (*itor).second.Vehicle[Vehicle::Slot::Body].nSerial, (*itor).second.Vehicle[Vehicle::Slot::Body].wCount, true );
 		_PopVehicleInventoryBySerial((*itor).second.Vehicle[Vehicle::Slot::Body].nSerial );
 		
 		// Refresh
@@ -813,14 +821,18 @@ void CDNUserItem::RemoveInstantVehicleItemData( bool bSend )
 
 		if( m_nVehicleInventoryTotalCount > 0 )
 			--m_nVehicleInventoryTotalCount;
-		else
+		else if( !bSkipDB )
 			_ASSERT(0);
 	}
 }
 
 void CDNUserItem::RemoveInstantEquipVehicleData( bool bSend )
 {
-	CDNDBConnection* pDBCon = m_pSession->GetDBConnection();
+	bool bSkipDB = false;
+#if defined(_GAMESERVER)
+	bSkipDB = (m_pSession && m_pSession->bIsAIBot());
+#endif
+	CDNDBConnection* pDBCon = bSkipDB ? NULL : m_pSession->GetDBConnection();
 
 	if( m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nItemID > 0 )
 	{
@@ -828,16 +840,16 @@ void CDNUserItem::RemoveInstantEquipVehicleData( bool bSend )
 		{
 			if( m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].nSerial);
 				_PopVehicleEquipSlot( Vehicle::Slot::Saddle, m_VehicleEquip.Vehicle[Vehicle::Slot::Saddle].wCount, bSend );
 			}
 			if( m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nItemID > 0 )
 			{
-				pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nSerial);
+				if( pDBCon ) pDBCon->QueryDelPetEquipment( m_pSession, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].nSerial);
 				_PopVehicleEquipSlot( Vehicle::Slot::Hair, m_VehicleEquip.Vehicle[Vehicle::Slot::Hair].wCount, bSend );
 			}
 
-			pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, true );
+			if( pDBCon ) pDBCon->QueryUseItem( m_pSession, DBDNWorldDef::UseItem::Use, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].nSerial, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, true );
 			_PopVehicleEquipSlot( Vehicle::Slot::Body, m_VehicleEquip.Vehicle[Vehicle::Slot::Body].wCount, bSend );
 		}
 	}
@@ -6038,17 +6050,24 @@ int CDNUserItem::_FromVehicleBodyToVehicleInven(const CSMoveCashItem *pMove)
 		NewVehicle = *pVehicleInven;
 	}
 
-	if ((m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID > 0) && (nInvenItemID > 0)){
-		m_pSession->GetDBConnection()->QuerySwitchItemLocation(m_pSession, DBDNWorldDef::ItemLocation::Equip, 
-			Vehicle::Common::VehicleEquipBody, biDestInvenSerial, DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].nSerial);
-	}
-	else if (m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID > 0){	// Dismount
-		m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, m_VehicleEquip.Vehicle[nSrcBodyIndex].nSerial, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID, 
-			DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].wCount, false, 0, false);
-	}
-	else if (nInvenItemID > 0){		// Summon mount
-		m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, biDestInvenSerial, 0, nInvenItemID, 
-			DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, wInvenCount, false, 0, false);
+	bool bSkipDB = false;
+#if defined(_GAMESERVER)
+	bSkipDB = (m_pSession && m_pSession->bIsAIBot());
+#endif
+	if (!bSkipDB)
+	{
+		if ((m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID > 0) && (nInvenItemID > 0)){
+			m_pSession->GetDBConnection()->QuerySwitchItemLocation(m_pSession, DBDNWorldDef::ItemLocation::Equip, 
+				Vehicle::Common::VehicleEquipBody, biDestInvenSerial, DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].nSerial);
+		}
+		else if (m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID > 0){	// Dismount
+			m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, m_VehicleEquip.Vehicle[nSrcBodyIndex].nSerial, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].nItemID, 
+				DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nSrcBodyIndex].wCount, false, 0, false);
+		}
+		else if (nInvenItemID > 0){		// Summon mount
+			m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, biDestInvenSerial, 0, nInvenItemID, 
+				DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, wInvenCount, false, 0, false);
+		}
 	}
 
 	TVehicle Equip = m_VehicleEquip;
@@ -6087,17 +6106,24 @@ int CDNUserItem::_FromVehicleInvenToVehicleBody(const CSMoveCashItem *pMove)
 	const TVehicle *pVehicleInven = GetVehicleInventory(biSrcInvenSerial);
 	if (!pVehicleInven) return ERROR_ITEM_INDEX_UNMATCH;
 
-	if ((pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID > 0) && (m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID > 0)){
-		m_pSession->GetDBConnection()->QuerySwitchItemLocation(m_pSession, DBDNWorldDef::ItemLocation::VehicleInventory, 
-			0, m_VehicleEquip.Vehicle[nDestBodyIndex].nSerial, DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, pVehicleInven->Vehicle[Vehicle::Slot::Body].nSerial);
-	}
-	else if (pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID > 0){
-		m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, pVehicleInven->Vehicle[Vehicle::Slot::Body].nSerial, 0, pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID, 
-			DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, pVehicleInven->Vehicle[Vehicle::Slot::Body].wCount, false, 0, false);
-	}
-	else if (m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID > 0){
-		m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, m_VehicleEquip.Vehicle[nDestBodyIndex].nSerial, 0, m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID, 
-			DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nDestBodyIndex].wCount, false, 0, false);
+	bool bSkipDB = false;
+#if defined(_GAMESERVER)
+	bSkipDB = (m_pSession && m_pSession->bIsAIBot());
+#endif
+	if (!bSkipDB)
+	{
+		if ((pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID > 0) && (m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID > 0)){
+			m_pSession->GetDBConnection()->QuerySwitchItemLocation(m_pSession, DBDNWorldDef::ItemLocation::VehicleInventory, 
+				0, m_VehicleEquip.Vehicle[nDestBodyIndex].nSerial, DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, pVehicleInven->Vehicle[Vehicle::Slot::Body].nSerial);
+		}
+		else if (pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID > 0){
+			m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, pVehicleInven->Vehicle[Vehicle::Slot::Body].nSerial, 0, pVehicleInven->Vehicle[Vehicle::Slot::Body].nItemID, 
+				DBDNWorldDef::ItemLocation::Equip, Vehicle::Common::VehicleEquipBody, pVehicleInven->Vehicle[Vehicle::Slot::Body].wCount, false, 0, false);
+		}
+		else if (m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID > 0){
+			m_pSession->GetDBConnection()->QueryChangeItemLocation(m_pSession, m_VehicleEquip.Vehicle[nDestBodyIndex].nSerial, 0, m_VehicleEquip.Vehicle[nDestBodyIndex].nItemID, 
+				DBDNWorldDef::ItemLocation::VehicleInventory, 0, m_VehicleEquip.Vehicle[nDestBodyIndex].wCount, false, 0, false);
+		}
 	}
 
 	TVehicle NewVehicle = *pVehicleInven;
@@ -20566,9 +20592,29 @@ void CDNUserItem::CheckOneTypeCashWeapon(int nEquipIndex, bool bSend)
 void CDNUserItem::DBSendAddMaterializedItem(BYTE cItemSlotIndex, char cAddMaterializedItemCode, INT64 biFKey, const TItem &AddItem, INT64 biItemPrice, int nItemPeriod, INT64 biSenderCharacterDBID, 
 											BYTE cItemLocationCode, BYTE cPayMethodCode, bool bMerge, INT64 biMergeTargetItemSerial, TVehicle *pVehicleEquip/* = NULL*/)
 {
+#if defined(_GAMESERVER)
+	if (m_pSession && m_pSession->bIsAIBot())
+		return;
+#endif
 	m_pSession->GetDBConnection()->QueryAddMaterializedItem(m_pSession, cItemSlotIndex, cAddMaterializedItemCode, biFKey, AddItem, biItemPrice, biSenderCharacterDBID, 
 		cItemLocationCode, cPayMethodCode, bMerge, biMergeTargetItemSerial, pVehicleEquip);
 }
+
+#if defined(_GAMESERVER) && defined(IRINE_MOD_PLAYER_BOTS)
+INT64 CDNUserItem::GetFirstVehicleInventorySerial() const
+{
+	for (TMapVehicle::const_iterator iter = m_MapVehicleInventory.begin(); iter != m_MapVehicleInventory.end(); ++iter)
+	{
+		const TItem& body = iter->second.Vehicle[Vehicle::Slot::Body];
+		if (body.nItemID <= 0 || body.nSerial <= 0)
+			continue;
+		TItemData* pItemData = g_pDataManager ? g_pDataManager->GetItemData(body.nItemID) : NULL;
+		if (pItemData && pItemData->nType == ITEMTYPE_VEHICLE)
+			return body.nSerial;
+	}
+	return 0;
+}
+#endif
 
 #if defined(PRE_ADD_PCBANG_RENTAL_ITEM)
 bool CDNUserItem::IsHavePcCafeRentItem()

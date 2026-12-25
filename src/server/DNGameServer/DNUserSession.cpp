@@ -2497,6 +2497,7 @@ void CDNUserSession::PreInitializeUser(WCHAR * wszAccountName, UINT nAccountDBID
 	SetAccountName(wszAccountName);
 	m_nAccountDBID = nAccountDBID;
 	m_nSessionID = nSessionID;
+	m_nVehicleObjectID = nSessionID + 1;
 	m_biCharacterDBID = biCharacterDBID;
 	m_iTeam	= iTeam;
 	m_nWorldSetID = nWorldID;

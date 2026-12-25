@@ -73,13 +73,16 @@ enum PvPBotModeEnum : int
     PVP_BOT_MODE_CAPTAIN      = 2,
     PVP_BOT_MODE_FREE_FOR_ALL = 3,
     PVP_BOT_MODE_GHOUL        = 11,
+    PVP_BOT_MODE_GUILD_WAR    = 12,
     PVP_BOT_MODE_OCCUPATION   = 13,
     PVP_BOT_MODE_ALL_KILL     = 14,
+    PVP_BOT_MODE_RACING       = 15,
     PVP_BOT_MODE_TOURNAMENT   = 16,
 };
 
-// Largest arena room bots can fill
-constexpr int PVP_BOT_MAX_ROOM_USERS = 16;
+// Largest standard arena room and Guild War room bots can fill
+constexpr int PVP_BOT_MAX_ROOM_USERS      = 16;
+constexpr int PVP_BOT_GUILD_WAR_MAX_USERS = 32;
 
 struct PlayerBotsConfig
 {
@@ -190,8 +193,10 @@ struct PlayerBotsConfig
     bool pvpModeFreeForAll        = true;
     bool pvpModeCaptain           = true;
     bool pvpModeOccupation        = true;
+    bool pvpModeGuildWar          = true;
     bool pvpModeAllKill           = true;
     bool pvpModeGhoul             = true;
+    bool pvpModeRacing            = true;
     bool pvpModeTournament        = true;
     int  pvpDifficulty            = PVP_BOT_NORMAL;
     int  pvpReactionMs            = -1; // -1 = take the value from pvpDifficulty
@@ -245,10 +250,11 @@ struct PvPBotStartRequest
 {
     bool isSupportedMode   = false; // Bots can play this mode and it is switched on
     bool fillByTotal       = false; // Teams are set during the match: only the total number of players matters
-    bool isOrdinaryRoom    = false; // Not an event / guild war / cross-world / ladder room
+    bool isOrdinaryRoom    = false; // Not an event / system guild war / cross-world / ladder room
     bool isWaiting         = false; // Room has not started yet
     bool normalStartAllowed = false; // The original start condition already passes
     int  maxUser           = 0;
+    int  maxAllowedUsers   = PVP_BOT_MAX_ROOM_USERS; // Mode-specific upper bound (32 for Guild War, 16 otherwise)
     int  readyTeamA        = 0;
     int  readyTeamB        = 0;
     int  notReadyPlayers   = 0;
@@ -273,9 +279,11 @@ namespace BotStrategyUtil
 
     // PvP rooms
     bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfig& cfg) noexcept;
+    // Maximum room capacity bots can fill for the given mode (32 for Guild War, 16 for standard arena modes)
+    int GetPvPBotMaxRoomUsers(int gameMode) noexcept;
     // True for an arena mode that bots can play and that is not switched off in the .ini
     bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept;
-    // Free-for-all, Ghoul and Tournament rooms have no fixed teams
+    // Free-for-all, Ghoul, Racing and Tournament rooms have no fixed teams
     bool IsPvPTotalFillMode(int gameMode) noexcept;
     // Bracket slots in the order they should be given out, so that the first entries meet as late as possible.
     // Holds 0..entries-1 once each; slotCount is the bracket size (4, 8 or 16).

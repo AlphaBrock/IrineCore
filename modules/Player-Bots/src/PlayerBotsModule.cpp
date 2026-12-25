@@ -367,6 +367,11 @@ int ComputeRaidFillBots(int realPlayers, int minParty, int maxParty, const Playe
     return (realPlayers + bots >= minParty) ? bots : 0;
 }
 
+int GetPvPBotMaxRoomUsers(int gameMode) noexcept
+{
+    return (gameMode == PVP_BOT_MODE_GUILD_WAR) ? PVP_BOT_GUILD_WAR_MAX_USERS : PVP_BOT_MAX_ROOM_USERS;
+}
+
 bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept
 {
     switch (gameMode)
@@ -376,8 +381,10 @@ bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept
     case PVP_BOT_MODE_CAPTAIN:      return cfg.pvpModeCaptain;
     case PVP_BOT_MODE_FREE_FOR_ALL: return cfg.pvpModeFreeForAll;
     case PVP_BOT_MODE_GHOUL:        return cfg.pvpModeGhoul;
+    case PVP_BOT_MODE_GUILD_WAR:    return cfg.pvpModeGuildWar;
     case PVP_BOT_MODE_OCCUPATION:   return cfg.pvpModeOccupation;
     case PVP_BOT_MODE_ALL_KILL:     return cfg.pvpModeAllKill;
+    case PVP_BOT_MODE_RACING:       return cfg.pvpModeRacing;
     case PVP_BOT_MODE_TOURNAMENT:   return cfg.pvpModeTournament;
     }
     return false;
@@ -385,7 +392,8 @@ bool IsPvPBotModeEnabled(int gameMode, const PlayerBotsConfig& cfg) noexcept
 
 bool IsPvPTotalFillMode(int gameMode) noexcept
 {
-    return gameMode == PVP_BOT_MODE_FREE_FOR_ALL || gameMode == PVP_BOT_MODE_GHOUL || gameMode == PVP_BOT_MODE_TOURNAMENT;
+    return gameMode == PVP_BOT_MODE_FREE_FOR_ALL || gameMode == PVP_BOT_MODE_GHOUL ||
+           gameMode == PVP_BOT_MODE_RACING || gameMode == PVP_BOT_MODE_TOURNAMENT;
 }
 
 std::vector<int> MakePvPBracketOrder(int slotCount, int entries)
@@ -420,8 +428,9 @@ bool ShouldStartPvPWithBots(const PvPBotStartRequest& req, const PlayerBotsConfi
         return false;
     if (!req.isSupportedMode || !req.isOrdinaryRoom || !req.isWaiting || req.normalStartAllowed)
         return false;
-    // 1v1 up to 8v8
-    if (req.maxUser < 2 || req.maxUser > PVP_BOT_MAX_ROOM_USERS || (req.maxUser % 2) != 0)
+    const int maxAllowed = ClampInt(req.maxAllowedUsers, 2, PVP_BOT_GUILD_WAR_MAX_USERS);
+    // 1v1 up to 8v8 (or 16v16 for Guild War)
+    if (req.maxUser < 2 || req.maxUser > maxAllowed || (req.maxUser % 2) != 0)
         return false;
     // Everyone who takes part must be ready, exactly as in a normal start
     if (req.notReadyPlayers > 0)
@@ -439,12 +448,12 @@ void ComputePvPFillCounts(int maxUser, int realTeamA, int realTeamB, bool fillBy
     if (fillByTotal)
     {
         outBotsA = outBotsB = 0;
-        for (int left = ClampInt(maxUser, 0, PVP_BOT_MAX_ROOM_USERS) - realTeamA - realTeamB; left > 0; --left)
+        for (int left = ClampInt(maxUser, 0, PVP_BOT_GUILD_WAR_MAX_USERS) - realTeamA - realTeamB; left > 0; --left)
             ++((realTeamA + outBotsA <= realTeamB + outBotsB) ? outBotsA : outBotsB);
         return;
     }
 
-    const int perTeam = ClampInt(maxUser, 0, PVP_BOT_MAX_ROOM_USERS) / 2;
+    const int perTeam = ClampInt(maxUser, 0, PVP_BOT_GUILD_WAR_MAX_USERS) / 2;
     outBotsA = ClampInt(perTeam - realTeamA, 0, perTeam);
     outBotsB = ClampInt(perTeam - realTeamB, 0, perTeam);
 }
@@ -771,8 +780,10 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.pvpModeFreeForAll      = (ReadIniInt(L"PvP", L"ModeFreeForAll", 1, path) != 0);
     m_config.pvpModeCaptain         = (ReadIniInt(L"PvP", L"ModeCaptain", 1, path) != 0);
     m_config.pvpModeOccupation      = (ReadIniInt(L"PvP", L"ModeOccupation", 1, path) != 0);
+    m_config.pvpModeGuildWar        = (ReadIniInt(L"PvP", L"ModeGuildWar", 1, path) != 0);
     m_config.pvpModeAllKill         = (ReadIniInt(L"PvP", L"ModeAllKill", 1, path) != 0);
     m_config.pvpModeGhoul           = (ReadIniInt(L"PvP", L"ModeGhoul", 1, path) != 0);
+    m_config.pvpModeRacing          = (ReadIniInt(L"PvP", L"ModeRacing", 1, path) != 0);
     m_config.pvpModeTournament      = (ReadIniInt(L"PvP", L"ModeTournament", 1, path) != 0);
     m_config.pvpDifficulty          = ClampInt(ReadIniSignedInt(L"PvP", L"Difficulty", PVP_BOT_NORMAL, path), PVP_BOT_EASY, PVP_BOT_HARD);
     m_config.pvpReactionMs          = ClampInt(ReadIniSignedInt(L"PvP", L"ReactionMs", -1, path), -1, 2000);

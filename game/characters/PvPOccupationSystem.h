@@ -51,7 +51,9 @@ public:
 	UINT GetRespawnSec();
 
 #if defined( IRINE_MOD_PLAYER_BOTS )
+	int GetOccupationSystemState() const { return m_nOccupationSystemState; }
 	const std::list<CPvPOccupationPoint*> & GetOccupationPointList() const { return m_lOccupationPointList; }
+	const std::list<CPvPOccupationTeam*> & GetOccupationTeamList() const { return m_lOccupationTeamList; }
 #endif
 
 	//Exception

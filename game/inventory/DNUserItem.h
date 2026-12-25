@@ -898,6 +898,9 @@ public:
 	bool IsCompleteLimitlessItem();
 	int GetVehicleInventoryTotalCount(){ return m_nVehicleInventoryTotalCount; }
 	int GetVehicleInventoryItemCount(){ return static_cast<int>(m_MapVehicleInventory.size()); }
+#if defined(_GAMESERVER) && defined(IRINE_MOD_PLAYER_BOTS)
+	INT64 GetFirstVehicleInventorySerial() const;
+#endif
 
 	int GetCashInventoryTotalCount(){ return m_nCashInventoryTotalCount; }
 	int GetCashInventoryPage(){ return m_nCashInventoryPage; }

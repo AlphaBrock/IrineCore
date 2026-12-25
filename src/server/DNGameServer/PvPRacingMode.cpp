@@ -65,6 +65,9 @@ void CPvPRacingMode::SetRacingStart()
 
 void CPvPRacingMode::SetRacingEnd(UINT nSessionID)
 {
+	if( m_bEndRacing )
+		return;
+
 	CDNUserSession* pSession = GetGameRoom()->GetUserSession(nSessionID);
 	if( !pSession )
 		return;
@@ -73,6 +76,10 @@ void CPvPRacingMode::SetRacingEnd(UINT nSessionID)
 	if( !hActor )
 		return;
 	if( bIsPlayingUser( hActor ) == false )
+		return;
+	if( m_mEndTick.find( pSession->GetSessionID() ) != m_mEndTick.end() )
+		return;
+	if( m_nRacingIndex >= PvPCommon::Common::MaxPlayer )
 		return;
 
 	DWORD NowTick = timeGetTime();

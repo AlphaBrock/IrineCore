@@ -8,6 +8,7 @@
 #include <vector>
 
 class CDnPlayerActor;
+class CDnVehicleActor;
 class CDnSkill;
 class CDnMonsterActor;
 class CDnWorldProp;
@@ -321,6 +322,30 @@ private:
 		int nCaptureArea;		// Point this bot is taking at the moment
 		float fCaptureDangerSec;
 
+		// Guild War castle / shifter / siege navigation
+		bool bGuildWar;
+		int nGuildWarShifterPropID;
+		EtVector3 vGuildWarShifter;
+		float fShifterCooldown;
+		bool bGuildWarSiegeRoute;
+		EtVector3 vGuildWarBreach;
+
+		// Racing mode vehicle & track navigation
+		bool bRacingInit;
+		bool bRacingMoving;
+		bool bRacingFinished;
+		size_t nRaceWaypoint;
+		float fRaceLaneOffset;
+		float fRaceMountDelay;
+		float fRaceStartDelay;
+		float fRaceSyncTimer;
+		float fRaceJumpCooldown;
+		float fRaceStuckTimer;
+		float fRaceAvoidOffset;
+		float fRaceAvoidTimer;
+		EtVector3 vRaceStuckPos;
+		EtVector2 vRaceLastDir;
+
 		PvPState()
 			: bActive( false ), uSeed( 0 ), vEvadeDest( 0.f, 0.f, 0.f ), fEvadeTimer( 0.f ), fNeutralTimer( 0.f )
 			, fSupportTimer( 0.f ), fDisabledSec( 0.f ), bWillRecover( false ), dwLastAttackedTick( 0 )
@@ -329,6 +354,12 @@ private:
 			, vWander( 0.f, 0.f, 0.f ), fWanderTimer( 0.f ), fNearestEnemy( 100000.f )
 			, nGoalArea( 0 ), vGoal( 0.f, 0.f, 0.f ), bGoalCapture( false ), bIgnoreTarget( false )
 			, nCaptureArea( 0 ), fCaptureDangerSec( 0.f )
+			, bGuildWar( false ), nGuildWarShifterPropID( 0 ), vGuildWarShifter( 0.f, 0.f, 0.f )
+			, fShifterCooldown( 0.f ), bGuildWarSiegeRoute( false ), vGuildWarBreach( 0.f, 0.f, 0.f )
+			, bRacingInit( false ), bRacingMoving( false ), bRacingFinished( false ), nRaceWaypoint( 0 )
+			, fRaceLaneOffset( 0.f ), fRaceMountDelay( 0.f ), fRaceStartDelay( 0.f ), fRaceSyncTimer( 0.f )
+			, fRaceJumpCooldown( 0.f ), fRaceStuckTimer( 0.f ), fRaceAvoidOffset( 0.f ), fRaceAvoidTimer( 0.f )
+			, vRaceStuckPos( 0.f, 0.f, 0.f ), vRaceLastDir( 0.f, 1.f )
 		{}
 	};
 
@@ -353,12 +384,16 @@ private:
 		int nCaptures;
 		int nLastTransformSkinID;
 		int nLastMutationID;
+		bool bGuildWarSkillsReady;
+		float fGuildWarSkillTimer;
+		int nGuildWarCaptainSkillIdx;
 
 		PvPMemory()
 			: bStyleChosen( false ), fPauseScale( 1.f ), fExtraRange( 0.f ), fPressure( 0.f ), fPendingLoss( 0.f )
 			, nCastSkillID( 0 ), fCastTimer( 0.f ), fSinceHitSec( 99.f ), dwLastHitUID( 0 )
 			, bLogged( false ), nDamageDealt( 0 ), nDodges( 0 ), nPunishes( 0 )
 			, nCaptures( 0 ), nLastTransformSkinID( -1 ), nLastMutationID( -1 )
+			, bGuildWarSkillsReady( false ), fGuildWarSkillTimer( 0.f ), nGuildWarCaptainSkillIdx( 0 )
 		{}
 	};
 
@@ -552,6 +587,18 @@ private:
 	bool UpdatePvPDecision( LOCAL_TIME LocalTime );
 	bool TryCastPvPSkill( PvPOpportunity eOpp, const PvPEnemyRead* pRead, float fDistToTargetBox, float fVerticalDelta );
 	void UpdatePvPMovement( LOCAL_TIME LocalTime, float fDelta, bool& bOutWantsToMove );
+
+	// Guild War helpers (DnAIBotPvP.cpp)
+	void UpdateGuildWarCaptainSkills( float fDelta );
+	bool UpdateGuildWarWaitingPhase( LOCAL_TIME LocalTime, float fDelta );
+	bool TryOperateGuildWarShifter( LOCAL_TIME LocalTime, float fDelta, bool& bOutWantsToMove );
+
+	// Racing helpers (DnAIBotPvP.cpp)
+	void ProcessPvPRacing( LOCAL_TIME LocalTime, float fDelta );
+	bool TryMountRacingVehicle();
+	void SendVehicleMovePacket( CDnVehicleActor* pVehicle, const EtVector2& vDir2 );
+	void SendVehicleStopPacket( CDnVehicleActor* pVehicle, bool bResetStop = false );
+	void SendVehicleJumpPacket( CDnVehicleActor* pVehicle, const EtVector2& vDir2 );
 
 	void SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe = false, const EtVector3* pCombatFaceTarget = NULL );
 	bool BuildPath( const EtVector3& vStart, const EtVector3& vGoal );

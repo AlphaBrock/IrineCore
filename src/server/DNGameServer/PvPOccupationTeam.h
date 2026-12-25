@@ -34,6 +34,9 @@ public:
 	bool IsBoss(DnActorHandle hActor);
 	bool IsBossDie();
 	void SetBossHandle(DnActorHandle hBoss);
+#if defined( IRINE_MOD_PLAYER_BOTS )
+	DnActorHandle GetBossActor() const { return m_vhBossActor.empty() ? DnActorHandle() : m_vhBossActor[0]; }
+#endif
 
 	//Point
 	bool AcquirePoint(int nAreaID);

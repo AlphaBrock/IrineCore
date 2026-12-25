@@ -396,36 +396,54 @@ namespace AIBot
 		outTeamB.clear();
 
 		std::vector<const BotJobSpec*> pool;
-		for (size_t i = 0; i < _countof(g_BotJobSpecs); ++i)
-			pool.push_back(&g_BotJobSpecs[i]);
-		for (size_t i = pool.size(); i > 1; --i)
-		{
-			uSeed = uSeed * 1664525U + 1013904223U;
-			std::swap(pool[i - 1], pool[(uSeed >> 16) % i]);
-		}
+		auto refillPool = [&]() {
+			pool.clear();
+			for (size_t i = 0; i < _countof(g_BotJobSpecs); ++i)
+				pool.push_back(&g_BotJobSpecs[i]);
+			for (size_t i = pool.size(); i > 1; --i)
+			{
+				uSeed = uSeed * 1664525U + 1013904223U;
+				std::swap(pool[i - 1], pool[(uSeed >> 16) % i]);
+			}
+		};
+		refillPool();
 
+		const int nMaxHealersPerTeam = (nPerTeam <= 1) ? 0 : max(1, nPerTeam / 5);
 		std::set<BYTE> usedKeys;
 		auto pick = [&](std::vector<const BotJobSpec*>& team) -> bool {
-			bool bHasHealer = false;
+			int nHealers = 0;
 			for (size_t i = 0; i < team.size(); ++i)
-				bHasHealer = bHasHealer || team[i]->Role == RoleType::Healer;
-
-			// The second pass allows a repeated class (only six exist before the first job change)
-			for (int pass = 0; pass < 2; ++pass)
 			{
-				for (size_t i = 0; i < pool.size(); ++i)
+				if (team[i]->Role == RoleType::Healer)
+					++nHealers;
+			}
+
+			for (int attempt = 0; attempt < 2; ++attempt)
+			{
+				if (pool.empty())
 				{
-					const BotJobSpec* pSpec = pool[i];
-					const BYTE key = (nJobTier == 0) ? pSpec->cBaseClass : ((nJobTier == 1) ? pSpec->cFirstJob : pSpec->cSecondJob);
-					if (pass == 0 && usedKeys.count(key))
-						continue;
-					if (pSpec->Role == RoleType::Healer && (bHasHealer || nPerTeam <= 1))
-						continue;
-					usedKeys.insert(key);
-					team.push_back(pSpec);
-					pool.erase(pool.begin() + i);
-					return true;
+					usedKeys.clear();
+					refillPool();
 				}
+				// The second pass allows a repeated class (only six exist before the first job change)
+				for (int pass = 0; pass < 2; ++pass)
+				{
+					for (size_t i = 0; i < pool.size(); ++i)
+					{
+						const BotJobSpec* pSpec = pool[i];
+						const BYTE key = (nJobTier == 0) ? pSpec->cBaseClass : ((nJobTier == 1) ? pSpec->cFirstJob : pSpec->cSecondJob);
+						if (pass == 0 && usedKeys.count(key))
+							continue;
+						if (pSpec->Role == RoleType::Healer && nHealers >= nMaxHealersPerTeam)
+							continue;
+						usedKeys.insert(key);
+						team.push_back(pSpec);
+						pool.erase(pool.begin() + i);
+						return true;
+					}
+				}
+				// Remaining pool entries were all healers; refill once so 32-player Guild War never stops early
+				pool.clear();
 			}
 			return false;
 		};
@@ -2838,7 +2856,12 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 		return false;
 	const bool bFillByTotal = Irine::Modules::BotStrategyUtil::IsPvPTotalFillMode( (int)uiMode );
 
+	const bool bGuildWar = ( uiMode == PvPCommon::GameMode::PvP_GuildWar );
+	const bool bRacing = ( uiMode == PvPCommon::GameMode::PvP_Racing );
+
 	int nReal[2] = { 0, 0 };
+	bool usedMemberIdx[PARTYMAX] = { false };
+	bool teamHasCaptain[2] = { false, false };
 	CDNUserSession* pLeader = NULL;
 	for( DWORD i = 0; i < (DWORD)m_VecMember.size(); ++i )
 	{
@@ -2846,11 +2869,24 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 		if( !pSession || pSession->bIsGMTrace() )
 			continue;
 		if( pSession->GetTeam() == PvPCommon::Team::A )
+		{
 			++nReal[0];
+			if( pSession->GetPvPUserState() & PvPCommon::UserState::GuildWarCaptain )
+				teamHasCaptain[0] = true;
+		}
 		else if( pSession->GetTeam() == PvPCommon::Team::B )
+		{
 			++nReal[1];
+			if( pSession->GetPvPUserState() & PvPCommon::UserState::GuildWarCaptain )
+				teamHasCaptain[1] = true;
+		}
 		else
 			continue;	// Observer
+
+		const int nExistingIdx = pSession->GetPartyMemberIndex();
+		if( nExistingIdx >= 0 && nExistingIdx < PARTYMAX )
+			usedMemberIdx[nExistingIdx] = true;
+
 		if( !pLeader || pSession->GetCharacterDBID() == pPvPRoom->GetRoomMasterCharacterDBID() )
 			pLeader = pSession;
 	}
@@ -2863,6 +2899,13 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 	if( nWanted[0] + nWanted[1] <= 0 )
 		return false;
 
+	// Racing places every non-observer participant on Team A (pvp_racemode only has a Team A start area).
+	if( bRacing )
+	{
+		nWanted[0] += nWanted[1];
+		nWanted[1] = 0;
+	}
+
 	const Irine::Modules::PlayerBotsConfig buildCfg = Irine::Modules::BotStrategyUtil::MakePvPBuildConfig( activeCfg );
 	AIBot::HumanBuildProfile profile;
 	AIBot::AnalyzeHumanBuildProfile( pLeader, profile );
@@ -2873,12 +2916,27 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 	// Without fixed teams there is nobody to heal, just like 1v1
 	AIBot::SelectPvPSpecs( nWanted[0], nWanted[1], bFillByTotal ? 1 : nMaxUser / 2, nJobTier, timeGetTime() ^ ( GetRoomID() * 2654435761U ), vecSpecs[0], vecSpecs[1] );
 
+	auto allocFreeSlot = [&]( int nLo, int nHi, int nFallback ) -> int {
+		for( int idx = nLo; idx < nHi && idx < PARTYMAX; ++idx )
+		{
+			if( !usedMemberIdx[idx] )
+			{
+				usedMemberIdx[idx] = true;
+				return idx;
+			}
+		}
+		return nFallback;
+	};
+
+	// Stride 5 keeps nBotSID + 1 (vehicle actor ID) and nBotSID + 2 (unride destroy ID) strictly disjoint
+	// across up to 51 bots per room, covering 32-player Guild War and Racing mounts without ID collisions.
+	const int nHalfMax = ( nMaxUser > 0 ) ? ( nMaxUser / 2 ) : 16;
 	int k = 0;
 	for( int nTeam = 0; nTeam < 2; ++nTeam )
 	{
 		for( size_t s = 0; s < vecSpecs[nTeam].size(); ++s, ++k )
 		{
-			const UINT nBotSID = 0x70000001U + ( ( GetRoomID() & 0x0FFFU ) << 4 ) + (UINT)k;
+			const UINT nBotSID = 0x70000001U + ( ( GetRoomID() & 0x3FFFFU ) << 8 ) + (UINT)k * 5U;
 			const INT64 biBotCID = (INT64)nBotSID;
 			CDNUserSession* pBotSession = new IBoostPoolDNGameSession( nBotSID, m_pGameServer, this );
 			if( !pBotSession )
@@ -2893,9 +2951,30 @@ bool CDNGameRoom::FillPvPRoomWithAIBots( int nMapIdx )
 			pBotSession->SetSessionState( SESSION_STATE_READY_TO_SYNC );
 			pBotSession->SetLoadingComplete( true );
 
-			// Same rule as real players: Round / Respawn rooms keep a per-team seat number on the session
-			// and leave the room-wide party slot table alone.
-			pBotSession->SetPartyMemberIndex( nReal[nTeam] + (int)s );
+			if( bGuildWar )
+			{
+				// Client Guild War squad HUD maps Team A to [0..15] and Team B to [16..31].
+				const int nLo = ( nTeam == 0 ) ? 0 : nHalfMax;
+				const int nHi = ( nTeam == 0 ) ? nHalfMax : min( nMaxUser, (int)PARTYMAX );
+				pBotSession->SetPartyMemberIndex( allocFreeSlot( nLo, nHi, nLo + (int)s ) );
+
+				// Assign a bot GuildWarCaptain if this team has no real-player captain.
+				if( !teamHasCaptain[nTeam] )
+				{
+					pBotSession->SetPvPUserState( PvPCommon::UserState::GuildWarCaptain );
+					teamHasCaptain[nTeam] = true;
+				}
+			}
+			else if( bRacing )
+			{
+				pBotSession->SetPartyMemberIndex( allocFreeSlot( 0, min( nMaxUser, (int)PARTYMAX ), nReal[0] + (int)s ) );
+			}
+			else
+			{
+				// Same rule as real players: Round / Respawn rooms keep a per-team seat number on the session
+				// and leave the room-wide party slot table alone.
+				pBotSession->SetPartyMemberIndex( nReal[nTeam] + (int)s );
+			}
 
 			PartyStruct Struct;
 			Struct.pSession = pBotSession;
@@ -3008,7 +3087,7 @@ bool CDNGameRoom::EnsureAIBotsForMap( int nTargetMapIdx, bool bContinueStage, TD
 
 	for( int k = 0; k < (int)vecSpecs.size(); ++k )
 	{
-		UINT nBotSID = 0x70000001U + ( ( GetRoomID() & 0x0FFFU ) << 4 ) + (UINT)k;
+		UINT nBotSID = 0x70000001U + ( ( GetRoomID() & 0x3FFFFU ) << 8 ) + (UINT)k * 5U;
 		UINT nBotAID = nBotSID;
 		INT64 biBotCID = (INT64)nBotSID;
 

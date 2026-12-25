@@ -22,6 +22,9 @@ public:
 	virtual void OnLeaveUser( DnActorHandle hActor );
 
 	virtual BYTE GetRacingRanking(UINT uiSessionID);
+	bool bIsStartRacing() const { return m_bStartRacing; }
+	bool bIsEndRacing() const { return m_bEndRacing; }
+	bool bHasFinishedRacing(UINT uiSessionID) const { return m_mEndTick.find(uiSessionID) != m_mEndTick.end(); }
 
 private:	
 	bool  m_bStartRacing;
