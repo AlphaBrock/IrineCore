@@ -351,13 +351,14 @@ private:
 		int nDodges;
 		int nPunishes;
 		int nCaptures;
-		bool bWasTransformed;
+		int nLastTransformSkinID;
+		int nLastMutationID;
 
 		PvPMemory()
 			: bStyleChosen( false ), fPauseScale( 1.f ), fExtraRange( 0.f ), fPressure( 0.f ), fPendingLoss( 0.f )
 			, nCastSkillID( 0 ), fCastTimer( 0.f ), fSinceHitSec( 99.f ), dwLastHitUID( 0 )
 			, bLogged( false ), nDamageDealt( 0 ), nDodges( 0 ), nPunishes( 0 )
-			, nCaptures( 0 ), bWasTransformed( false )
+			, nCaptures( 0 ), nLastTransformSkinID( -1 ), nLastMutationID( -1 )
 		{}
 	};
 

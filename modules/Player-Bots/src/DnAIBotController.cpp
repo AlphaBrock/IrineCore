@@ -181,6 +181,7 @@ namespace
 				 StartsWithNoCase( szAct, "Jump" ) ||
 				 StartsWithNoCase( szAct, "Avoid" ) ||
 				 StartsWithNoCase( szAct, "Tumble" ) ||
+				 StartsWithNoCase( szAct, "Social" ) ||
 				 strstr( szAct, "_End" ) != NULL ||
 				 strstr( szAct, "_Cancel" ) != NULL );
 	}
@@ -1963,7 +1964,11 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 			}
 		}
 
-		// 3. Melee / AoE Hit signals (EXACT engine hit reach!)
+		// 3. Melee / AoE Hit signals (EXACT engine hit reach, including root-motion lunges)
+		const int nLinkAniIdx = ( !pElem->szLinkAniName.empty() )
+			? m_pActor->GetAniIndex( pElem->szLinkAniName.c_str() ) : -1;
+		const float fScaleZ = ( m_pActor->GetScale() && m_pActor->GetScale()->z > 0.1f )
+			? m_pActor->GetScale()->z : 1.f;
 		std::map<int, std::vector<CEtActionSignal*>>::iterator itHit = pElem->MapSearch.find( STE_Hit );
 		if( itHit != pElem->MapSearch.end() )
 		{
@@ -1971,14 +1976,34 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 			{
 				HitStruct* pHit = static_cast<HitStruct*>( itHit->second[i]->GetData() );
 				if( !pHit ) continue;
+				// Ignore zero-damage non-combat dummy hits (e.g. Ghoul Social_Dance emote)
+				if( pHit->fDamageProb <= 0.f && ( !pHit->szTargetHitAction || !pHit->szTargetHitAction[0] ) )
+					continue;
 
 				if( q == 0 && !prof.bHasHitSignal && !prof.bHasProjectile )
 					prof.fFirstHitSec = (float)itHit->second[i]->GetStartFrame() / fFPS;
 				if( pHit->nStateCondition != 0 )
 					prof.bCanHitDown = true;
 				prof.bHasHitSignal = true;
+
+				float fAniForward = 0.f;
+				if( nLinkAniIdx >= 0 && fLocalForwardDash < 40.f )
+				{
+					EtVector3 vAniDist( 0.f, 0.f, 0.f );
+					m_pActor->CalcAniDistance( nLinkAniIdx, (float)itHit->second[i]->GetStartFrame(), 0.f, vAniDist );
+					float fDispZ = vAniDist.z * fScaleZ;
+					if( fDispZ > 40.f )
+					{
+						fAniForward = ClampF( fDispZ * 0.75f, 0.f, 340.f );
+						if( fDispZ > 80.f )
+							prof.bIsDashForward = true;
+						if( fAniForward > fDashAccum )
+							fDashAccum = fAniForward;
+					}
+				}
+
 				float fOffsetZ = ( pHit->vOffset ) ? pHit->vOffset->z : 0.f;
-				float fReach = fOffsetZ + pHit->fDistanceMax + ( pHit->bIncludeWeaponLength ? fWeaponLen : 0.f ) + fLocalForwardDash;
+				float fReach = fOffsetZ + pHit->fDistanceMax + ( pHit->bIncludeWeaponLength ? fWeaponLen : 0.f ) + fLocalForwardDash + fAniForward;
 				if( fReach > fBestHitMax )
 					fBestHitMax = fReach;
 
@@ -2035,6 +2060,11 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 						fTravel = pProj->fSpeed * fEffT + 0.5f * pProj->fResistance * fEffT * fEffT;
 					}
 					fProjRange = fOffZ + fTravel;
+				}
+				else if( pProj->fSpeed > 15.f )
+				{
+					// Unlimited-lifetime flying projectile (nValidTime == 0, e.g. Ghoul BoneThrow)
+					fProjRange = fOffZ + ClampF( pProj->fSpeed * 0.40f, 360.f, 760.f );
 				}
 				else if( pProj->nTargetType == CDnProjectile::TargetPosition || pProj->nTargetType == CDnProjectile::Target )
 				{
@@ -4984,7 +5014,14 @@ bool CDnAIBotController::IsOffensiveActiveSkill( CDnSkill* pSkill )
 		return false;
 	if( eDur == CDnSkill::StanceChange )
 		return true;
-	bool bHasAni = ( pSkill->GetProcessor( IDnSkillProcessor::PLAY_ANI ) != NULL ||
+	IDnSkillProcessor* pPlayAni = pSkill->GetProcessor( IDnSkillProcessor::PLAY_ANI );
+	if( pPlayAni )
+	{
+		CDnPlayAniProcess* pAni = static_cast<CDnPlayAniProcess*>( pPlayAni );
+		if( pAni->GetActionName() && StartsWithNoCase( pAni->GetActionName(), "Social" ) )
+			return false;	// Never treat emote skills (e.g. Ghoul Social_Dance / Social_Gas) as attacks
+	}
+	bool bHasAni = ( pPlayAni != NULL ||
 					 pSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) != NULL );
 	if( !bHasAni && pSkill->GetTargetType() != CDnSkill::Enemy && pSkill->GetTargetType() != CDnSkill::All )
 		return false;

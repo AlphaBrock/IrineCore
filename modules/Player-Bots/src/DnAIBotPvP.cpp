@@ -7,6 +7,7 @@
 #include "DnMonsterActor.h"
 #include "DnProjectile.h"
 #include "DnSkill.h"
+#include "IDnSkillProcessor.h"
 #include "DnBlowDef.h"
 #include "DnStateBlow.h"
 #include "DnWeapon.h"
@@ -36,7 +37,8 @@ namespace
 	const float TUMBLE_COOLDOWN = 3.5f;
 	const float LONG_COOLDOWN = 30.f;	// Skills at or above this are kept for a real opening
 	const int MAX_ATTACKERS_PER_HUMAN = 2;
-	const int GHOUL_EXPLODE_SKILL = 78011;	// The ghoul dies with it
+	const int GHOUL_DANCE_SKILL = 78015;	// Emote skill: infinite loop Social_Dance
+	const int GHOUL_GAS_SKILL = 78016;		// Emote skill: Social_Gas
 	const char* const CAPTURE_ACTION = "GuildWar_Switch";
 	const size_t HABIT_LENGTH = 8;
 
@@ -324,9 +326,12 @@ void CDnAIBotController::ResetPvPState( LOCAL_TIME LocalTime )
 	m_nBasicComboStep = 0;
 
 	// Skills are measured with the action set of the current body
-	if( m_PvPMemory.bWasTransformed != m_pActor->IsTransformMode() )
+	const int nCurSkinID = m_pActor->GetSwapSingleSkinActorID();
+	const int nCurMutID = m_pActor->GetMonsterMutationTableID();
+	if( m_PvPMemory.nLastTransformSkinID != nCurSkinID || m_PvPMemory.nLastMutationID != nCurMutID )
 	{
-		m_PvPMemory.bWasTransformed = m_pActor->IsTransformMode();
+		m_PvPMemory.nLastTransformSkinID = nCurSkinID;
+		m_PvPMemory.nLastMutationID = nCurMutID;
 		m_mapSkillProfiles.clear();
 	}
 
@@ -446,8 +451,19 @@ void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 			LogPvPMatch();
 		return;
 	}
-	if( !m_PvP.bActive || m_PvPMemory.bWasTransformed != m_pActor->IsTransformMode() )
+	// Wait one tick while a pending RefreshTransformMode() finishes swapping skin, actions and skills
+	if( m_pActor->IsTransformMode() != m_pActor->IsSwapSingleSkin() )
+	{
+		if( m_eMoveState == MoveState_Moving )
+			SendStopPacket();
+		return;
+	}
+	if( !m_PvP.bActive ||
+		m_PvPMemory.nLastTransformSkinID != m_pActor->GetSwapSingleSkinActorID() ||
+		m_PvPMemory.nLastMutationID != m_pActor->GetMonsterMutationTableID() )
+	{
 		ResetPvPState( LocalTime );
+	}
 
 	const float fReaction = (float)Irine::Modules::BotStrategyUtil::ResolvePvPTuning(
 		Irine::Modules::PlayerBotsModule::GetActiveConfig() ).reactionMs / 1000.f;
@@ -500,26 +516,44 @@ void CDnAIBotController::ProcessPvP( LOCAL_TIME LocalTime, float fDelta )
 	// 3. Committed to a skill: only its own follow-ups are possible, exactly as for a player
 	if( m_pActor->IsProcessSkill() )
 	{
+		// Safety net: never stay trapped in a self-looping social emote action (e.g. Ghoul Social_Dance)
+		const char* szProcAct = m_pActor->GetCurrentAction();
+		if( szProcAct && strncmp( szProcAct, "Social_", 7 ) == 0 )
+		{
+			m_pActor->CancelUsingSkill();
+			m_pActor->CmdAction( "Stand", 0, 3.f );
+			SendActionPacket( "Stand", 0, 3.f, false );
+			return;
+		}
 		const bool bMayChain = !m_hTargetActor || CPvPRoomBoard::Get().CanAttack( m_pActor->GetGameRoom()->GetRoomID(),
 			m_hTargetActor->GetUniqueID(), HpRatio( m_hTargetActor.GetPointer() ), timeGetTime(),
 			Irine::Modules::BotStrategyUtil::ResolvePvPTuning( Irine::Modules::PlayerBotsModule::GetActiveConfig() ), NULL );
 		if( bMayChain && m_fComboChainTimer <= 0.f && TrySkillChainFollowUp() )
 			m_fComboChainTimer = 0.22f;
 		else if( m_hTargetActor && !m_hTargetActor->IsDie() )
+		{
 			m_vAimPos = ComputeTargetAimPoint( m_hTargetActor.GetPointer(), true );
+			DnSkillHandle hProcSkill = m_pActor->GetProcessSkill();
+			if( hProcSkill && hProcSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) )
+				FacePosition( m_vAimPos );	// Steer moving partial-play skills (e.g. Ghoul self-explosion rush)
+		}
 		return;
 	}
+
+	// Ghoul Stand_1 idle animation tags STE_State=Attack in ghoul_player.act; treat it as idle so the bot never stalls
+	const char* szCurAct = m_pActor->GetCurrentAction();
+	const bool bGhoulIdleStand = m_pActor->IsTransformMode() && szCurAct && strcmp( szCurAct, "Stand_1" ) == 0;
 
 	// 4. Defence first. Basic attacks may be cancelled into a tumble.
 	if( TryPvPEvade( LocalTime ) )
 		return;
-	if( m_pActor->IsAttack() )
+	if( m_pActor->IsAttack() && !bGhoulIdleStand )
 		return;
 	if( TryStartPvPCapture( LocalTime ) )
 		return;
 
 	// 5. Attack, heal or buff
-	if( m_fSkillDelayTimer <= 0.f && m_fDecisionTimer <= 0.f && ( m_pActor->IsStay() || m_pActor->IsMove() ) )
+	if( m_fSkillDelayTimer <= 0.f && m_fDecisionTimer <= 0.f && ( m_pActor->IsStay() || m_pActor->IsMove() || bGhoulIdleStand ) )
 	{
 		m_fDecisionTimer = 0.06f + PvPRand01() * 0.05f;
 		if( UpdatePvPDecision( LocalTime ) )
@@ -1280,8 +1314,8 @@ bool CDnAIBotController::UpdatePvPDecision( LOCAL_TIME LocalTime )
 	if( m_hTargetActor && !m_hTargetActor->IsDie() )
 		fCenterDist = XZDist( vMyPos, *m_hTargetActor->GetPosition() );
 
-	// Heal, cure and buff in quiet moments
-	const bool bQuiet = m_PvP.fEvadeTimer <= 0.f && eOpp != PvPOpp_Punish && eOpp != PvPOpp_Combo;
+	// Heal, cure and buff in quiet moments (ghouls have no support skills)
+	const bool bQuiet = !m_PvP.bGhoul && m_PvP.fEvadeTimer <= 0.f && eOpp != PvPOpp_Punish && eOpp != PvPOpp_Combo;
 	if( bQuiet && m_PvP.fSupportTimer <= 0.f && m_pActor->GetCantActionSEReferenceCount() <= 0 )
 	{
 		const float fAllyDist = m_LastScan.hLowestHpAlly ? XZDist( vMyPos, *m_LastScan.hLowestHpAlly->GetPosition() ) : 0.f;
@@ -1373,7 +1407,7 @@ bool CDnAIBotController::TryCastPvPSkill( PvPOpportunity eOpp, const PvPEnemyRea
 		if( !hSkill || !IsOffensiveActiveSkill( hSkill.GetPointer() ) || hSkill->CanExecute() != CDnSkill::UsingResult::Success )
 			continue;
 		CDnSkill* pSkill = hSkill.GetPointer();
-		if( pSkill->GetClassID() == GHOUL_EXPLODE_SKILL && m_LastScan.fMyHpRatio > 0.25f )
+		if( pSkill->GetClassID() == GHOUL_DANCE_SKILL || pSkill->GetClassID() == GHOUL_GAS_SKILL )
 			continue;
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange && !prof.bIsDebuffOrArmorBreak )
