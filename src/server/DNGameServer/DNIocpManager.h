@@ -1,6 +1,9 @@
 #pragma once
 
 #include "IocpManager.h"
+#include <condition_variable>
+#include <list>
+#include <mutex>
 
 class CDNIocpManager: public CIocpManager
 {
@@ -8,6 +11,12 @@ private:
 
 	HANDLE	m_hTerminateEvent;
 	HANDLE	m_hReconnectThread;
+	HANDLE	m_hDeleteThread;
+
+	std::mutex m_DeleteMutex;
+	std::condition_variable m_DeleteCV;
+	std::list<CSocketContext*> m_PendingDeleteContexts;
+	bool m_bStopDeleteThread;
 
 	bool m_bAcceptVerifyList[ACCEPTOPEN_VERIFY_TYPE_MAX];
 	bool m_bClientAcceptOpened;
@@ -15,6 +24,11 @@ private:
 #if defined( PRE_PARTY_DB )
 	bool m_bFirstDBConnect;
 #endif
+
+	static UINT __stdcall UnattachedDeleteThread(void *pParam);
+	void EnqueueUnattachedDelete(CSocketContext *pSocketContext);
+	void DrainPendingDeletes(std::list<CSocketContext*> &pending);
+	void StopUnattachedDeleteThread();
 
 protected:
 	static UINT __stdcall ReconnectThread(void *pParam);
