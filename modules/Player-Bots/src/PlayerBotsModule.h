@@ -149,6 +149,7 @@ struct PlayerBotsConfig
     bool trashFootworkOnly       = true; // Tumble only against elites, bosses and heavy hits
     bool personalities           = true;
     bool gatherInPartyAreas      = true; // Join a player who waits in an area that needs the whole party
+    bool stageMechanics          = true; // Push hounds, take one platform each, share buff areas
 
     // [PartyBuffs]
     bool enableBotPartyGlobalBuffs    = true; // Global buffs active ONLY while in a party with AI bots

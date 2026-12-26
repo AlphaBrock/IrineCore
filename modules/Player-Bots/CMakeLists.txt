@@ -8,6 +8,7 @@ irine_register_module(
     COMMON_SOURCES
         "src/BotClassRotation.cpp"
         "src/BotPartyTactics.cpp"
+        "src/BotStageMechanics.cpp"
         "src/PlayerBotsModule.cpp"
     VILLAGESERVER_SOURCES
         "src/DnPvPBotStartGate.cpp"
@@ -21,4 +22,5 @@ irine_register_module(
         "src/DnAIBotPartyDirector.cpp"
         "src/DnAIBotPartyTactics.cpp"
         "src/DnAIBotRotation.cpp"
+        "src/DnAIBotStageMechanic.cpp"
 )

@@ -1,0 +1,112 @@
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <vector>
+
+// Rules for stage mechanics that a bot party has to solve together. The stage triggers say what is
+// expected; these functions only decide, the game objects are read in DnAIBotStageMechanic.cpp.
+
+namespace Irine {
+namespace Modules {
+
+// What a trigger script means for the bots
+enum BotStageScript : int
+{
+    STAGE_SCRIPT_OTHER = 0,
+    STAGE_SCRIPT_VALUE_CHECK,    // DefineValueOperationInteger( variable, value, operator )
+    STAGE_SCRIPT_VALUE_SET,      // DefineValueChangeInteger( variable, value )
+    STAGE_SCRIPT_DELAY,          // Delay( ms )
+    STAGE_SCRIPT_ONE_PER_AREA,   // Every living member stands alone in one of several areas
+    STAGE_SCRIPT_WHOLE_PARTY,    // Every living member stands in one area
+    STAGE_SCRIPT_MONSTER_INSIDE, // MonsterIsInsideArea( spawn area, area )
+    STAGE_SCRIPT_PROP_DESTROYED,
+    STAGE_SCRIPT_NO_DAMAGE,      // SetMosterNodamage( spawn area, on )
+    STAGE_SCRIPT_PROGRESS,       // Warps, gates, spawns, cut scenes: the stage goes on, no help in a fight
+};
+
+// Condition on a stage variable. op: 0 ==, 1 !=, 2 >, 3 <, 4 >=, 5 <=
+struct BotStageCheck
+{
+    int id    = -1;
+    int value = 0;
+    int op    = 0;
+};
+
+// One action of a running trigger: a delay, or an assignment when id >= 0
+struct BotStageStep
+{
+    int   id       = -1;
+    int   value    = 0;
+    float delaySec = 0.f; // Time left
+    bool  done     = false;
+};
+
+struct BotStagePlatform
+{
+    int   id = -1;
+    float x  = 0.f;
+    float z  = 0.f;
+};
+
+struct BotStageMember
+{
+    uint32_t uid    = 0;
+    bool     bot    = false;
+    float    x      = 0.f;
+    float    z      = 0.f;
+    int      inside = -1; // Platform this member stands on
+    int      claim  = -1; // Platform this bot was sent to before
+};
+
+struct BotStageMoveContext
+{
+    bool  inside     = false;
+    bool  linked     = true;  // The walk mesh leads to the spot
+    bool  stuck      = false;
+    bool  busy       = false; // In the air, down, staggered, in a skill or an attack
+    int   placed     = 0;     // Times the bot was put on its spot without staying there
+    float distance   = 0.f;
+    float outsideSec = 0.f;
+    float etaSec     = 0.f;   // Time until the stage checks the positions
+};
+
+enum BotStageMove : int
+{
+    STAGE_MOVE_HOLD = 0,
+    STAGE_MOVE_WALK,
+    STAGE_MOVE_WAIT,
+    STAGE_MOVE_PLACE,
+};
+
+// Where to stand to knock a monster in a direction. Hits push it straight away from the attacker.
+struct BotPushStance
+{
+    float x      = 0.f;
+    float z      = 0.f;
+    float angle  = 0.f;   // Degrees between the wanted direction and the one a hit would give now
+    bool  mayHit = false;
+    bool  around = false; // On the wrong side: this is a stop on the way around the monster
+};
+
+namespace BotStageUtil
+{
+    BotStageScript ClassifyScript(const char* scriptPath) noexcept;
+
+    bool IsCheckMet(int current, const BotStageCheck& check) noexcept;
+    bool AreChecksMet(const std::vector<BotStageCheck>& checks, const std::map<int, int>& values);
+    // Time until a running trigger makes all checks hold: 0 = it has just done so, -1 = it never does
+    float SecondsUntilMet(const std::vector<BotStageCheck>& checks, const std::vector<BotStageStep>& steps, const std::map<int, int>& values);
+
+    // Platform of every member, -1 = none. Players keep the one they stand on, and the one closest to a
+    // player on the way stays free while others are left. Bots keep their platform between two calls.
+    std::vector<int> AssignPlatforms(const std::vector<BotStagePlatform>& platforms, const std::vector<BotStageMember>& members);
+
+    BotStageMove DecideMove(const BotStageMoveContext& ctx) noexcept;
+
+    // dirX/dirZ: unit vector the monster should move along. sideDeg spreads several bots on the arc behind it.
+    BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept;
+}
+
+} // namespace Modules
+} // namespace Irine

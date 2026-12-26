@@ -87,6 +87,17 @@ namespace
 		return pSession && pSession->bIsAIBot();
 	}
 
+	// Half the width of a prop. Bots measure from its middle, which is out of reach for the large ones.
+	float GetPropRadius( DnPropHandle hProp )
+	{
+		if( !hProp )
+			return 0.f;
+		SAABox Box;
+		Box.Reset();
+		hProp->GetBoundingBox( Box );
+		return ClampF( min( Box.Max.x - Box.Min.x, Box.Max.z - Box.Min.z ) * 0.5f, 0.f, 400.f );
+	}
+
 	inline EtVector2 SafeDir2( const EtVector3& vFrom, const EtVector3& vTo )
 	{
 		EtVector2 v( vTo.x - vFrom.x, vTo.z - vFrom.z );
@@ -849,6 +860,8 @@ float CDnAIBotController::GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* p
 	// PvP rooms have their own bot damage percent
 	if( pRoom && pRoom->bIsPvPRoom() )
 		return 1.f;
+	if( IsStagePushMonster( pRoom, pTarget ) )
+		return GetStagePushDamageScale();
 	CDnGameTask* pGameTask = pRoom ? pRoom->GetGameTask() : NULL;
 	const int nDifficulty = pGameTask ? (int)pGameTask->GetStageDifficulty() : -1;
 	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
@@ -1024,6 +1037,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	m_fObstacleProbeTimer = ( m_fObstacleProbeTimer > fDelta ) ? ( m_fObstacleProbeTimer - fDelta ) : 0.f;
 	m_fAvoidHoldTimer = ( m_fAvoidHoldTimer > fDelta ) ? ( m_fAvoidHoldTimer - fDelta ) : 0.f;
 	m_fPostCombatPauseTimer = ( m_fPostCombatPauseTimer > fDelta ) ? ( m_fPostCombatPauseTimer - fDelta ) : 0.f;
+	m_fPushDirTimer = ( m_fPushDirTimer > fDelta ) ? ( m_fPushDirTimer - fDelta ) : 0.f;
 	if( m_fForcedAssistTimer > 0.f )
 	{
 		m_fForcedAssistTimer = ( m_fForcedAssistTimer > fDelta ) ? ( m_fForcedAssistTimer - fDelta ) : 0.f;
@@ -1062,6 +1076,10 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	// 0. A player waiting in a stage portal: runs before every early return below, so no animation
 	// or state of this bot can keep the party out of the next stage
 	if( ProcessGateGathering( LocalTime, fDelta ) )
+		return;
+
+	// 0a. The stage wants every party member at a certain place right now
+	if( ProcessStageMechanic( LocalTime, fDelta ) )
 		return;
 
 	// 0b. The player waits in a trigger area that needs the whole party
@@ -1163,7 +1181,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 			if( bLethalUrgent && TryReactToBossThreat() )
 				return;
 		}
-		if( !HasNonCombatStrategy( Irine::Modules::NCS_PASSIVE ) && m_fComboChainTimer <= 0.f && TrySkillChainFollowUp() )
+		if( !m_bPushing && !HasNonCombatStrategy( Irine::Modules::NCS_PASSIVE ) && m_fComboChainTimer <= 0.f && TrySkillChainFollowUp() )
 		{
 			m_fComboChainTimer = 0.22f;
 			return;
@@ -1431,6 +1449,10 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		res.bHasAnyEnemy = true;
 		++res.nAliveEnemyCount;
 
+		// To be moved, not killed: only ApplyStageMechanicTarget picks it
+		if( IsStagePushMonster( pRoom, pMon ) )
+			continue;
+
 		// Real aggro tracking: detect enemies attacking Human, Healer, or this bot!
 		if( hMonAggro && !hMonAggro->IsDie() )
 		{
@@ -1682,6 +1704,8 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 			}
 		}
 	}
+
+	ApplyStageMechanicTarget( res );
 
 	m_LastScan = res;
 	m_hTargetActor = res.hBestEnemy;
@@ -2839,6 +2863,18 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 		}
 	}
 
+	// Priority 0a2: Behind a monster that has to be pushed somewhere
+	if( !bHasGoal && MoveToPushStance( fDelta, bOutWantsToMove ) )
+		return;
+
+	// Priority 0a3: A pillar the stage wants destroyed. It can stand far from the boss.
+	if( !bHasGoal && m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) && m_LastScan.hBreakableProp && m_LastScan.hBreakableProp->IsShow() )
+	{
+		vDesiredPos = m_LastScan.hBreakableProp->GetMatEx()->m_vPosition;
+		fStopDist = GetPropRadius( m_LastScan.hBreakableProp ) + ( HasRangedBasicAttack() ? 250.f : 70.f );
+		bHasGoal = true;
+	}
+
 	// Priority 0b: A destructible barricade genuinely seals off our path (no clear steering around it)
 	if( !bHasGoal && HasCombatStrategy( CS_BREAK_PROPS ) && ( m_hPathBlockingBreakable || m_LastScan.hBlockingBreakableProp ) )
 	{
@@ -3913,6 +3949,15 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 	if( HasNonCombatStrategy( NCS_GATHER_GATE ) && m_LastScan.bHumanInGate )
 		return;
 
+	if( m_bPushing )
+	{
+		TryPushAttack();
+		return;
+	}
+	if( m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) && m_LastScan.hBreakableProp && m_LastScan.hBreakableProp->IsShow() &&
+		TryBreakPropSkillOrAttack( m_LastScan.hBreakableProp->GetMatEx()->m_vPosition, GetPropRadius( m_LastScan.hBreakableProp ) ) )
+		return;
+
 	// While falling back only ranged bots keep shooting
 	if( m_bRetreating && !HasRangedBasicAttack() )
 		return;
@@ -4716,14 +4761,14 @@ bool CDnAIBotController::TryBasicComboAttack( float fDistToTargetBox, float fVer
 	return true;
 }
 
-bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos )
+bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos, float fPropRadius )
 {
 	const char* szAction = NULL;
 	bool bRangedBasic = false;
 	if( !ResolveBasicAttackAction( 0, &szAction, &bRangedBasic ) || !szAction )
 		return false;
 
-	float fDist = XZDist( *m_pActor->GetPosition(), vPropPos );
+	float fDist = max( 0.f, XZDist( *m_pActor->GetPosition(), vPropPos ) - fPropRadius );
 	float fMaxPropDist = bRangedBasic ? 540.f : 190.f;
 	if( fDist > fMaxPropDist )
 		return false;

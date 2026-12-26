@@ -4,6 +4,7 @@
 #include "DnAIBotBuildData.h"
 #include "BotClassRotation.h"
 #include "BotPartyTactics.h"
+#include "BotStageMechanics.h"
 #include <map>
 #include <string>
 #include <vector>
@@ -16,6 +17,7 @@ class CDnWorldProp;
 class CDnProjectile;
 class CEtWorldEventArea;
 struct ProjectileStruct;
+struct BotRoomMechanics;
 
 class CDnAIBotController
 {
@@ -546,6 +548,22 @@ private:
 	float m_fGatherPickTimer;
 	float m_fGatherLogTimer;
 
+	// Stage mechanics during a fight (DnAIBotStageMechanic.cpp)
+	int m_nMechanicArea; // Area to stand in, -1 = none
+	EtVector3 m_vMechanicSpot;
+	bool m_bMechanicGround;
+	int m_nMechanicPlaced;
+	int m_nMechanicMove;
+	float m_fMechanicOutside;
+	float m_fMechanicLogTimer;
+	bool m_bPushing; // The target has to be knocked along m_vPushDir
+	bool m_bPushHold; // It has arrived, wait for the trigger
+	EtVector3 m_vPushDir;
+	float m_fPushTurn;
+	float m_fPushDirTimer;
+	float m_fPushLogTimer;
+	bool m_bMechanicProp; // hBreakableProp of the scan is a pillar the stage wants destroyed
+
 	ArenaScanResult m_LastScan;
 
 	// ---- Dungeon and Nest tactics (DnAIBotPartyTactics.cpp) ----
@@ -703,6 +721,22 @@ private:
 	bool IsUsableAreaSpot( const EtVector3& vPlayer, EtVector3& vSpot ) const;
 	void LogAreaGather( const char* szStep, CEtWorldEventArea* pArea, const EtVector3& vPlayer );
 
+	// Stage mechanics during a fight (DnAIBotStageMechanic.cpp)
+	void ResetStageMechanic();
+	bool ProcessStageMechanic( LOCAL_TIME LocalTime, float fDelta );
+	void RefreshStageMechanics( BotRoomMechanics& Room );
+	void AssignStagePlatforms( BotRoomMechanics& Room );
+	int PickStageBuffArea( BotRoomMechanics& Room, float& fOutEta );
+	void HoldStageArea( int nArea, bool bAlone, float fEta, LOCAL_TIME LocalTime, float fDelta );
+	void ApplyStageMechanicTarget( ArenaScanResult& res );
+	Irine::Modules::BotPushStance GetPushStance();
+	bool MoveToPushStance( float fDelta, bool& bOutWantsToMove );
+	void TryPushAttack();
+	static bool IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* pActor );
+	static float GetStagePushDamageScale();
+	std::string DescribeStageMembers( const BotRoomMechanics& Room, const std::vector<int>& vecAreas );
+	void LogStageMechanic( const char* szKind, const char* szStep, const std::string& strDetail );
+
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
 	bool ProcessGateApproach( float fDelta );
@@ -748,7 +782,7 @@ private:
 	bool TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, bool bWantBuff, float fAllyDist );
 	bool TryCastCombatSkill( float fDistToTargetBox, float fVerticalDelta, bool bBossInvuln );
 	bool TryBasicComboAttack( float fDistToTargetBox, float fVerticalDelta );
-	bool TryBreakPropSkillOrAttack( const EtVector3& vPropPos );
+	bool TryBreakPropSkillOrAttack( const EtVector3& vPropPos, float fPropRadius = 0.f );
 	bool TryEvadeDanger();
 	bool ResolveBasicAttackAction( int nComboStep, const char** pOutAction, bool* pbOutIsRanged ) const;
 	bool HasRangedBasicAttack() const;

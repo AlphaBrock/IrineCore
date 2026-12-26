@@ -9,12 +9,16 @@
 #include "PlayerBotsModule.h"
 #include "BotClassRotation.h"
 #include "BotPartyTactics.h"
+#include "BotStageMechanics.h"
 #endif
 #ifdef IRINE_MOD_MAP_WARP
 #include "MapWarpModule.h"
 #endif
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <map>
+#include <set>
 
 int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
 {
@@ -422,7 +426,7 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   cfg.ultimateIntervalSec == 8 && cfg.fightOpenerSec == 6 && !cfg.burstOnLowBossHp &&
                   cfg.reactionDelayMinMs == 250 && cfg.reactionDelayMaxMs == 450 &&
                   cfg.dodgeMistakePercent == 10 && cfg.trashFootworkOnly && cfg.personalities &&
-                  cfg.gatherInPartyAreas,
+                  cfg.gatherInPartyAreas && cfg.stageMechanics,
                   "Player-Bots [PartyTactics] config loaded");
             check(PlayerBotsModule::GetCalloutText("BehindYou", L"fallback") == L"\u5c0f\u5fc3\u80cc\u540e\uff01" &&
                   PlayerBotsModule::GetCalloutText("NoSuchKey", L"fallback") == L"fallback",
@@ -986,6 +990,120 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 area.placed = 3;
                 steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_GIVE_UP;
                 check(steps, "Bot area: walk in, be placed only when that fails, and stop after three tries");
+            }
+
+            // Stage mechanics during a fight
+            {
+                check(BotStageUtil::ClassifyScript("a\\b/DefineValueOperationInteger.lua") == STAGE_SCRIPT_VALUE_CHECK &&
+                      BotStageUtil::ClassifyScript("Action/Delay.lua") == STAGE_SCRIPT_DELAY &&
+                      BotStageUtil::ClassifyScript("MonsterIsInsideArea.lua") == STAGE_SCRIPT_MONSTER_INSIDE &&
+                      BotStageUtil::ClassifyScript("AllPlayerIsInsideAreaWithoutGhost.lua") == STAGE_SCRIPT_WHOLE_PARTY &&
+                      BotStageUtil::ClassifyScript("X/PlayCutScene.lua") == STAGE_SCRIPT_PROGRESS &&
+                      BotStageUtil::ClassifyScript("Warp/Other.lua") == STAGE_SCRIPT_OTHER &&
+                      BotStageUtil::ClassifyScript(nullptr) == STAGE_SCRIPT_OTHER,
+                      "Bot stage: trigger scripts are recognized by file name, not by folder");
+
+                BotStageCheck cmp;
+                cmp.value = 2;
+                int met = 0;
+                for (cmp.op = 0; cmp.op <= 6; ++cmp.op)
+                    for (int v = 1; v <= 3; ++v)
+                        met = met * 2 + (BotStageUtil::IsCheckMet(v, cmp) ? 1 : 0);
+                // ==:010 !=:101 >:001 <:100 >=:011 <=:110 unknown:000
+                check(met == (2 << 18 | 5 << 15 | 1 << 12 | 4 << 9 | 3 << 6 | 6 << 3),
+                      "Bot stage: variable conditions compare like the trigger scripts");
+
+                // Sea Dragon Nest: "Val40 == 1" is set after a countdown and stays set
+                std::vector<BotStageCheck> checks(1);
+                checks[0].id = 40;
+                checks[0].value = 1;
+                std::map<int, int> values;
+                std::vector<BotStageStep> steps(4);
+                steps[0].id = 39; steps[0].value = 0; steps[0].done = true;
+                steps[1].delaySec = 3.f;
+                steps[2].delaySec = 2.f;
+                steps[3].id = 40; steps[3].value = 1;
+                bool eta = std::fabs(BotStageUtil::SecondsUntilMet(checks, steps, values) - 5.f) < 0.01f;
+                values[40] = 1; // Left over from the last round
+                eta = eta && std::fabs(BotStageUtil::SecondsUntilMet(checks, steps, values) - 5.f) < 0.01f;
+                values[40] = 0; // Already reset by the check itself
+                steps[1].done = steps[2].done = steps[3].done = true;
+                eta = eta && BotStageUtil::SecondsUntilMet(checks, steps, values) == 0.f;
+                checks[0].value = 2;
+                eta = eta && BotStageUtil::SecondsUntilMet(checks, steps, values) < 0.f &&
+                      BotStageUtil::SecondsUntilMet(std::vector<BotStageCheck>(), steps, values) < 0.f;
+                check(eta, "Bot stage: the time until a check comes from the delays of the running trigger");
+
+                std::vector<BotStagePlatform> platforms(5);
+                for (int i = 0; i < 5; ++i)
+                {
+                    platforms[i].id = 10 + i;
+                    platforms[i].x = 500.f * i;
+                }
+                std::vector<BotStageMember> members(4);
+                for (int i = 0; i < 4; ++i)
+                {
+                    members[i].uid = 1 + i;
+                    members[i].bot = i > 0;
+                    members[i].x = 90.f + i;
+                }
+                // The player walks: the closest platform is left free, the bots spread over the others
+                std::vector<int> got = BotStageUtil::AssignPlatforms(platforms, members);
+                std::set<int> own(got.begin() + 1, got.end());
+                bool plat = got[0] == -1 && own.size() == 3 && !own.count(-1) && !own.count(10);
+                // The player steps on a bot's platform: only this bot moves
+                for (int i = 1; i < 4; ++i)
+                    members[i].claim = got[i];
+                members[0].inside = got[1];
+                const std::vector<int> next = BotStageUtil::AssignPlatforms(platforms, members);
+                plat = plat && next[0] == got[1] && next[1] != got[1] && next[1] != -1 && next[2] == got[2] && next[3] == got[3];
+                check(plat, "Bot stage: one platform each, the player chooses first and bots keep theirs");
+
+                // As many platforms as members: the reserved one is used rather than leaving a bot without
+                platforms.resize(3);
+                for (int i = 0; i < 4; ++i)
+                {
+                    members[i].inside = members[i].claim = -1;
+                }
+                got = BotStageUtil::AssignPlatforms(platforms, members);
+                own = std::set<int>(got.begin() + 1, got.end());
+                platforms.resize(2);
+                const std::vector<int> few = BotStageUtil::AssignPlatforms(platforms, members);
+                check(own.size() == 3 && !own.count(-1) && std::count(few.begin() + 1, few.end(), -1) == 1 &&
+                      BotStageUtil::AssignPlatforms(std::vector<BotStagePlatform>(), members)[1] == -1,
+                      "Bot stage: the platform reserved for the player is the last choice");
+
+                BotStageMoveContext move;
+                move.etaSec = 5.f;
+                bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
+                move.etaSec = 1.f;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_PLACE;
+                move.busy = true;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_WAIT;
+                move.etaSec = 0.5f;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_PLACE;
+                move.placed = 4;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_WAIT;
+                move.inside = true;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_HOLD;
+                move = BotStageMoveContext();
+                move.etaSec = 5.f;
+                move.linked = false;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_WAIT;
+                move.outsideSec = 1.f;
+                moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_PLACE;
+                check(moves, "Bot stage: walk while there is time, be placed shortly before the check");
+
+                // Push along +x: hit only from the -x side, otherwise walk around
+                const BotPushStance behind = BotStageUtil::ComputePushStance(-100.f, 10.f, 0.f, 0.f, 1.f, 0.f, 120.f, 0.f);
+                const BotPushStance front = BotStageUtil::ComputePushStance(100.f, 10.f, 0.f, 0.f, 1.f, 0.f, 120.f, 0.f);
+                const BotPushStance side = BotStageUtil::ComputePushStance(-100.f, 0.f, 0.f, 0.f, 1.f, 0.f, 120.f, 20.f);
+                const BotPushStance onTop = BotStageUtil::ComputePushStance(0.f, 0.f, 0.f, 0.f, 1.f, 0.f, 120.f, 0.f);
+                check(behind.mayHit && !behind.around && std::fabs(behind.x + 120.f) < 0.1f && std::fabs(behind.z) < 0.1f &&
+                      !front.mayHit && front.around && front.z > 120.f && front.x < 0.f &&
+                      side.mayHit && std::fabs(side.x * side.x + side.z * side.z - 14400.f) < 10.f && std::fabs(side.z) > 30.f &&
+                      !onTop.mayHit,
+                      "Bot stage: a monster is hit only from behind and bots go around it first");
             }
 
             const auto lines = BotStrategyUtil::ParseCalloutText("\xEF\xBB\xBF# note\r\nA = \xE5\xBF\xAB jump\r\nMuted =\r\nBad\xE5\nLong=abcdef", 6);

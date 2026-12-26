@@ -112,6 +112,7 @@ void CDnAIBotController::ResetFollowState()
 	m_vFallCheckPos = EtVector3( 0.f, 0.f, 0.f );
 	ResetAreaGather();
 	m_fGatherLogTimer = 0.f;
+	ResetStageMechanic();
 }
 
 // Highest surface between fUp above and fDown below vPos: terrain, walk mesh or a solid prop

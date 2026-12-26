@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnAIBotController.h"
+#include "DnAIBotAreaUtil.h"
 #include "PlayerBotsModule.h"
 #include "DnPlayerActor.h"
 #include "DnWorld.h"
@@ -28,6 +29,7 @@
 // but the area ID is kept between two ticks.
 
 using namespace Irine::Modules;
+using namespace BotAreaUtil;
 
 namespace
 {
@@ -50,21 +52,6 @@ namespace
 		int nID;
 		bool bArmed;
 	};
-
-	float FlatDist( const EtVector3& a, const EtVector3& b )
-	{
-		const float dx = a.x - b.x;
-		const float dz = a.z - b.z;
-		return sqrtf( dx * dx + dz * dz );
-	}
-
-	// The same lookup as api_trigger_IsInsidePlayerToEventArea
-	CEtWorldEventArea* FindArea( CDnWorld* pWorld, int nID )
-	{
-		std::vector<CEtWorldEventArea*> vecArea;
-		pWorld->FindEventAreaFromCreateUniqueID( nID, &vecArea );
-		return vecArea.empty() ? NULL : vecArea[0];
-	}
 
 	// Area a condition looks at, or -1
 	int GetConditionArea( CEtTriggerElement* pCondition )
@@ -147,22 +134,6 @@ namespace
 	float GetAreaSize( CEtWorldEventArea* pArea )
 	{
 		return pArea->GetOBB()->Extent[0] * pArea->GetOBB()->Extent[2];
-	}
-
-	// Inside by a step, so stopping there cannot end outside
-	bool IsWellInside( CEtWorldEventArea* pArea, EtVector3 vPos )
-	{
-		if( !pArea->CheckArea( vPos ) )
-			return false;
-		SOBB* pObb = pArea->GetOBB();
-		const EtVector3 vOffset = vPos - pObb->Center;
-		for( int i = 0; i <= 2; i += 2 )
-		{
-			const float fMargin = BotStrategyUtil::ComputeAreaMargin( pObb->Extent[i] ) * 0.35f;
-			if( fabsf( EtVec3Dot( &pObb->Axis[i], &vOffset ) ) > pObb->Extent[i] - fMargin )
-				return false;
-		}
-		return true;
 	}
 }
 
