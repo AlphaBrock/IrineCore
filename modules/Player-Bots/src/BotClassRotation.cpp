@@ -145,10 +145,8 @@ namespace
         const bool loose = s.foeHitsAlly || (s.foeIsBig && !s.foeHitsMe);
         switch (skillID)
         {
-        case 3208: // Provoke
-            if (loose)
-                return Use(160.f);
-            return s.foeHitsMe ? Hold() : BotSkillAdvice();
+        case 3208: // Provoke. Spent on a small foe that attacks another bot, it is missing when the player needs it.
+            return UseOrHold(loose, 160.f);
         case 3303: // Justice Crash, the second taunt
             return (s.foeHitsAlly && !s.tauntReady) ? Use(140.f) : BotSkillAdvice();
         case 3207: // Armor Break lasts 14 s and is ready every 10 s

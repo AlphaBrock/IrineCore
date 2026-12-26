@@ -510,7 +510,10 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
 
                 s.tauntReady = true;
                 check(hold(41, 3208, s) && bonus(41, 3303, s) == 0.f, "A Guardian keeps Provoke while the foe attacks the Guardian");
-                s.foeHitsMe = false;
+                s.foeHitsMe = s.foeIsBig = false;
+                check(hold(41, 3208, s), "A small foe that attacks another bot is not worth Provoke");
+                s.foeIsBig = true;
+                check(bonus(41, 3208, s) > 0.f, "A boss that attacks somebody else is provoked");
                 s.foeHitsAlly = true;
                 check(bonus(41, 3208, s) > 0.f && bonus(41, 3303, s) == 0.f, "A Guardian provokes a foe that attacks the player");
                 s.tauntReady = false;
