@@ -59,6 +59,8 @@ struct BotUltimateContext
 struct BotGateContext
 {
     bool  playerWaiting  = false; // The server accepted a living player into the portal
+    bool  playerNear     = false; // Next to or inside the portal, but not accepted by the server
+    bool  playerInBox    = false; // Stands inside, but not accepted by the server
     bool  gateOpen       = false;
     bool  stageRequested = false; // The party is ready and the next stage is being requested
     bool  cancelled      = false; // A player declined the prompt and has not left the portal yet
@@ -72,7 +74,8 @@ struct BotGateContext
     bool  staggered      = false;
     bool  acting         = false; // Skill or attack animation
     bool  refused        = false; // The server refused the last ready request
-    float waitSec        = 0.f;
+    bool  floorKnown     = false; // A player stood in the portal, so the height of its platform is known
+    float waitSec        = 0.f;   // For a near player: time spent near
     float distance       = 0.f;
 };
 
@@ -126,6 +129,9 @@ namespace BotStrategyUtil
     bool LearnSkillRange(BotRangeLearnState& state, float castDist, float staticMax, bool hit) noexcept;
 
     BotGateStep DecideGateStep(const BotGateContext& ctx) noexcept;
+    // A portal the bots cannot walk into: go inside ahead of a player who stays next to it, as the
+    // bots do on foot at other portals. The stage still starts only when the player enters.
+    bool ShouldEnterGateAhead(const BotGateContext& ctx) noexcept;
     // Time a player has waited. Stepping out of the portal for a moment does not start it over.
     float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept;
     // Log text: why the bot is not ready

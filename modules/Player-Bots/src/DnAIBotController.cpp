@@ -430,6 +430,12 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fGateFightTimer( 0.f )
 	, m_fGateRetryTimer( 0.f )
 	, m_fGateLogTimer( 0.f )
+	, m_fGateNearTimer( 0.f )
+	, m_fGateInBoxTimer( 0.f )
+	, m_fGateNearLogTimer( 0.f )
+	, m_fGateFloorY( 0.f )
+	, m_nGateNearIndex( -1 )
+	, m_nGateFloorIndex( -1 )
 	, m_nGateWaitIndex( -1 )
 	, m_bGateFight( false )
 	, m_bGateRefused( false )
@@ -497,6 +503,11 @@ void CDnAIBotController::OnStageStart()
 	m_fGateFightTimer = 0.f;
 	m_fGateRetryTimer = 0.f;
 	m_fGateLogTimer = 0.f;
+	m_fGateNearTimer = 0.f;
+	m_fGateInBoxTimer = 0.f;
+	m_fGateNearLogTimer = 0.f;
+	m_nGateNearIndex = -1;
+	m_nGateFloorIndex = -1;
 	m_nGateWaitIndex = -1;
 	m_bGateFight = false;
 	m_bGateRefused = false;

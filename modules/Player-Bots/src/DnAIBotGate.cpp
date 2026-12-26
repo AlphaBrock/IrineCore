@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnAIBotController.h"
+#include "PlayerBotsModule.h"
 #include "DnPlayerActor.h"
 #include "DnMonsterActor.h"
 #include "DnWorld.h"
@@ -33,6 +34,10 @@ namespace
 	const float GATE_RETRY_SEC = 0.5f;
 	const float GATE_LOG_AFTER_SEC = 3.f;
 	const float GATE_LOG_REPEAT_SEC = 10.f;
+	const float GATE_NEAR_RADIUS = 600.f;
+	const float GATE_NEAR_LOG_AFTER_SEC = 8.f;
+	const float GATE_NEAR_LOG_REPEAT_SEC = 30.f;
+	const float GATE_RESEND_SEC = 3.f;
 
 	float FlatDist( const EtVector3& a, const EtVector3& b )
 	{
@@ -85,6 +90,106 @@ bool CDnAIBotController::IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME
 	return false;
 }
 
+void CDnAIBotController::FillGateBotState( BotGateContext& ctx ) const
+{
+	ctx.stuck = m_fStuckAccumTime > 1.2f;
+	ctx.inAir = m_pActor->IsAir();
+	ctx.isDown = m_pActor->IsDown();
+	ctx.staggered = m_pActor->IsStun() || m_pActor->IsHit();
+	ctx.acting = m_pActor->IsAttack() || ( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
+}
+
+// The leader is next to an open portal but the server has nobody registered in it. On foot the bots
+// would circle around a platform forever, so they are placed inside and the stage starts as soon as
+// the leader steps in. Returns true when the bot was teleported.
+bool CDnAIBotController::ProcessGateApproach( float fDelta )
+{
+	m_fGateNearLogTimer -= fDelta;
+
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	CDnPartyTask& PartyTask = CDnPartyTask::GetInstance( m_pActor->GetRoom() );
+	CDNUserSession* pSess = m_pActor->GetUserSession();
+	DnActorHandle hLeader = m_LastScan.hHumanLeader;
+	const bool bMayGather = HasNonCombatStrategy( NCS_GATHER_GATE ) && !HasNonCombatStrategy( NCS_STAY ) && !HasNonCombatStrategy( NCS_PASSIVE );
+
+	GateStruct* pNearGate = NULL;
+	if( pWorld && bMayGather && hLeader && !hLeader->IsDie() )
+	{
+		float fBest = GATE_NEAR_RADIUS;
+		for( DWORD g = 0; g < pWorld->GetGateCount(); ++g )
+		{
+			GateStruct* pGate = pWorld->GetGateStructFromIndex( g );
+			if( !pGate || !pGate->pGateArea || !pGate->pGateArea->IsActive() || pGate->PermitFlag != EWorldEnum::PermitEnter )
+				continue;
+			const float fDist = pGate->pGateArea->CheckArea( *hLeader->GetPosition(), true )
+				? 0.f : FlatDist( *hLeader->GetPosition(), pGate->pGateArea->GetOBB()->Center );
+			if( fDist < fBest )
+			{
+				fBest = fDist;
+				pNearGate = pGate;
+			}
+		}
+	}
+
+	if( pNearGate && (int)pNearGate->cGateIndex != m_nGateNearIndex )
+	{
+		m_nGateNearIndex = (int)pNearGate->cGateIndex;
+		m_fGateNearTimer = 0.f;
+		m_fGateInBoxTimer = 0.f;
+	}
+	m_fGateNearTimer = BotStrategyUtil::StepGateWait( m_fGateNearTimer, pNearGate != NULL, fDelta );
+	if( !pNearGate )
+	{
+		m_fGateInBoxTimer = 0.f;
+		return false;
+	}
+
+	const int nGateIndex = (int)pNearGate->cGateIndex;
+	BotGateContext ctx;
+	ctx.gateOpen = true;
+	ctx.playerNear = true;
+	ctx.playerInBox = pNearGate->pGateArea->CheckArea( *hLeader->GetPosition(), true );
+	ctx.stageRequested = PartyTask.GetWaitGate();
+	ctx.cancelled = PartyTask.IsGateCancelled();
+	ctx.fightRunning = m_LastScan.bHasAnyEnemy;
+	ctx.floorKnown = m_nGateFloorIndex == nGateIndex;
+	ctx.waitSec = m_fGateNearTimer;
+	FillGateBotState( ctx );
+
+	// The client asks only once. After a refusal it can believe it is registered while the server has
+	// dropped it, so send the current state and let it ask again.
+	m_fGateInBoxTimer = ctx.playerInBox ? ( m_fGateInBoxTimer + fDelta ) : 0.f;
+	if( m_fGateInBoxTimer >= GATE_RESEND_SEC )
+	{
+		m_fGateInBoxTimer = 0.f;
+		PartyTask.ResendGateState();
+	}
+
+	EtVector3 vStand = *m_pActor->GetPosition();
+	ctx.botInside = pNearGate->pGateArea->CheckArea( vStand, true );
+	if( !ctx.botInside )
+	{
+		vStand = ComputeGateStandPoint( pNearGate->pGateArea, &ctx.walkable );
+		ctx.distance = FlatDist( *m_pActor->GetPosition(), vStand );
+	}
+
+	const bool bEnter = BotStrategyUtil::ShouldEnterGateAhead( ctx );
+	// Fights next to an open portal are normal, unless the player already stands in it
+	const bool bWorthLogging = ctx.playerInBox || ( !ctx.fightRunning && !ctx.botInside );
+	if( m_fGateNearLogTimer <= 0.f && ( bEnter || ( bWorthLogging && m_fGateNearTimer >= GATE_NEAR_LOG_AFTER_SEC ) ) )
+	{
+		m_fGateNearLogTimer = GATE_NEAR_LOG_REPEAT_SEC;
+		g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+			L"[AIBot] GateNear Bot=%s Gate=%d Reason=%S Near=%.1f PlayerDist=%.0f Dist=%.0f Walkable=%d State=0x%X WaitGate=%d EnterAhead=%d\n",
+			m_pActor->GetName(), nGateIndex, BotStrategyUtil::DescribeGateWait( ctx ), ctx.waitSec,
+			FlatDist( *hLeader->GetPosition(), pNearGate->pGateArea->GetOBB()->Center ), ctx.distance, ctx.walkable ? 1 : 0,
+			(unsigned int)m_pActor->GetState(), ctx.stageRequested ? 1 : 0, bEnter ? 1 : 0 );
+	}
+	if( bEnter )
+		PerformPortalTeleport( vStand, nGateIndex );
+	return bEnter;
+}
+
 // Returns true when the bot was teleported and has nothing else to do in this tick
 bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta )
 {
@@ -120,7 +225,13 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 		if( pParty->nEnteredGateIndex != -1 )
 			PartyTask.SyncAIBotGateReady( pSess, -1 );
 		m_nSyncedGateIndex = pParty->nEnteredGateIndex;
-		return false;
+		return ProcessGateApproach( fDelta );
+	}
+	m_fGateInBoxTimer = 0.f;
+	if( m_nGateFloorIndex != nGateIndex || !pPlayer->IsAir() )
+	{
+		m_nGateFloorIndex = nGateIndex;
+		m_fGateFloorY = pPlayer->GetPosition()->y;
 	}
 
 	if( m_fGateFightTimer <= 0.f )
@@ -139,11 +250,7 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 	ctx.cancelled = PartyTask.IsGateCancelled();
 	ctx.fightRunning = m_bGateFight;
 	ctx.botReady = pParty->nEnteredGateIndex == nGateIndex;
-	ctx.stuck = m_fStuckAccumTime > 1.2f;
-	ctx.inAir = m_pActor->IsAir();
-	ctx.isDown = m_pActor->IsDown();
-	ctx.staggered = m_pActor->IsStun() || m_pActor->IsHit();
-	ctx.acting = m_pActor->IsAttack() || ( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
+	FillGateBotState( ctx );
 	ctx.refused = m_bGateRefused;
 	ctx.waitSec = m_fGateWaitTimer;
 
@@ -162,7 +269,7 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 	bool bTeleported = false;
 	if( eStep == GATE_TELEPORT )
 	{
-		PerformPortalTeleport( vStand, pPlayer );
+		PerformPortalTeleport( vStand, nGateIndex );
 		bTeleported = true;
 		ctx.botInside = true;
 		m_fGateRetryTimer = 0.f;
@@ -246,15 +353,15 @@ EtVector3 CDnAIBotController::ComputeGateStandPoint( CEtWorldEventArea* pGateAre
 	return vPt;
 }
 
-void CDnAIBotController::PerformPortalTeleport( const EtVector3& vGatePos, CDnPlayerActor* pPlayer )
+void CDnAIBotController::PerformPortalTeleport( const EtVector3& vGatePos, int nGateIndex )
 {
 	EtVector3 vDest = vGatePos;
 	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
 	if( pWorld )
 		vDest.y = pWorld->GetHeightWithProp( vDest );
-	// The height map does not know altars and platforms, but the player stands on this one
-	if( pPlayer && pPlayer->GetPosition()->y > vDest.y )
-		vDest.y = pPlayer->GetPosition()->y;
+	// The height map does not know altars and platforms, but a player stood on this one
+	if( nGateIndex == m_nGateFloorIndex && m_fGateFloorY > vDest.y )
+		vDest.y = m_fGateFloorY;
 
 	m_pActor->SetVelocityY( 0.f );
 	m_pActor->SetPosition( vDest );

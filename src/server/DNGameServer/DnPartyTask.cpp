@@ -189,32 +189,16 @@ int CDnPartyTask::OnRecvPartyRefreshGateInfo( CDNUserSession *pSession, CSRefres
 		pStruct->nEnteredGateIndex = ( pPacket->boEnter ) ? GetCheckGateIndex( pSession ) : -1;
 		m_bGateCancelled = false;
 
-		// Keep AI bots synchronized with human gate entry/exit
-		if( !pSession->bIsAIBot() && GetRoom() && GetRoom()->HasAIBots() )
+		// Bots leave the portal state with the player. They enter it on their own next update, which
+		// also checks for a running fight.
+		if( !pSession->bIsAIBot() && pStruct->nEnteredGateIndex == -1 && GetRoom() && GetRoom()->HasAIBots() )
 		{
-			GateStruct* pTargetGate = ( pStruct->nEnteredGateIndex != -1 )
-				? CDnWorld::GetInstance(GetRoom()).GetGateStruct( (char)pStruct->nEnteredGateIndex )
-				: NULL;
-
 			for( DWORD i = 0; i < GetUserCount(); ++i )
 			{
 				CDNUserSession* pMate = GetUserData( i );
 				CDNGameRoom::PartyStruct* pMateParty = GetPartyData( i );
-				if( !pMate || !pMateParty || !pMate->bIsAIBot() )
-					continue;
-
-				if( pStruct->nEnteredGateIndex == -1 )
-				{
+				if( pMate && pMateParty && pMate->bIsAIBot() )
 					pMateParty->nEnteredGateIndex = -1;
-				}
-				else if( pTargetGate && pTargetGate->pGateArea && pMate->GetActorHandle() && !pMate->GetActorHandle()->IsDie() )
-				{
-					CDnPlayerActor* pBotActor = static_cast<CDnPlayerActor*>( pMate->GetActorHandle().GetPointer() );
-					EtVector3 vBotPos = *pBotActor->GetPosition();
-					pBotActor->SetStaticPosition( vBotPos );
-					if( pTargetGate->pGateArea->CheckArea( vBotPos, true ) )
-						pMateParty->nEnteredGateIndex = pStruct->nEnteredGateIndex;
-				}
 			}
 		}
 
@@ -1374,6 +1358,17 @@ int CDnPartyTask::GetHumanEnteredGateIndex()
 			return pStruct->nEnteredGateIndex;
 	}
 	return -1;
+}
+
+// Tells the clients that nobody is registered in a portal, so a client standing in one asks again.
+// Does nothing while the server would refuse the request anyway.
+void CDnPartyTask::ResendGateState()
+{
+	if( !GetRoom() || m_bWaitGate || m_bGateCancelled || GetHumanEnteredGateIndex() != -1 )
+		return;
+	if( GetRoom()->bIsExistBreakIntoUser() || GetRoom()->IsInviting() || IsPartySharingReversionItem() )
+		return;
+	CheckAndRequestGateIndex( -1, -1 );
 }
 
 bool CDnPartyTask::SyncAIBotGateReady( CDNUserSession* pBotSession, int nGateIndex )

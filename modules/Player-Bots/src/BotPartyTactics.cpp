@@ -300,6 +300,18 @@ BotGateStep DecideGateStep(const BotGateContext& ctx) noexcept
     return ctx.waitSec >= limitSec ? GATE_TELEPORT : GATE_WALK;
 }
 
+bool ShouldEnterGateAhead(const BotGateContext& ctx) noexcept
+{
+    if (ctx.playerWaiting || !ctx.playerNear || !ctx.gateOpen || ctx.stageRequested || ctx.cancelled || ctx.fightRunning)
+        return false;
+    if (ctx.botInside || ctx.walkable)
+        return false;
+    float limitSec = ctx.floorKnown ? 2.5f : 6.f;
+    if (ctx.inAir || ctx.isDown || ctx.staggered || ctx.acting)
+        limitSec += 2.5f;
+    return ctx.waitSec >= limitSec;
+}
+
 float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept
 {
     if (playerWaiting)
@@ -309,12 +321,13 @@ float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept
 
 const char* DescribeGateWait(const BotGateContext& ctx) noexcept
 {
-    if (!ctx.playerWaiting)     return "no-player-in-gate";
+    if (!ctx.playerWaiting && !ctx.playerNear) return "no-player-in-gate";
     if (!ctx.gateOpen)          return "gate-closed";
     if (ctx.botReady)           return "ready";
     if (ctx.stageRequested)     return "stage-requested";
     if (ctx.cancelled)          return "player-cancelled";
     if (ctx.fightRunning)       return "fight";
+    if (!ctx.playerWaiting)     return ctx.playerInBox ? "player-not-registered" : "player-outside-gate";
     if (ctx.botInside)          return ctx.refused ? "server-refused" : "inside";
     if (ctx.inAir)              return "in-air";
     if (ctx.isDown)             return "down";

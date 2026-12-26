@@ -118,6 +118,7 @@ public:
 	void SendRefreshGate(char * pGateNo, int nRet);
 	bool SyncAIBotGateReady( CDNUserSession* pBotSession, int nGateIndex );
 	int GetHumanEnteredGateIndex();
+	void ResendGateState();
 
 	void HoldSharingReversionItem();
 	void ReleaseSharingReversionItem();

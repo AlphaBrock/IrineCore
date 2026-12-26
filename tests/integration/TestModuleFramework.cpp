@@ -596,12 +596,72 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 check(std::fabs(before - 3.f) < 0.01f && std::fabs(hop - 2.f) < 0.01f && waited == 0.f,
                       "Bot gate: hopping out of the portal does not restart the wait");
 
+                // Plays a visit tick by tick: who stands where, and when does the bot get in.
+                // Returns the time the party is ready, or -1.
+                auto visit = [](bool (*registered)(float), float seconds, float& enteredAt) {
+                    float waited = 0.f, near_s = 0.f;
+                    bool inside = false;
+                    enteredAt = -1.f;
+                    for (float t = 0.f; t < seconds; t += 0.05f)
+                    {
+                        BotGateContext g;
+                        g.gateOpen = g.playerNear = true;
+                        g.playerWaiting = registered(t);
+                        g.walkable = false;
+                        g.distance = 196.f;
+                        g.botInside = inside;
+                        waited = BotStrategyUtil::StepGateWait(waited, g.playerWaiting, 0.05f);
+                        near_s = g.playerWaiting ? near_s : BotStrategyUtil::StepGateWait(near_s, true, 0.05f);
+                        g.waitSec = g.playerWaiting ? waited : near_s;
+                        g.floorKnown = g.playerWaiting;
+                        const BotGateStep s = BotStrategyUtil::DecideGateStep(g);
+                        if (s == GATE_MARK_READY || s == GATE_TELEPORT)
+                            return t;
+                        if (BotStrategyUtil::ShouldEnterGateAhead(g))
+                        {
+                            inside = true;
+                            enteredAt = t;
+                        }
+                    }
+                    return -1.f;
+                };
+                float ahead = 0.f;
+                const float still = visit([](float) { return true; }, 60.f, ahead);
+                check(still > 0.5f && still < 1.5f, "Bot gate: a player standing still in an altar portal gets the party");
+                const float hopping = visit([](float t) { return std::fmod(t, 2.f) < 0.4f; }, 60.f, ahead);
+                check(hopping > 0.f && hopping < 10.f, "Bot gate: a player stepping in and out gets the party");
+                const float beside = visit([](float) { return false; }, 60.f, ahead);
+                check(beside < 0.f && ahead > 5.f && ahead < 7.f,
+                      "Bot gate: beside a portal the bots go in ahead, but the stage waits for the player");
+                const float late = visit([](float t) { return t > 20.f; }, 60.f, ahead);
+                check(late > 20.f && late < 20.2f, "Bot gate: bots that went ahead are ready when the player steps in");
+
+                BotGateContext early = altar;
+                early.playerWaiting = false;
+                early.playerNear = early.floorKnown = true;
+                early.waitSec = 30.f;
+                bool refuses = BotStrategyUtil::ShouldEnterGateAhead(early);
+                early.fightRunning = true;
+                refuses = refuses && !BotStrategyUtil::ShouldEnterGateAhead(early);
+                early.fightRunning = false;
+                early.cancelled = true;
+                refuses = refuses && !BotStrategyUtil::ShouldEnterGateAhead(early);
+                early.cancelled = false;
+                early.walkable = true;
+                refuses = refuses && !BotStrategyUtil::ShouldEnterGateAhead(early);
+                check(refuses, "Bot gate: no going ahead in a fight, after a cancel or where the bot can walk");
+
                 BotGateContext text = altar;
                 bool named = std::string(BotStrategyUtil::DescribeGateWait(text)) == "no-walk-path";
                 text.inAir = true;
                 named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "in-air";
                 text.fightRunning = true;
                 named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "fight";
+                text.fightRunning = text.playerWaiting = false;
+                text.playerNear = true;
+                named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "player-outside-gate";
+                text.playerInBox = true;
+                named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "player-not-registered";
                 check(named, "Bot gate: the log names what keeps a bot out");
             }
 

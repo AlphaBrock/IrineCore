@@ -478,6 +478,12 @@ private:
 	float m_fGateFightTimer;
 	float m_fGateRetryTimer;
 	float m_fGateLogTimer;
+	float m_fGateNearTimer;
+	float m_fGateInBoxTimer;
+	float m_fGateNearLogTimer;
+	float m_fGateFloorY; // Height a player stood at inside portal m_nGateFloorIndex
+	int m_nGateNearIndex;
+	int m_nGateFloorIndex;
 	int m_nGateWaitIndex;
 	bool m_bGateFight;
 	bool m_bGateRefused;
@@ -614,9 +620,11 @@ private:
 	bool ChooseClearSteeringDir( const EtVector3& vFrom, const EtVector2& vDesiredDir, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, EtVector2& outDir, PathObstacle& outFrontObs );
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
+	bool ProcessGateApproach( float fDelta );
+	void FillGateBotState( Irine::Modules::BotGateContext& ctx ) const;
 	CDnPlayerActor* FindPlayerInGate( int& nOutGateIndex ) const;
 	bool IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const;
-	void PerformPortalTeleport( const EtVector3& vGatePos, CDnPlayerActor* pPlayer );
+	void PerformPortalTeleport( const EtVector3& vGatePos, int nGateIndex );
 	EtVector3 ComputeGateStandPoint( CEtWorldEventArea* pGateArea, bool* pbWalkable = NULL ) const;
 	EtVector3 ComputeTargetAimPoint( CDnActor* pTarget, bool bLeadVelocity ) const;
 	static float GetActorEffectiveRadius( CDnActor* pActor );
