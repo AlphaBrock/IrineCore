@@ -1434,12 +1434,18 @@ void MAWalkMovement::CalcSlide( EtVector3 &SlideDir, float &fWeight, EtVector3 &
 void MAWalkMovement::PushAndCollisionCheck( EtVector3 &vPush )
 {
 	EtVector3 vPrevPos;
-	bool bFloorCollision;
+	bool bFloorCollision = false;
 
 	vPrevPos = m_pMatExWorld->m_vPosition;
 	m_pMatExWorld->m_vPosition += vPush;
 
 	ProcessCollision( m_pActor, m_pActor->GetObjectHandle(), vPrevPos, bFloorCollision );
+
+	// ProcessCollision only tests the attribute grid after a prop was hit, and the freeze/escape shake only follows
+	// the navigation mesh. Where the mesh overlaps blocked cells the shake could leave a player inside them, and
+	// ProcessBlock() then reverts every step. Never let a push cross from a walkable spot into a blocked one.
+	if( !IsMovableBlock( &INSTANCE(CDnWorld), m_pMatExWorld->m_vPosition ) && IsMovableBlock( &INSTANCE(CDnWorld), vPrevPos ) )
+		m_pMatExWorld->m_vPosition = vPrevPos;
 }
 
 void MAWalkMovement::SetLimitDgrees( float fDgrees )
