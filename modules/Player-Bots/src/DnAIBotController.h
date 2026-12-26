@@ -157,6 +157,7 @@ private:
 		bool bIsUltimate;
 		bool bIsBurstBuff;
 		bool bIsDebuffOrArmorBreak;
+		bool bHasFoeEffect;		// Works on a foe although the action itself may show no hit
 		bool bAnalyzed;
 
 		SkillProfile()
@@ -180,6 +181,7 @@ private:
 			, bIsUltimate( false )
 			, bIsBurstBuff( false )
 			, bIsDebuffOrArmorBreak( false )
+			, bHasFoeEffect( false )
 			, bAnalyzed( false )
 		{}
 	};
@@ -748,6 +750,7 @@ private:
 
 	static bool IsHarmfulDebuffPresent( CDnPlayerActor* pAlly );
 	static bool HasSkillBlow( CDnSkill* pSkill, int nBlowIndex );
+	static uint32_t GetSkillTags( CDnSkill* pSkill );	// BotSkillTag flags
 	static bool IsHealSkill( CDnSkill* pSkill );
 	static bool IsCureSkill( CDnSkill* pSkill );
 	static bool IsPartyOrSelfBuffSkill( CDnSkill* pSkill );

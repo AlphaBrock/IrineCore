@@ -6,6 +6,7 @@ irine_register_module(
     NAME "Player-Bots"
     LOADER_FUNC "Addmod_Player_BotsScripts"
     COMMON_SOURCES
+        "src/BotClassRotation.cpp"
         "src/BotPartyTactics.cpp"
         "src/PlayerBotsModule.cpp"
     VILLAGESERVER_SOURCES

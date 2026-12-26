@@ -2137,7 +2137,7 @@ bool CDnAIBotController::TryCastPvPSkill( PvPOpportunity eOpp, const PvPEnemyRea
 		if( pSkill->GetClassID() == GHOUL_DANCE_SKILL || pSkill->GetClassID() == GHOUL_GAS_SKILL )
 			continue;
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
-		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange && !prof.bIsDebuffOrArmorBreak )
+		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange && !prof.bHasFoeEffect )
 			continue;
 
 		// Reach and geometry

@@ -165,6 +165,7 @@ struct PlayerBotsConfig
     int  skillPowerPercent         = 0;  // 0 = full learnable rank when LearnAllClassSkills=1, else match player ratio
     int  healerManaReservePercent  = 25;
     int  dpsManaConservePercent    = 15;
+    bool skillTagsV2               = true; // Tell debuffs, taunts and healing relics from plain damage
 
     // [Strategies]
     std::string defaultCombatStrategies    = "+aoe,+burst,+threat,+avoid_aoe,+assist,+save_mana,+break_props,+dodge_cancel";

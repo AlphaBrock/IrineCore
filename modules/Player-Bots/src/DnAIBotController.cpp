@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnAIBotController.h"
+#include "BotClassRotation.h"
 #include "PlayerBotsModule.h"
 #include "DnPlayerActor.h"
 #include "DnProjectile.h"
@@ -60,6 +61,30 @@ namespace
 		if( v < lo ) return lo;
 		if( v > hi ) return hi;
 		return v;
+	}
+
+	static_assert( (int)CDnSkill::Self == Irine::Modules::BOT_TARGET_SELF && (int)CDnSkill::Enemy == Irine::Modules::BOT_TARGET_ENEMY &&
+		(int)CDnSkill::Friend == Irine::Modules::BOT_TARGET_FRIEND && (int)CDnSkill::Party == Irine::Modules::BOT_TARGET_PARTY &&
+		(int)CDnSkill::All == Irine::Modules::BOT_TARGET_ALL, "BotSkillTarget must match CDnSkill::TargetTypeEnum" );
+	static_assert( (int)CDnSkill::ApplySelf == Irine::Modules::BOT_APPLY_SELF && (int)CDnSkill::ApplyTarget == Irine::Modules::BOT_APPLY_TARGET &&
+		(int)CDnSkill::ApplyAll == Irine::Modules::BOT_APPLY_ALL && (int)CDnSkill::ApplyEnemy == Irine::Modules::BOT_APPLY_ENEMY &&
+		(int)CDnSkill::ApplyFriend == Irine::Modules::BOT_APPLY_FRIEND, "BotEffectApply must match CDnSkill::StateEffectApplyType" );
+
+	inline uint32_t GetEffectTags( CDnSkill* pSkill, const CDnSkill::StateEffectStruct& SE )
+	{
+		Irine::Modules::BotSkillEffect effect;
+		effect.blow = SE.nID;
+		effect.apply = (int)SE.ApplyType;
+		effect.value = (float)atof( SE.szValue.c_str() );	// Stops at the first ';'
+		return Irine::Modules::BotStrategyUtil::ClassifySkillEffect( (int)pSkill->GetTargetType(), effect );
+	}
+
+	inline bool IsBotActor( DnActorHandle hActor )
+	{
+		if( !hActor || !hActor->IsPlayerActor() )
+			return false;
+		CDNUserSession* pSession = static_cast<CDnPlayerActor*>( hActor.GetPointer() )->GetUserSession();
+		return pSession && pSession->bIsAIBot();
 	}
 
 	inline EtVector2 SafeDir2( const EtVector3& vFrom, const EtVector3& vTo )
@@ -664,6 +689,21 @@ bool CDnAIBotController::IsDebuffAlreadyActiveOnTarget( CDnSkill* pSkill, CDnAct
 {
 	if( !pSkill || !pTarget )
 		return false;
+	if( Irine::Modules::PlayerBotsModule::GetActiveConfig().skillTagsV2 )
+	{
+		// Worth casting again while any of its debuffs is missing
+		bool bHasDebuff = false;
+		for( DWORD i = 0; i < pSkill->GetStateEffectCount(); ++i )
+		{
+			CDnSkill::StateEffectStruct* pSE = pSkill->GetStateEffectFromIndex( i );
+			if( !pSE || !( GetEffectTags( pSkill, *pSE ) & Irine::Modules::SKILL_TAG_DEBUFF ) )
+				continue;
+			if( !pTarget->IsAppliedThisStateBlow( (STATE_BLOW::emBLOW_INDEX)pSE->nID ) )
+				return false;
+			bHasDebuff = true;
+		}
+		return bHasDebuff;
+	}
 	static const STATE_BLOW::emBLOW_INDEX kTrackedDebuffs[] = {
 		STATE_BLOW::BLOW_029, STATE_BLOW::BLOW_030, STATE_BLOW::BLOW_041,
 		STATE_BLOW::BLOW_055, STATE_BLOW::BLOW_060, STATE_BLOW::BLOW_144
@@ -1894,6 +1934,14 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_055 ) ||
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_060 ) ||
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_144 );
+	prof.bHasFoeEffect = prof.bIsDebuffOrArmorBreak;
+	if( Irine::Modules::PlayerBotsModule::GetActiveConfig().skillTagsV2 )
+	{
+		// The rule above also matches magic damage. bHasFoeEffect keeps those skills usable when their
+		// action shows no hit, but they no longer count as debuffs.
+		prof.bIsDebuffOrArmorBreak = ( GetSkillTags( pSkill ) & Irine::Modules::SKILL_TAG_DEBUFF ) != 0;
+		prof.bHasFoeEffect = prof.bHasFoeEffect || prof.bIsDebuffOrArmorBreak;
+	}
 
 	// Collect all root action names belonging to this skill
 	std::vector<std::string> vecRootActions;
@@ -2186,7 +2234,7 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 	// Tight conservative fallback if a skill's hit comes purely from a delayed sub-entity/state effect
 	if( fComputedMax <= 10.f )
 	{
-		if( prof.bIsDebuffOrArmorBreak || IsThreatSkill( pSkill ) )
+		if( prof.bHasFoeEffect || IsThreatSkill( pSkill ) )
 			fComputedMax = 260.f;
 		else
 			fComputedMax = HasRangedBasicAttack() ? 380.f : 175.f;
@@ -3912,6 +3960,11 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 
 	bool bReadyForRaidBurst = ( m_LastScan.hPriorityBoss && !m_LastScan.hPriorityBoss->IsDie() && !m_LastScan.bBossInvulnerable && !m_LastScan.BossThreat.bBotCurrentlyInDanger );
 	bool bCriticalAlly = ( m_LastScan.fLowestHpRatio < (float)cfg.criticalHealThreshold / 100.f );
+	const bool bPvPRoom = m_pActor->GetGameRoom() && m_pActor->GetGameRoom()->bIsPvPRoom();
+	const bool bAllyIsBot = IsBotActor( m_LastScan.hLowestHpAlly );
+	const bool bEmergency = m_LastScan.hLowestHpAlly && BotStrategyUtil::MayUseEmergencyHeal( m_LastScan.fLowestHpRatio,
+		(float)cfg.criticalHealThreshold / 100.f, !bAllyIsBot || !cfg.botImmortal || bPvPRoom );
+	const float fDebuffedDist = m_LastScan.hDebuffedAlly ? XZDist( *m_pActor->GetPosition(), *m_LastScan.hDebuffedAlly->GetPosition() ) : 0.f;
 	CDnPlayerActor* pHumanActor = ( m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() )
 		? static_cast<CDnPlayerActor*>( m_LastScan.hHumanLeader.GetPointer() ) : NULL;
 
@@ -3949,6 +4002,11 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 
 		bool bIsHeal = IsHealSkill( pSkill );
 		bool bIsCure = IsCureSkill( pSkill );
+		const BotRelicInfo* pRelic = cfg.skillTagsV2 ? BotStrategyUtil::FindRelic( pSkill->GetClassID() ) : NULL;
+		bool bIsEmergency = pRelic && ( pRelic->tags & SKILL_TAG_EMERGENCY );
+		// A relic lands in front of the bot and helps only allies near that spot
+		if( pRelic && bIsHeal && ( !BotStrategyUtil::RelicReachesAlly( *pRelic, fAllyDist ) || ( bIsEmergency && !bEmergency ) ) )
+			continue;
 		bool bIsRaidBurst = IsRaidBurstBuffSkill( pSkill );
 		bool bIsBuff = IsPartyOrSelfBuffSkill( pSkill );
 
@@ -3998,10 +4056,16 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 			if( bCriticalAlly || m_LastScan.bHumanInDanger ) nPriority += 30;
 			if( m_LastScan.bSelfInCriticalHp || HasCombatStrategy( CS_DEFENSIVE ) ) nPriority += 15;
 			if( HasCombatStrategy( CS_HEALER ) ) nPriority += 10;
+			if( bIsEmergency ) nPriority += 5;
 		}
-		else if( bNeedCure && bIsCure && fAllyDist <= 850.f )
+		else if( bNeedCure && bIsCure && ( pRelic ? BotStrategyUtil::RelicReachesAlly( *pRelic, fDebuffedDist ) : fAllyDist <= 850.f ) )
 		{
 			nPriority = 94;
+		}
+		else if( pRelic && bIsCure && bWantBuff && bReadyForRaidBurst )
+		{
+			// The Relic of Cure also raises the party's light attack
+			nPriority = 70;
 		}
 		else if( bWantBuff && bIsRaidBurst && ( bReadyForRaidBurst || m_LastScan.nAliveEnemyCount >= 3 ) )
 		{
@@ -4038,7 +4102,9 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	if( m_eMoveState == MoveState_Moving )
 		SendStopPacket();
 
-	if( bNeedHeal && m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() )
+	if( cfg.skillTagsV2 && bNeedCure && !bChosenIsHeal && IsCureSkill( pChosen ) )
+		FacePosition( *m_LastScan.hDebuffedAlly->GetPosition() );
+	else if( bNeedHeal && m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() )
 		FacePosition( *m_LastScan.hLowestHpAlly->GetPosition() );
 	else if( m_hTargetActor && !m_hTargetActor->IsDie() )
 		FacePosition( *m_hTargetActor->GetPosition() );
@@ -4127,7 +4193,7 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		// StanceChange skills (Flash/Hacking/Siege/Demolition) and enemy-targeted detonation actives!
 		bool bIsOffensiveTarget = ( pSkill->GetTargetType() == CDnSkill::Enemy || pSkill->GetTargetType() == CDnSkill::All );
 		if( !prof.bHasHitSignal && !prof.bHasProjectile && !prof.bIsSummon && !prof.bIsStanceChange &&
-			!prof.bIsDebuffOrArmorBreak && !IsThreatSkill( pSkill ) && !bIsOffensiveTarget )
+			!prof.bHasFoeEffect && !IsThreatSkill( pSkill ) && !bIsOffensiveTarget )
 			continue;
 
 		// STRICT ENGINE DISTANCE & VERTICAL REACH CHECK (never casts when enemy is too far or out of reach!)
@@ -4916,8 +4982,26 @@ bool CDnAIBotController::HasSkillBlow( CDnSkill* pSkill, int nBlowIndex )
 	return false;
 }
 
+uint32_t CDnAIBotController::GetSkillTags( CDnSkill* pSkill )
+{
+	using namespace Irine::Modules;
+	if( !pSkill ) return SKILL_TAG_NONE;
+	uint32_t uTags = ( pSkill->GetAdditionalThreat() > 0 ) ? SKILL_TAG_TAUNT : SKILL_TAG_NONE;
+	if( const BotRelicInfo* pRelic = BotStrategyUtil::FindRelic( pSkill->GetClassID() ) )
+		uTags |= pRelic->tags;
+	for( DWORD i = 0; i < pSkill->GetStateEffectCount(); ++i )
+	{
+		CDnSkill::StateEffectStruct* pSE = pSkill->GetStateEffectFromIndex( i );
+		if( pSE )
+			uTags |= GetEffectTags( pSkill, *pSE );
+	}
+	return uTags;
+}
+
 bool CDnAIBotController::IsHealSkill( CDnSkill* pSkill )
 {
+	if( Irine::Modules::PlayerBotsModule::GetActiveConfig().skillTagsV2 )
+		return ( GetSkillTags( pSkill ) & Irine::Modules::SKILL_TAG_HEAL ) != 0;
 	if( !pSkill || pSkill->GetTargetType() == CDnSkill::Enemy ) return false;
 	return HasSkillBlow( pSkill, STATE_BLOW::BLOW_011 ) ||
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_012 ) ||
@@ -4927,6 +5011,8 @@ bool CDnAIBotController::IsHealSkill( CDnSkill* pSkill )
 
 bool CDnAIBotController::IsCureSkill( CDnSkill* pSkill )
 {
+	if( Irine::Modules::PlayerBotsModule::GetActiveConfig().skillTagsV2 )
+		return ( GetSkillTags( pSkill ) & Irine::Modules::SKILL_TAG_CURE ) != 0;
 	if( !pSkill || pSkill->GetTargetType() == CDnSkill::Enemy ) return false;
 	return HasSkillBlow( pSkill, STATE_BLOW::BLOW_069 );
 }
@@ -4969,6 +5055,8 @@ bool CDnAIBotController::IsIceStackSkill( CDnSkill* pSkill )
 bool CDnAIBotController::IsThreatSkill( CDnSkill* pSkill )
 {
 	if( !pSkill ) return false;
+	if( Irine::Modules::PlayerBotsModule::GetActiveConfig().skillTagsV2 )
+		return ( GetSkillTags( pSkill ) & Irine::Modules::SKILL_TAG_TAUNT ) != 0;
 	return ( pSkill->GetAdditionalThreat() > 0 ) ||
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_030 ) ||
 		HasSkillBlow( pSkill, STATE_BLOW::BLOW_055 ) ||

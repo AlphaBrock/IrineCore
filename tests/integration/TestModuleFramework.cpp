@@ -7,6 +7,7 @@
 #include "ModuleLoader.h"
 #ifdef IRINE_MOD_PLAYER_BOTS
 #include "PlayerBotsModule.h"
+#include "BotClassRotation.h"
 #include "BotPartyTactics.h"
 #endif
 #ifdef IRINE_MOD_MAP_WARP
@@ -426,6 +427,70 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
             check(PlayerBotsModule::GetCalloutText("BehindYou", L"fallback") == L"\u5c0f\u5fc3\u80cc\u540e\uff01" &&
                   PlayerBotsModule::GetCalloutText("NoSuchKey", L"fallback") == L"fallback",
                   "Player-Bots callouts are read as UTF-8 and fall back to English");
+
+            // Skill tags. Effects are { blow, apply, first number of the value } as the server holds them:
+            // it splits "apply to all" of the table into one effect on the caster and one on the target.
+            {
+                check(cfg.skillTagsV2, "Player-Bots SkillTagsV2 is on by default");
+                using Effects = std::vector<BotSkillEffect>;
+                auto tags = [](int id, int target, int threat, const Effects& effects) {
+                    return BotStrategyUtil::ClassifySkill(id, target, threat, effects);
+                };
+
+                check(tags(212, BOT_TARGET_ENEMY, 0, {{2, 0, 1.61f}, {1, 0, 3757.f}, {134, 1, 1.45f}, {135, 1, 1.45f}}) ==
+                          (SKILL_TAG_DAMAGE | SKILL_TAG_DAMAGE_TAKEN_UP),
+                      "Skill tags: a damage-taken factor above 1 on the foe is an armor break");
+                check(tags(414, BOT_TARGET_PARTY, 0, {{61, 0, 10000.f}, {61, 1, 10000.f}, {134, 0, 0.7f}, {134, 1, 0.7f},
+                                                      {135, 0, 0.7f}, {135, 1, 0.7f}, {58, 0, 1.16f}}) == SKILL_TAG_NONE &&
+                      tags(3414, BOT_TARGET_PARTY, 0, {{134, 4, 0.79f}, {135, 4, 0.79f}}) == SKILL_TAG_NONE &&
+                      tags(0, BOT_TARGET_ENEMY, 0, {{134, 1, 0.7f}}) == SKILL_TAG_NONE,
+                      "Skill tags: protecting the party is not an armor break");
+                check(tags(3208, BOT_TARGET_ENEMY, 0, {{132, 1, 200.f}, {127, 1, -0.14f}, {125, 1, -0.14f}}) == SKILL_TAG_TAUNT &&
+                      (tags(3207, BOT_TARGET_ENEMY, 9703, {{2, 0, 1.59f}, {134, 1, 1.37f}}) & SKILL_TAG_TAUNT) != 0 &&
+                      (tags(412, BOT_TARGET_ENEMY, 0, {{66, 0, 19560.f}, {2, 1, -0.16f}, {29, 1, -0.16f}}) &
+                          (SKILL_TAG_TAUNT | SKILL_TAG_ATTACK_DOWN | SKILL_TAG_DAMAGE)) == (SKILL_TAG_TAUNT | SKILL_TAG_ATTACK_DOWN),
+                      "Skill tags: taunts and skills with extra threat");
+                check(tags(4008, BOT_TARGET_ALL, 0, {{29, 0, 1.59f}, {76, 3, -1.f}, {55, 4, 10221.f}}) ==
+                          (SKILL_TAG_DAMAGE | SKILL_TAG_CONTROL),
+                      "Skill tags: a shield for allies is not a taunt");
+                check(tags(2204, BOT_TARGET_ENEMY, 0, {{29, 0, 2.1f}, {28, 0, 7669.f}, {144, 1, -0.3f}}) ==
+                          (SKILL_TAG_DAMAGE | SKILL_TAG_AILMENT) &&
+                      tags(2209, BOT_TARGET_ENEMY, 0, {{29, 0, 0.48f}, {41, 1, 1.f}}) ==
+                          (SKILL_TAG_DAMAGE | SKILL_TAG_AILMENT | SKILL_TAG_CONTROL),
+                      "Skill tags: frostbite and freeze");
+                check(tags(3401, BOT_TARGET_ENEMY, 0, {{29, 0, 2.f}, {28, 0, 5000.f}, {242, 1, 5.f}}) == SKILL_TAG_DAMAGE &&
+                      tags(4410, BOT_TARGET_ENEMY, 0, {{29, 0, 2.f}, {42, 1, 0.f}}) == SKILL_TAG_DAMAGE,
+                      "Skill tags: magic damage alone is not a debuff, nor is an ailment without a chance");
+                check(tags(4501, BOT_TARGET_ENEMY, 0, {{36, 1, -0.12f}, {39, 1, -0.12f}}) == SKILL_TAG_RESIST_DOWN &&
+                      tags(3213, BOT_TARGET_PARTY, 0, {{38, 0, 0.2f}, {38, 1, 0.2f}}) == SKILL_TAG_NONE,
+                      "Skill tags: resistance lowered on the foe, not raised on the party");
+                check(tags(3003, BOT_TARGET_PARTY, 0, {{16, 0, 0.165f}, {16, 1, 0.165f}, {15, 1, 20404.f}}) == SKILL_TAG_HEAL &&
+                      tags(4553, BOT_TARGET_PARTY, 0, {{140, 1, 2.5f}, {15, 1, 24294.f}, {69, 1, 10.f}}) == (SKILL_TAG_HEAL | SKILL_TAG_CURE) &&
+                      tags(4415, BOT_TARGET_ALL, 0, {{29, 0, 2.15f}, {140, 4, 0.f}}) == SKILL_TAG_DAMAGE,
+                      "Skill tags: heals and cures; an attack that also heals stays an attack");
+
+                const Effects relicLevel = {{167, 0, 13.f}};
+                check(tags(3403, BOT_TARGET_PARTY, 0, relicLevel) == SKILL_TAG_HEAL &&
+                      tags(3422, BOT_TARGET_SELF, 0, relicLevel) == SKILL_TAG_CURE &&
+                      tags(3412, BOT_TARGET_SELF, 0, relicLevel) == (SKILL_TAG_HEAL | SKILL_TAG_EMERGENCY) &&
+                      tags(3409, BOT_TARGET_SELF, 0, relicLevel) == SKILL_TAG_DAMAGE &&
+                      tags(4207, BOT_TARGET_SELF, 0, relicLevel) == SKILL_TAG_NONE,
+                      "Skill tags: relics are known by their skill ID, towers are not relics");
+
+                const BotRelicInfo* heal = BotStrategyUtil::FindRelic(3403);
+                const BotRelicInfo* miracle = BotStrategyUtil::FindRelic(3412);
+                const BotRelicInfo* lightning = BotStrategyUtil::FindRelic(3409);
+                check(heal && miracle && lightning && !BotStrategyUtil::FindRelic(3003) &&
+                      BotStrategyUtil::RelicReachesAlly(*heal, 0.f) && BotStrategyUtil::RelicReachesAlly(*heal, 900.f) &&
+                      !BotStrategyUtil::RelicReachesAlly(*heal, 1000.f) &&
+                      !BotStrategyUtil::RelicReachesAlly(*miracle, 0.f) && BotStrategyUtil::RelicReachesAlly(*miracle, 340.f) &&
+                      !BotStrategyUtil::RelicReachesAlly(*lightning, 400.f),
+                      "Relics help only allies near the spot where they land");
+                check(BotStrategyUtil::MayUseEmergencyHeal(0.30f, 0.42f, true) &&
+                      !BotStrategyUtil::MayUseEmergencyHeal(0.42f, 0.42f, true) &&
+                      !BotStrategyUtil::MayUseEmergencyHeal(0.10f, 0.42f, false),
+                      "The emergency relic is kept for allies who may die");
+            }
 
             auto near_ = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
             check(near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 0, 7, false), 30.f) &&
