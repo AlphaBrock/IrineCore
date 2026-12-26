@@ -85,6 +85,7 @@ CDnMonsterActor::CDnMonsterActor( int nClassID, bool bProcess )
 #endif
 
 	m_bChangeAxisOnFinishAction = false;
+	m_fChangeAxisAngle = 0.f;
 
 	m_isPuppetSummonMonster = false;
 
@@ -1472,7 +1473,9 @@ void CDnMonsterActor::OnSignal( SignalTypeEnum Type, void *pPtr, LOCAL_TIME Loca
 			break;
 		case STE_ChangeAxis:
 			{
+				ChangeAxisStruct* pStruct = static_cast<ChangeAxisStruct*>( pPtr );
 				m_bChangeAxisOnFinishAction = true;
+				m_fChangeAxisAngle = pStruct ? pStruct->fAngle : 0.f;
 			}
 			break;
 #ifdef PRE_ADD_CHANGE_MONSTER_SKIN
@@ -1578,9 +1581,20 @@ void CDnMonsterActor::OnFinishAction(const char* szPrevAction, const char *szNex
 	if( m_bChangeAxisOnFinishAction )
 	{
 		EtVector2 vView = EtVec3toVec2( *GetLookDir() );
-		vView *= -1.f;
+		if( m_fChangeAxisAngle != 0.f )
+		{
+			float fRad = EtToRadian( m_fChangeAxisAngle );
+			float fCos = cosf( fRad );
+			float fSin = sinf( fRad );
+			vView = EtVector2( vView.x * fCos - vView.y * fSin, vView.x * fSin + vView.y * fCos );
+		}
+		else
+		{
+			vView *= -1.f;
+		}
 		Look( vView, true );
 		m_bChangeAxisOnFinishAction = false;
+		m_fChangeAxisAngle = 0.f;
 	}
 
 	if( m_pAi ) 

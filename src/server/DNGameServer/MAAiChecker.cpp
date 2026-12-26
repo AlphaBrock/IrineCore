@@ -773,6 +773,8 @@ bool CMAAiCheckerManager::bLoadChecker( lua_tinker::table& t )
 
 #if defined( PRE_FIX_68096 )	
 	int iGlobalCoolTimeIndex = t.get<int>("globalcooltime");
+	if( iGlobalCoolTimeIndex <= 0 )
+		iGlobalCoolTimeIndex = t.get<int>("globalcooltime1");
 	if( iGlobalCoolTimeIndex > 0 )
 		m_vActorChecker.push_back( new CMAAiActorGlobalCoolTimeChecker(iGlobalCoolTimeIndex-1) );
 
@@ -788,6 +790,8 @@ bool CMAAiCheckerManager::bLoadChecker( lua_tinker::table& t )
 	}
 #else
 	int iGlobalCoolTimeIndex = t.get<int>("globalcooltime");
+	if( iGlobalCoolTimeIndex <= 0 )
+		iGlobalCoolTimeIndex = t.get<int>("globalcooltime1");
 	if( iGlobalCoolTimeIndex > 0 )
 		m_vActorChecker.push_back( new CMAAiActorGlobalCoolTimeChecker(iGlobalCoolTimeIndex-1) );
 #endif

@@ -98,6 +98,7 @@ protected:
 
 	int		m_nAutoRecallRange;
 	bool m_bChangeAxisOnFinishAction;
+	float m_fChangeAxisAngle;
 
 #ifdef PRE_ADD_TRANSFORM_MONSTER_ACTOR
 	int m_nSwapActorID;

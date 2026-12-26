@@ -75,6 +75,7 @@ protected:
 #endif
 
 	bool m_bChangeAxisOnFinishAction;
+	float m_fChangeAxisAngle;
 
 #ifdef PRE_ADD_CHANGE_MONSTER_SKIN
 	bool m_bChangeSkin;

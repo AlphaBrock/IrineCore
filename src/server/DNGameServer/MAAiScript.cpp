@@ -52,6 +52,13 @@ AiScriptLoader::~AiScriptLoader()
 			SAFE_DELETE( (*itor).second.m_SkillTable[i].pMAAiCheckerManager );
 		}
 #endif // PRE_ADD_64990
+		for( UINT i=0 ; i<(*itor).second.m_RandomSkillTable.size() ; ++i )
+		{
+			for( UINT j=0 ; j<(*itor).second.m_RandomSkillTable[i].size() ; ++j )
+			{
+				SAFE_DELETE( (*itor).second.m_RandomSkillTable[i][j].pMAAiCheckerManager );
+			}
+		}
 		for( UINT i=0 ; i<(*itor).second.m_AISkillProcessorTable.size() ; ++i )
 		{
 			SAFE_DELETE( (*itor).second.m_AISkillProcessorTable[i].pMAAiProcessorManager );
@@ -236,6 +243,11 @@ bool AiScriptLoader::LoadActionTable(lua_tinker::table& t, int nIdx, OUT ActionT
 		at.iGlobalCoolTimeIndex[0] = t.get<int>("globalcooltime")-1;
 		_ASSERT( at.iGlobalCoolTimeIndex[0] >= 0 );
 	}
+	else if( t.get<const char*>("globalcooltime1") )
+	{
+		at.iGlobalCoolTimeIndex[0] = t.get<int>("globalcooltime1")-1;
+		_ASSERT( at.iGlobalCoolTimeIndex[0] >= 0 );
+	}
 	for( int i=1 ; i<ActionTableCommon::eCommon::MaxGlobalCoolTime ; ++i )
 	{
 		char szBuf[MAX_PATH];
@@ -248,6 +260,11 @@ bool AiScriptLoader::LoadActionTable(lua_tinker::table& t, int nIdx, OUT ActionT
 	if( t.get<const char*>("globalcooltime") )
 	{
 		at.iGlobalCoolTimeIndex = t.get<int>("globalcooltime")-1;
+		_ASSERT( at.iGlobalCoolTimeIndex >= 0 );
+	}
+	else if( t.get<const char*>("globalcooltime1") )
+	{
+		at.iGlobalCoolTimeIndex = t.get<int>("globalcooltime1")-1;
 		_ASSERT( at.iGlobalCoolTimeIndex >= 0 );
 	}
 #endif
@@ -648,6 +665,8 @@ bool AiScriptLoader::LoadScript(const char* szFilename)
 	if( !MonsterSkillAI::LoadSkillTable(pLua, data.m_SkillTable) )
 		return false;
 #endif // PRE_ADD_64990
+	if( !MonsterSkillAI::LoadRandomSkillTable(pLua, data.m_RandomSkillTable) )
+		return false;
 	
 	for ( int i = 0 ; i < data.m_nNearTableCnt ; i++ )
 	{
@@ -1970,9 +1989,9 @@ bool MAAiScript::LoadScript(const char* szFilename)
 	if( pRoom && pRoom->bIsPvPRoom() )
 		nType = 1;
 	
-	m_SkillAI.Initialize(&(m_Data.m_SkillTable[nType]), m_hActor);
+	m_SkillAI.Initialize(&(m_Data.m_SkillTable[nType]), m_hActor, &(m_Data.m_RandomSkillTable));
 #else
-	m_SkillAI.Initialize(&(m_Data.m_SkillTable), m_hActor);
+	m_SkillAI.Initialize(&(m_Data.m_SkillTable), m_hActor, &(m_Data.m_RandomSkillTable));
 #endif // PRE_ADD_64990
 	return m_bValidAI;
 

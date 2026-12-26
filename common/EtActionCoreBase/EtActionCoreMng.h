@@ -46,6 +46,8 @@ protected:
 protected:
 	void ReleaseContainer( ActionContainerStruct *pStruct );
 	std::vector<CEtActionBase::ActionElementStruct *> *GetAction( const char *szFileName, CEtActionBase *pAction );
+	bool LoadActionElements( CStream *pStream, int nVersion, int nActionCount, const char *szParentFileName, CEtActionBase *pAction, ActionContainerStruct *pContainer, std::vector<std::string> *szVecNameList = NULL, std::vector<DWORD> *nVecOffsetList = NULL );
+	std::vector<CEtActionBase::ActionElementStruct *> *FinalizeActionContainer( const char *szFileName, CEtActionBase *pAction, ActionContainerStruct *pContainer );
 
 public:
 	bool Initialize( bool bUseDynamic = true );

@@ -2,6 +2,7 @@
 #include "EtActionCoreMng.h"
 #include "EtActionSignal.h"
 #include "EtResourceMng.h"
+#include "SignalHeader.h"
 #ifdef PRE_ADD_ACTION_DYNAMIC_OPTIMIZE
 #include <mmsystem.h>
 #endif
@@ -68,6 +69,19 @@ bool CEtActionCoreMng::IsActionObject( const char *szFullPathName )
 	CResMngStream Stream( szBuffer );
 	if( !Stream.IsValid() ) return false;
 	return true;
+}
+
+static int GetExtraActionHeaderBytes( int nVersion )
+{
+	switch( nVersion ) {
+		case 1: return 0;
+		case 2: return 4;
+		case 3: return 8;
+		case 4: return 9;
+		case 5: return 13;
+		case 6: return 14;
+		default: return -1;
+	}
 }
 
 bool Compare_Order( CEtActionSignal *a, CEtActionSignal *b )
@@ -144,80 +158,62 @@ std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionM
 	ScopeLock<CSyncLock> Lock(m_SyncLock, m_bUseDynamic);
 
 	int nSize = pStream->Size();
+	if( nSize <= 0 ) return NULL;
 	char *pBuffer = new char[ nSize + 1 ];
 
 	memset( pBuffer, 0, nSize + 1 );
 	pStream->Read( pBuffer, nSize );
-	std::vector<char *> pVecStreamList;
-	std::vector<int> nVecSizeList;
 
+	ActionContainerStruct *pContainer = new ActionContainerStruct;
+	pContainer->nRefCount = 1;
+	pContainer->pCheckPreSignalFunc = pAction->m_pCheckPreSignalFunc;
+	pContainer->pCheckPostSignalFunc = pAction->m_pCheckPostSignalFunc;
 #ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-	std::vector<std::string> szVecFileNameList;
-	std::vector<DWORD> nVecFileOffset;
+	pContainer->pCheckInitSignalFunc = pAction->m_pCheckInitSignalFunc;
 #endif
+	pContainer->szFileName = szFileName;
+	pContainer->szVecUsingElementList = pAction->GetUsingElementList();
+	pAction->GetUsingElementList().clear();
 
-	int nTotalSize = sizeof(ActionHeader);
-
+	bool bLoadedAny = false;
 	char *pToken = strtok( pBuffer, "\n\r" );
 	ActionHeader Header;
-	int nActionCount = 0;
-	char *pTemp;
 	while( pToken ) {
-		CResMngStream *pStream = new CResMngStream( pToken );
-		if( !pStream->IsValid() ) {
-			SAFE_DELETE( pStream );
+		CResMngStream *pSubStream = new CResMngStream( pToken );
+		if( !pSubStream->IsValid() ) {
+			SAFE_DELETE( pSubStream );
 			pToken = strtok( NULL, "\n\r" );
 			continue;
 		}
-		pStream->Read( &Header, sizeof(Header) );
-		if( strcmp( Header.szHeaderString, "Eternity Action File" ) != NULL ) {
-			SAFE_DELETE( pStream );
+		memset( &Header, 0, sizeof(Header) );
+		if( pSubStream->Read( &Header, sizeof(Header) ) != (int)sizeof(Header) ||
+			strcmp( Header.szHeaderString, "Eternity Action File" ) != 0 ||
+			GetExtraActionHeaderBytes( Header.nVersion ) < 0 ||
+			Header.nActionCount < 0 ) {
+			SAFE_DELETE( pSubStream );
 			pToken = strtok( NULL, "\n\r" );
 			continue;
 		}
-#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-		szVecFileNameList.push_back( pToken );
-		ToLowerA( szVecFileNameList[szVecFileNameList.size()-1] );
-		nVecFileOffset.push_back( nActionCount );
-#endif
-		nActionCount += Header.nActionCount;
 
-		int nCurSize = pStream->Size() - sizeof(ActionHeader);
-		nTotalSize += nCurSize;
+		std::string szParentFileName = pToken;
+		ToLowerA( szParentFileName );
 
-		pTemp = new char[nCurSize];
-		pStream->Read( pTemp, nCurSize );
+		if( LoadActionElements( pSubStream, Header.nVersion, Header.nActionCount, szParentFileName.c_str(), pAction, pContainer ) ) {
+			bLoadedAny = true;
+		}
 
-		pVecStreamList.push_back( pTemp );
-		nVecSizeList.push_back( nCurSize );
-
-		SAFE_DELETE( pStream );
+		SAFE_DELETE( pSubStream );
 		pToken = strtok( NULL, "\n\r" );
 	}
 	SAFE_DELETEA( pBuffer );
 
-	pBuffer = new char[nTotalSize];
-	CMemoryStream MergeStream( pBuffer, nTotalSize );
-
-
-	Header.nActionCount = nActionCount;
-	MergeStream.Write( &Header, sizeof(ActionHeader) );
-
-	for( DWORD i=0; i<pVecStreamList.size(); i++ ) {
-		MergeStream.Write( pVecStreamList[i], nVecSizeList[i] );
+	if( !bLoadedAny ) {
+		pContainer->pCheckPostSignalFunc = NULL;
+		ReleaseContainer( pContainer );
+		return NULL;
 	}
-	SAFE_DELETE_AVEC( pVecStreamList );
 
-	MergeStream.Seek( 0, SEEK_SET );
-	MergeStream.SetName( szFileName );
-#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-	std::vector<CEtActionBase::ActionElementStruct *> *pResult = LoadActionBasic( &MergeStream, pAction, &szVecFileNameList, &nVecFileOffset );
-#else
-	std::vector<CEtActionBase::ActionElementStruct *> *pResult = LoadActionBasic( &MergeStream, pAction );
-#endif
-	SAFE_DELETEA( pBuffer );
-
-	return pResult;
+	return FinalizeActionContainer( szFileName, pAction, pContainer );
 }
 
 std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionMulti( const char *szFileName, CEtActionBase *pAction )
@@ -230,91 +226,86 @@ std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionM
 	return LoadActionMulti( &Stream, pAction );
 }
 
-#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionBasic( CStream *pStream, CEtActionBase *pAction, std::vector<std::string> *szVecNameList, std::vector<DWORD> *nVecOffsetList )
-#else
-std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionBasic( CStream *pStream, CEtActionBase *pAction )
-#endif
+bool CEtActionCoreMng::LoadActionElements( CStream *pStream, int nVersion, int nActionCount, const char *szParentFileName, CEtActionBase *pAction, ActionContainerStruct *pContainer, std::vector<std::string> *szVecNameList, std::vector<DWORD> *nVecOffsetList )
 {
-	char *szFileName = (char *)pStream->GetName();
-	std::vector<CEtActionBase::ActionElementStruct *> *pExistAction = GetAction( szFileName, pAction );
-	if( pExistAction ) return pExistAction;
-	ScopeLock<CSyncLock> Lock(m_SyncLock, m_bUseDynamic);
+	const int nExtraBytes = GetExtraActionHeaderBytes( nVersion );
+	if( nExtraBytes < 0 || nActionCount < 0 || !pStream || !pContainer )
+		return false;
 
-
-	ActionHeader Header;
-	memset( &Header, 0, sizeof(Header) );
-
-	if( !pStream->IsValid() ) return NULL;
-
-	pStream->Read( &Header, sizeof(Header) );
-	// Check header
-	if( strcmp( Header.szHeaderString, "Eternity Action File" ) != NULL || Header.nVersion != 1 ) {
-		return NULL;
-	}
-	
-	char szFileNameTemp[256];
-	_GetFullFileName( szFileNameTemp, _countof(szFileNameTemp), szFileName );
-	_strlwr( szFileNameTemp );
-
-
-	// Loading
-	int nSignalCount;
-	ActionContainerStruct *pContainer = new ActionContainerStruct;
-	CEtActionBase::ActionElementStruct *pStruct;
-	pContainer->nRefCount = 1;
-	pContainer->pCheckPreSignalFunc = pAction->m_pCheckPreSignalFunc;
-	pContainer->pCheckPostSignalFunc = pAction->m_pCheckPostSignalFunc;
-#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-	pContainer->pCheckInitSignalFunc = pAction->m_pCheckInitSignalFunc;
-#endif
-	pContainer->szFileName = szFileName;
-	pContainer->szVecUsingElementList = pAction->GetUsingElementList();
-	pAction->GetUsingElementList().clear();
-
-	for( int i=0; i<Header.nActionCount; i++ ) {
-		pStruct = new CEtActionBase::ActionElementStruct;
+	int nSignalCount = 0;
+	for( int i=0; i<nActionCount; i++ ) {
+		CEtActionBase::ActionElementStruct *pStruct = new CEtActionBase::ActionElementStruct;
 #ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
 		if( szVecNameList && nVecOffsetList ) {
-			std::string szTempName;
 			for( int j=(int)nVecOffsetList->size()-1; j>=0; j-- ) {
 				if( i >= (int)(*nVecOffsetList)[j] ) {
 					pStruct->szParentFileName = (*szVecNameList)[j];
-					
 					break;
 				}
 			}
 		}
-		else {
-			pStruct->szParentFileName = szFileNameTemp;
+		else if( szParentFileName ) {
+			pStruct->szParentFileName = szParentFileName;
 		}
 #endif
 
 		ReadStdString( pStruct->szName, pStream );
-
 		ReadStdString( pStruct->szLinkAniName, pStream );
-		pStream->Read( &pStruct->dwLength, sizeof(DWORD) );
+		if( pStream->Read( &pStruct->dwLength, sizeof(DWORD) ) != (int)sizeof(DWORD) ) {
+			SAFE_DELETE( pStruct );
+			return false;
+		}
 
-	 	ReadStdString( pStruct->szNextActionName, pStream );
+		ReadStdString( pStruct->szNextActionName, pStream );
 
 		// #33608 Clear the next action string if it is "none" in the action tool.
 		if( stricmp( pStruct->szNextActionName.c_str(), "none" ) == 0 )
 			pStruct->szNextActionName.clear();
 
-		pStream->Read( &pStruct->dwBlendFrame, sizeof(DWORD) );
-		pStream->Read( &pStruct->dwNextActionFrame, sizeof(DWORD) );
-		pStream->Read( &nSignalCount, sizeof(int) );
+		if( pStream->Read( &pStruct->dwBlendFrame, sizeof(DWORD) ) != (int)sizeof(DWORD) ||
+			pStream->Read( &pStruct->dwNextActionFrame, sizeof(DWORD) ) != (int)sizeof(DWORD) ) {
+			SAFE_DELETE( pStruct );
+			return false;
+		}
 
-		for( int j=0; j<nSignalCount; j++ ) 
+		// ACT v2..v6 store version-specific per-action metadata between dwNextActionFrame and nSignalCount.
+		// ACT v6 additionally flags a 1-byte per-signal trailer in extraBuf[13].
+		bool bHasSignalTrailer = false;
+		if( nExtraBytes > 0 ) {
+			unsigned char extraBuf[16] = { 0, };
+			if( pStream->Read( extraBuf, nExtraBytes ) != nExtraBytes ) {
+				SAFE_DELETE( pStruct );
+				return false;
+			}
+			if( nVersion == 6 && extraBuf[13] != 0 )
+				bHasSignalTrailer = true;
+		}
+
+		nSignalCount = 0;
+		if( pStream->Read( &nSignalCount, sizeof(int) ) != (int)sizeof(int) || nSignalCount < 0 ) {
+			SAFE_DELETE( pStruct );
+			return false;
+		}
+
+		for( int j=0; j<nSignalCount; j++ )
 		{
 			CEtActionSignal *pSignal = new CEtActionSignal;
 			pSignal->SetSignalListArrayIndex( j );
 
-			if( pSignal->LoadSignal( pStream ) == false ) {
+			bool bLoaded = pSignal->LoadSignal( pStream );
+			if( bHasSignalTrailer ) {
+				unsigned char cTrailer = 0;
+				pStream->Read( &cTrailer, 1 );
+			}
+			if( !bLoaded ) {
 				SAFE_DELETE( pSignal );
 				continue;
 			}
-			if( pAction->IsIgnoreSignal( pSignal->GetSignalIndex() ) == true ) {
+			if( !IsKnownSignalIndex( pSignal->GetSignalIndex() ) ) {
+				SAFE_DELETE( pSignal );
+				continue;
+			}
+			if( pAction && pAction->IsIgnoreSignal( pSignal->GetSignalIndex() ) == true ) {
 				SAFE_DELETE( pSignal );
 				continue;
 			}
@@ -353,12 +344,19 @@ std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionB
 
 		pContainer->pVecActionElementList.push_back( pStruct );
 	}
-	// Map Search 
+
+	return true;
+}
+
+std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::FinalizeActionContainer( const char *szFileName, CEtActionBase *pAction, ActionContainerStruct *pContainer )
+{
+	// Map Search
 	for( DWORD i=0; i<pContainer->pVecActionElementList.size(); i++ ) {
 		pContainer->MapSearch.insert( make_pair( pContainer->pVecActionElementList[i]->szName.c_str(), (int)i ) );
 	}
 
-	pAction->SetSearchMap( &pContainer->MapSearch );
+	if( pAction )
+		pAction->SetSearchMap( &pContainer->MapSearch );
 	m_szMapContainerList.insert( make_pair( szFileName, pContainer ) );
 
 	// If it is a newly loaded file, call CheckPreSignal to preload required data.
@@ -374,14 +372,74 @@ std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionB
 
 		for( DWORD j=0; j<pElement->pVecSignalList.size(); j++ ) {
 #ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
-			pContainer->pCheckInitSignalFunc( pElement, i, pElement->pVecSignalList[j], j, pAction );
-			if( bCallPreSignal ) pContainer->pCheckPreSignalFunc( pContainer->pVecActionElementList[i], i, pContainer->pVecActionElementList[i]->pVecSignalList[j], j, pAction );
+			if( pContainer->pCheckInitSignalFunc )
+				pContainer->pCheckInitSignalFunc( pElement, i, pElement->pVecSignalList[j], j, pAction );
+			if( bCallPreSignal && pContainer->pCheckPreSignalFunc )
+				pContainer->pCheckPreSignalFunc( pContainer->pVecActionElementList[i], i, pContainer->pVecActionElementList[i]->pVecSignalList[j], j, pAction );
 #else
-			pContainer->pCheckPreSignalFunc( pContainer->pVecActionElementList[i], i, pContainer->pVecActionElementList[i]->pVecSignalList[j], j, pAction );
+			if( pContainer->pCheckPreSignalFunc )
+				pContainer->pCheckPreSignalFunc( pContainer->pVecActionElementList[i], i, pContainer->pVecActionElementList[i]->pVecSignalList[j], j, pAction );
 #endif
 		}
 	}
 	return &pContainer->pVecActionElementList;
+}
+
+#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
+std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionBasic( CStream *pStream, CEtActionBase *pAction, std::vector<std::string> *szVecNameList, std::vector<DWORD> *nVecOffsetList )
+#else
+std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionBasic( CStream *pStream, CEtActionBase *pAction )
+#endif
+{
+	char *szFileName = (char *)pStream->GetName();
+	std::vector<CEtActionBase::ActionElementStruct *> *pExistAction = GetAction( szFileName, pAction );
+	if( pExistAction ) return pExistAction;
+	ScopeLock<CSyncLock> Lock(m_SyncLock, m_bUseDynamic);
+
+
+	ActionHeader Header;
+	memset( &Header, 0, sizeof(Header) );
+
+	if( !pStream->IsValid() ) return NULL;
+
+	if( pStream->Read( &Header, sizeof(Header) ) != (int)sizeof(Header) ) {
+		return NULL;
+	}
+	// Check header (supports ACT v1..v6)
+	if( strcmp( Header.szHeaderString, "Eternity Action File" ) != 0 ||
+		GetExtraActionHeaderBytes( Header.nVersion ) < 0 ||
+		Header.nActionCount < 0 ) {
+		return NULL;
+	}
+
+	char szFileNameTemp[256];
+	_GetFullFileName( szFileNameTemp, _countof(szFileNameTemp), szFileName );
+	_strlwr( szFileNameTemp );
+
+	ActionContainerStruct *pContainer = new ActionContainerStruct;
+	pContainer->nRefCount = 1;
+	pContainer->pCheckPreSignalFunc = pAction ? pAction->m_pCheckPreSignalFunc : NULL;
+	pContainer->pCheckPostSignalFunc = pAction ? pAction->m_pCheckPostSignalFunc : NULL;
+#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
+	pContainer->pCheckInitSignalFunc = pAction ? pAction->m_pCheckInitSignalFunc : NULL;
+#endif
+	pContainer->szFileName = szFileName;
+	if( pAction ) {
+		pContainer->szVecUsingElementList = pAction->GetUsingElementList();
+		pAction->GetUsingElementList().clear();
+	}
+
+#ifdef PRE_FIX_CLIENT_MEMOPTIMIZE
+	if( !LoadActionElements( pStream, Header.nVersion, Header.nActionCount, szFileNameTemp, pAction, pContainer, szVecNameList, nVecOffsetList ) ) {
+#else
+	if( !LoadActionElements( pStream, Header.nVersion, Header.nActionCount, szFileNameTemp, pAction, pContainer ) ) {
+#endif
+		pContainer->pCheckPostSignalFunc = NULL;
+		ReleaseContainer( pContainer );
+		return NULL;
+	}
+
+	return FinalizeActionContainer( szFileName, pAction, pContainer );
 }
 
 std::vector<CEtActionBase::ActionElementStruct *> *CEtActionCoreMng::LoadActionBasic( const char *szFileName, CEtActionBase *pAction )
@@ -413,8 +471,10 @@ void CEtActionCoreMng::RemoveAction( const char *szFileName, CEtActionBase *pAct
 void CEtActionCoreMng::ReleaseContainer( ActionContainerStruct *pStruct )
 {
 	for( DWORD j=0; j<pStruct->pVecActionElementList.size(); j++ ) {
-		for( DWORD k=0; k<pStruct->pVecActionElementList[j]->pVecSignalList.size(); k++ ) {
-			pStruct->pCheckPostSignalFunc( pStruct->pVecActionElementList[j], j, pStruct->pVecActionElementList[j]->pVecSignalList[k], k, NULL );
+		if( pStruct->pCheckPostSignalFunc ) {
+			for( DWORD k=0; k<pStruct->pVecActionElementList[j]->pVecSignalList.size(); k++ ) {
+				pStruct->pCheckPostSignalFunc( pStruct->pVecActionElementList[j], j, pStruct->pVecActionElementList[j]->pVecSignalList[k], k, NULL );
+			}
 		}
 		SAFE_DELETE_PVEC( pStruct->pVecActionElementList[j]->pVecSignalList );
 	}

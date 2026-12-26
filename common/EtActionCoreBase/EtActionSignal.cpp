@@ -368,11 +368,9 @@ bool CEtActionSignal::SkipSignal( CStream *pStream )
 	}
 
 	for( int i=0; i<nTableCount; i++ ) {
-		char szBuf[4096] = {0,};
-		int nSize;		
+		int nSize = 0;
 		pStream->Read( &nSize, sizeof(int) );
-		if( nSize ) {
-			if( nSize >= 4096 ) nSize = 4095;
+		if( nSize > 0 ) {
 			pStream->Seek( nSize, SEEK_CUR );
 		}
 	}

@@ -70,6 +70,7 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				MonsterSkillTable _skilltable;
 
 				_skilltable.nSkillIndex		= nSkillIndex;
+				_skilltable.nSkillRandomIndex = LocalT.get<int>("skill_random_index");
 				_skilltable.iLuaSkillIndex	= (j-1);
 				_skilltable.nCooltime		= LocalT.get<int>("cooltime");
 				_skilltable.nRangeMin		= LocalT.get<int>("rangemin");
@@ -100,6 +101,11 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 					_skilltable.iGlobalCoolTimeIndex[0] = LocalT.get<int>("globalcooltime")-1;
 					_ASSERT( _skilltable.iGlobalCoolTimeIndex[0] >= 0 );
 				}
+				else if( LocalT.get<const char*>("globalcooltime1") )
+				{
+					_skilltable.iGlobalCoolTimeIndex[0] = LocalT.get<int>("globalcooltime1")-1;
+					_ASSERT( _skilltable.iGlobalCoolTimeIndex[0] >= 0 );
+				}
 				
 				for( int i=1 ; i<ActionTableCommon::eCommon::MaxGlobalCoolTime ; ++i )
 				{
@@ -113,6 +119,11 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				if( LocalT.get<const char*>("globalcooltime") )
 				{
 					_skilltable.iGlobalCoolTimeIndex = LocalT.get<int>("globalcooltime")-1;
+					_ASSERT( _skilltable.iGlobalCoolTimeIndex >= 0 );
+				}
+				else if( LocalT.get<const char*>("globalcooltime1") )
+				{
+					_skilltable.iGlobalCoolTimeIndex = LocalT.get<int>("globalcooltime1")-1;
 					_ASSERT( _skilltable.iGlobalCoolTimeIndex >= 0 );
 				}
 #endif
@@ -220,6 +231,7 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				MonsterSkillTable _skilltable;
 
 				_skilltable.nSkillIndex		= nSkillIndex;
+				_skilltable.nSkillRandomIndex = LocalT.get<int>("skill_random_index");
 				_skilltable.iLuaSkillIndex	= (j-1);
 				_skilltable.nCooltime		= LocalT.get<int>("cooltime");
 				_skilltable.nRangeMin		= LocalT.get<int>("rangemin");
@@ -229,6 +241,20 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				_skilltable.iPriority		= LocalT.get<int>("priority");
 #if defined( PRE_FIX_67719 )
 				_skilltable.fRandomTarget	= LocalT.get<float>("randomtarget");
+				const char* pszRandomTarget = LocalT.get<const char*>("randomtarget");
+				if( pszRandomTarget )
+				{
+					std::string strString(pszRandomTarget);
+					std::vector<std::string> vSplit;
+
+					boost::algorithm::split( vSplit, strString, boost::algorithm::is_any_of(",") );
+
+					if( 1 < vSplit.size() )
+					{
+						_skilltable.fRandomTarget = (float)atof(vSplit[0].c_str());
+						_skilltable.nIgnoreAggroTarget = atoi(vSplit[1].c_str());
+					}
+				}
 #endif
 
 #if defined( PRE_FIX_68096 )
@@ -236,7 +262,12 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				{
 					_skilltable.iGlobalCoolTimeIndex[0] = LocalT.get<int>("globalcooltime")-1;
 					_ASSERT( _skilltable.iGlobalCoolTimeIndex[0] >= 0 );
-				}				
+				}
+				else if( LocalT.get<const char*>("globalcooltime1") )
+				{
+					_skilltable.iGlobalCoolTimeIndex[0] = LocalT.get<int>("globalcooltime1")-1;
+					_ASSERT( _skilltable.iGlobalCoolTimeIndex[0] >= 0 );
+				}
 
 				for( int i=1 ; i<ActionTableCommon::eCommon::MaxGlobalCoolTime ; ++i )
 				{
@@ -250,6 +281,11 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 				if( LocalT.get<const char*>("globalcooltime") )
 				{
 					_skilltable.iGlobalCoolTimeIndex = LocalT.get<int>("globalcooltime")-1;
+					_ASSERT( _skilltable.iGlobalCoolTimeIndex >= 0 );
+				}
+				else if( LocalT.get<const char*>("globalcooltime1") )
+				{
+					_skilltable.iGlobalCoolTimeIndex = LocalT.get<int>("globalcooltime1")-1;
 					_ASSERT( _skilltable.iGlobalCoolTimeIndex >= 0 );
 				}
 #endif
@@ -323,10 +359,122 @@ bool MonsterSkillAI::LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkil
 	return true;
 }
 
-void MonsterSkillAI::Initialize(std::vector<MonsterSkillTable>* pSkilltable, DnActorHandle hActor)
+static bool LoadRandomSkillGroupFromTable( lua_tinker::table& groupTable, OUT MonsterRandomSkillGroup& outGroup )
 {
-	m_pSkillTable	= pSkilltable;
-	m_hActor		= hActor;
+	if( !groupTable.m_obj || !groupTable.m_obj->validate() )
+		return true;
+
+	const int nEntryCount = groupTable.getSize();
+	for( int k = 1; k <= nEntryCount; ++k )
+	{
+		lua_tinker::table entryTable = groupTable.get<lua_tinker::table>( k );
+		if( !entryTable.m_obj || !entryTable.m_obj->validate() )
+			continue;
+
+		int nSkillIndex = entryTable.get<int>( "skill_index" );
+		if( nSkillIndex <= 0 )
+			continue;
+
+		MonsterRandomSkillEntry entry;
+		entry.nSkillIndex = nSkillIndex;
+		entry.nRate = entryTable.get<int>( "rate" );
+		if( entry.nRate <= 0 )
+			entry.nRate = 1;
+
+		if( entryTable.get<const char*>( "next_lua_skill_index" ) )
+			entry.iNextLuaSkillIndex = entryTable.get<int>( "next_lua_skill_index" );
+
+		// Load optional per-entry condition checkers (td, notusedskill, usedskill, etc.).
+		// Use CMAAiActionCheckerManager so 'rate' stays a selection weight rather than an independent coin flip.
+		if( entryTable.get<const char*>( "td" ) ||
+			entryTable.get<const char*>( "notusedskill" ) ||
+			entryTable.get<const char*>( "usedskill" ) ||
+			entryTable.get<const char*>( "selfhppercent" ) ||
+			entryTable.get<const char*>( "selfhppercentrange" ) ||
+			entryTable.get<const char*>( "hppercent" ) ||
+			entryTable.get<const char*>( "custom_state1" ) ||
+			entryTable.get<const char*>( "blowcheck" ) ||
+			entryTable.get<const char*>( "noblowcheck" ) ||
+			entryTable.get<const char*>( "globalcooltime" ) ||
+			entryTable.get<const char*>( "globalcooltime1" ) )
+		{
+			entry.pMAAiCheckerManager = new CMAAiActionCheckerManager();
+			if( !entry.pMAAiCheckerManager->bLoadChecker( entryTable ) )
+			{
+				delete entry.pMAAiCheckerManager;
+				entry.pMAAiCheckerManager = NULL;
+				return false;
+			}
+		}
+
+		outGroup.push_back( entry );
+	}
+
+	return true;
+}
+
+bool MonsterSkillAI::LoadRandomSkillTable( lua_State* pLua, OUT std::vector<MonsterRandomSkillGroup>& RandomSkillTable )
+{
+	RandomSkillTable.clear();
+
+	lua_tinker::table rootTable = lua_tinker::get<lua_tinker::table>( pLua, "g_Lua_RandomSkill" );
+	if( !rootTable.m_obj || !rootTable.m_obj->validate() )
+		return true;
+
+	const int nRootSize = rootTable.getSize();
+	if( nRootSize <= 0 )
+		return true;
+
+	lua_tinker::table first = rootTable.get<lua_tinker::table>( 1 );
+	if( !first.m_obj || !first.m_obj->validate() )
+		return true;
+
+	// Shape 1: flat single group { { skill_index = ..., rate = ... }, ... }
+	if( first.get<int>( "skill_index" ) > 0 )
+	{
+		MonsterRandomSkillGroup group;
+		if( !LoadRandomSkillGroupFromTable( rootTable, group ) )
+			return false;
+		RandomSkillTable.push_back( group );
+		return true;
+	}
+
+	// Distinguish 2-level { { { skill_index=... }, ... }, ... } vs standard 3-level { { { { skill_index=... }, ... }, ... } }
+	lua_tinker::table second = first.get<lua_tinker::table>( 1 );
+	bool bTwoLevel = ( second.m_obj && second.m_obj->validate() && second.get<int>( "skill_index" ) > 0 );
+
+	lua_tinker::table groupContainer = bTwoLevel ? rootTable : first;
+	if( !groupContainer.m_obj || !groupContainer.m_obj->validate() )
+		return true;
+
+	const int nGroupCount = groupContainer.getSize();
+	for( int g = 1; g <= nGroupCount; ++g )
+	{
+		lua_tinker::table groupTable = groupContainer.get<lua_tinker::table>( g );
+		MonsterRandomSkillGroup group;
+		if( !LoadRandomSkillGroupFromTable( groupTable, group ) )
+		{
+			for( UINT r = 0; r < RandomSkillTable.size(); ++r )
+			{
+				for( UINT c = 0; c < RandomSkillTable[r].size(); ++c )
+					SAFE_DELETE( RandomSkillTable[r][c].pMAAiCheckerManager );
+			}
+			for( UINT c = 0; c < group.size(); ++c )
+				SAFE_DELETE( group[c].pMAAiCheckerManager );
+			RandomSkillTable.clear();
+			return false;
+		}
+		RandomSkillTable.push_back( group );
+	}
+
+	return true;
+}
+
+void MonsterSkillAI::Initialize(std::vector<MonsterSkillTable>* pSkilltable, DnActorHandle hActor, std::vector<MonsterRandomSkillGroup>* pRandomSkillTable)
+{
+	m_pSkillTable		= pSkilltable;
+	m_pRandomSkillTable	= pRandomSkillTable;
+	m_hActor			= hActor;
 	if( m_hActor )
 		m_pMonsterActor = static_cast<CDnMonsterActor*>(m_hActor.GetPointer());
 	m_CoolTime.Clear();
@@ -423,52 +571,140 @@ bool MonsterSkillAI::UseSkill( int iArrayIndex/*=-1*/ )
 
 		MonsterSkillTable& table = m_pSkillTable->at(i);
 
-		// Check if skill exists
-		DnSkillHandle hSkill =  m_hActor->FindSkill(table.nSkillIndex);
-		if ( !hSkill )
-			continue;
+		bool bUseRandomGroup = ( table.nSkillRandomIndex > 0 &&
+								 m_pRandomSkillTable != NULL &&
+								 table.nSkillRandomIndex <= (int)m_pRandomSkillTable->size() &&
+								 !m_pRandomSkillTable->at( table.nSkillRandomIndex - 1 ).empty() );
 
-		// Whether the skill is usable.
-		if ( hSkill->GetCoolTime() > 0.0f )
-			continue;
-
-		// If cooldown still remains 
-		if( m_CoolTime.Update( table.nSkillIndex, dwTime ) )
+		if( bUseRandomGroup )
 		{
-			//g_Log.LogA( "SKILL:%d is on cooldown.\r\n", table.nSkillIndex );
-			continue;
-		}
+			// Cooldown is tracked on the parent g_Lua_Skill row's skill_index
+			if( m_CoolTime.Update( table.nSkillIndex, dwTime ) )
+				continue;
 
-		/*
-Skills with an assigned ArrayIndex do not perform rate check.
-		*/
-		bool bIgnoreRate	= false;
-		bool bAnnounceSkill = table.pMAAiCheckerManager->bIsAnnounceSkill();
-		if( iArrayIndex >= 0 || bAnnounceSkill == true )
-			bIgnoreRate = true;
-		table.pMAAiCheckerManager->IgnoreRateChecker( bIgnoreRate );
+			bool bIgnoreRate	= false;
+			bool bAnnounceSkill = table.pMAAiCheckerManager->bIsAnnounceSkill();
+			if( iArrayIndex >= 0 || bAnnounceSkill == true )
+				bIgnoreRate = true;
+			table.pMAAiCheckerManager->IgnoreRateChecker( bIgnoreRate );
 
-		if( !_bIsActorChecker(table) )
-			continue;
+			if( !_bIsActorChecker(table) )
+				continue;
 
-		if( m_hActor->IsLimitAction( hSkill ) )
-			continue;
+			// Pre-filter random candidates before TargetCheck so we do not mutate aggro when none are usable
+			const MonsterRandomSkillGroup& group = m_pRandomSkillTable->at( table.nSkillRandomIndex - 1 );
+			std::vector<const MonsterRandomSkillEntry*> vActorEligible;
+			vActorEligible.reserve( group.size() );
+			for( UINT c = 0; c < group.size(); ++c )
+			{
+				const MonsterRandomSkillEntry& cand = group[c];
+				DnSkillHandle hCandSkill = m_hActor->FindSkill( cand.nSkillIndex );
+				if( !hCandSkill )
+					continue;
+				if( hCandSkill->GetCoolTime() > 0.0f )
+					continue;
+				if( m_hActor->IsLimitAction( hCandSkill ) )
+					continue;
+				if( cand.pMAAiCheckerManager && !cand.pMAAiCheckerManager->bIsActorChecker( m_hActor, table.iLuaSkillIndex ) )
+					continue;
+				vActorEligible.push_back( &cand );
+			}
 
-		DnActorHandle hTargetActor; 
-		if ( TargetCheck(i, hSkill, hTargetActor) == false )
-		{
-			continue;
-		}
-		else
-		{
+			if( vActorEligible.empty() )
+				continue;
+
+			DnActorHandle hTargetActor;
+			if( TargetCheck( i, DnSkillHandle(), hTargetActor ) == false )
+				continue;
+
+			std::vector<const MonsterRandomSkillEntry*> vFinalEligible;
+			vFinalEligible.reserve( vActorEligible.size() );
+			int nTotalRate = 0;
+			for( UINT c = 0; c < vActorEligible.size(); ++c )
+			{
+				const MonsterRandomSkillEntry* pCand = vActorEligible[c];
+				if( pCand->pMAAiCheckerManager && !pCand->pMAAiCheckerManager->bIsTargetActorChecker( m_hActor, hTargetActor ) )
+					continue;
+				vFinalEligible.push_back( pCand );
+				nTotalRate += ( pCand->nRate > 0 ? pCand->nRate : 1 );
+			}
+
+			if( vFinalEligible.empty() || nTotalRate <= 0 )
+				continue;
+
+			int nRoll = _rand( m_hActor->GetRoom() ) % nTotalRate;
+			const MonsterRandomSkillEntry* pChosen = vFinalEligible.back();
+			int nAccum = 0;
+			for( UINT c = 0; c < vFinalEligible.size(); ++c )
+			{
+				nAccum += ( vFinalEligible[c]->nRate > 0 ? vFinalEligible[c]->nRate : 1 );
+				if( nRoll < nAccum )
+				{
+					pChosen = vFinalEligible[c];
+					break;
+				}
+			}
+
 			_UsableSkill _us;
-			_us.nTableIdx		= i ;
-			_us.nSkillID		= table.nSkillIndex;
-			_us.hTargetActor	= hTargetActor;
-			UsableSkill.push_back(_us);
+			_us.nTableIdx			= i;
+			_us.nSkillID			= pChosen->nSkillIndex;
+			_us.iNextLuaSkillIndex	= ( pChosen->iNextLuaSkillIndex >= 0 ) ? pChosen->iNextLuaSkillIndex : table.iNextLuaSkillIndex;
+			_us.hTargetActor		= hTargetActor;
+			UsableSkill.push_back( _us );
 
 			if( bAnnounceSkill )
 				break;
+		}
+		else
+		{
+			// Check if skill exists
+			DnSkillHandle hSkill =  m_hActor->FindSkill(table.nSkillIndex);
+			if ( !hSkill )
+				continue;
+
+			// Whether the skill is usable.
+			if ( hSkill->GetCoolTime() > 0.0f )
+				continue;
+
+			// If cooldown still remains 
+			if( m_CoolTime.Update( table.nSkillIndex, dwTime ) )
+			{
+				//g_Log.LogA( "SKILL:%d is on cooldown.\r\n", table.nSkillIndex );
+				continue;
+			}
+
+			/*
+Skills with an assigned ArrayIndex do not perform rate check.
+			*/
+			bool bIgnoreRate	= false;
+			bool bAnnounceSkill = table.pMAAiCheckerManager->bIsAnnounceSkill();
+			if( iArrayIndex >= 0 || bAnnounceSkill == true )
+				bIgnoreRate = true;
+			table.pMAAiCheckerManager->IgnoreRateChecker( bIgnoreRate );
+
+			if( !_bIsActorChecker(table) )
+				continue;
+
+			if( m_hActor->IsLimitAction( hSkill ) )
+				continue;
+
+			DnActorHandle hTargetActor; 
+			if ( TargetCheck(i, hSkill, hTargetActor) == false )
+			{
+				continue;
+			}
+			else
+			{
+				_UsableSkill _us;
+				_us.nTableIdx			= i ;
+				_us.nSkillID			= table.nSkillIndex;
+				_us.iNextLuaSkillIndex	= table.iNextLuaSkillIndex;
+				_us.hTargetActor		= hTargetActor;
+				UsableSkill.push_back(_us);
+
+				if( bAnnounceSkill )
+					break;
+			}
 		}
 	}
 
@@ -597,6 +833,8 @@ Skills with an assigned ArrayIndex do not perform rate check.
 		if ( CDnSkill::UsingResult::Success == eResult )
 		{
 			DelWaitOrderCount( m_hActor, us.nSkillID );
+			if( us.nSkillID != table.nSkillIndex )
+				DelWaitOrderCount( m_hActor, table.nSkillIndex );
 			m_CoolTime.AddCoolTime( table.nSkillIndex, dwTime+table.nCooltime );
 #if defined( PRE_FIX_68096 )
 			for( int i=0 ; i<ActionTableCommon::eCommon::MaxGlobalCoolTime ; ++i )
@@ -627,8 +865,8 @@ Skills with an assigned ArrayIndex do not perform rate check.
 			DN_ASSERT( m_pSkillTable->size() > static_cast<size_t>(us.nTableIdx), "m_pSkillTable.size() > us.nTableIdx" );
 
 			pMAAiScript->m_cMultipleTarget.SetMultipleTargetSkill( &m_pSkillTable->at(us.nTableIdx) );
-			// Remember the next skill index to execute
-			m_iNextLuaSkillIndex = m_pSkillTable->at(us.nTableIdx).iNextLuaSkillIndex;
+			// Remember the next skill index to execute (random skill entry overrides parent row when specified)
+			m_iNextLuaSkillIndex = us.iNextLuaSkillIndex;
 
 #if defined( PRE_ADD_ACADEMIC )
 			DnSkillHandle hSkill =  m_hActor->FindSkill(us.nSkillID);

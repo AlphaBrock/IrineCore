@@ -7,6 +7,7 @@
 set(_IRINE_TEST_SOURCES
     "TestMain.cpp"
     "unit/TestPlatformAndMath.cpp"
+    "unit/TestActAndAiExtensions.cpp"
     "integration/TestModuleFramework.cpp"
     "networking/TestWirePacketAbi.cpp"
     "compatibility/TestConfigAndCountryPurge.cpp"
@@ -26,9 +27,12 @@ target_link_libraries(irine_tests PRIVATE
     irine_modules
     irine_platform
     irine_utility
+    irine_etactioncorebase
+    irine_etresmanager
+    irine_etfilesystem
+    dep_zlib
+    dep_lua51
     $<$<BOOL:${IRINE_BUILD_TOOLS}>:irine_tool_common>
-    $<$<BOOL:${IRINE_BUILD_TOOLS}>:irine_etfilesystem>
-    $<$<BOOL:${IRINE_BUILD_TOOLS}>:dep_zlib>
 )
 if(WIN32)
     target_link_libraries(irine_tests PRIVATE ws2_32 mswsock winmm)

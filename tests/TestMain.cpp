@@ -7,6 +7,7 @@
 #include <string>
 
 int RunUnitTests();
+int RunActAndAiExtensionTests();
 #ifdef IRINE_HAS_TOOLS_TESTS
 int RunToolsTests();
 #endif
@@ -30,6 +31,7 @@ int main(int argc, char* argv[])
 
     int totalFailures = 0;
     totalFailures += RunUnitTests();
+    totalFailures += RunActAndAiExtensionTests();
 #ifdef IRINE_HAS_TOOLS_TESTS
     totalFailures += RunToolsTests();
 #endif

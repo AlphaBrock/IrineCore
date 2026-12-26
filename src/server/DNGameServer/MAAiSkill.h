@@ -44,9 +44,11 @@ struct MonsterSkillTable
 		nIgnoreAggroTarget = 0;
 #endif
 		iPriority = 0;
+		nSkillRandomIndex = 0;
 	}
 
 	int						nSkillIndex;
+	int						nSkillRandomIndex;
 	int						iLuaSkillIndex;
 	int						nCooltime;
 	int						nRangeMin;
@@ -77,16 +79,34 @@ struct MonsterSkillTable
 	CMAAiCheckerManager*	pMAAiCheckerManager;
 };
 
+struct MonsterRandomSkillEntry
+{
+	MonsterRandomSkillEntry()
+	{
+		nSkillIndex = 0;
+		nRate = 0;
+		iNextLuaSkillIndex = -1;
+		pMAAiCheckerManager = NULL;
+	}
+
+	int						nSkillIndex;
+	int						nRate;
+	int						iNextLuaSkillIndex;
+	CMAAiCheckerManager*	pMAAiCheckerManager;
+};
+
+typedef std::vector<MonsterRandomSkillEntry> MonsterRandomSkillGroup;
+
 class MonsterSkillAI
 {
 public:
-	MonsterSkillAI():m_pMonsterActor(NULL),m_pSkillTable(NULL) 
+	MonsterSkillAI():m_pMonsterActor(NULL),m_pSkillTable(NULL),m_pRandomSkillTable(NULL) 
 	{ 
 		m_iNextLuaSkillIndex = -1;
 	}
 	virtual ~MonsterSkillAI() {	}
 
-	void Initialize(std::vector<MonsterSkillTable>* pSkilltable, DnActorHandle hActor);
+	void Initialize(std::vector<MonsterSkillTable>* pSkilltable, DnActorHandle hActor, std::vector<MonsterRandomSkillGroup>* pRandomSkillTable = NULL);
 
 	int GetSkillIndexFromLuaSkillIndex( UINT uiIndex )
 	{
@@ -115,20 +135,23 @@ public:
 #endif // PRE_ADD_64990
 
 	static bool LoadSkillTable(lua_State* pLua, OUT std::vector<MonsterSkillTable>&	SkillTable);
+	static bool LoadRandomSkillTable(lua_State* pLua, OUT std::vector<MonsterRandomSkillGroup>& RandomSkillTable);
 
 private:
 
-	DnActorHandle					m_hActor;
-	CDnMonsterActor*				m_pMonsterActor;
-	std::vector<MonsterSkillTable>*	m_pSkillTable;
-	std::map<int,int>				m_mSkillTable;	// SkillID/m_pSkillTable vector index
-	CDNCoolTime						m_CoolTime;
-	int								m_iNextLuaSkillIndex;
+	DnActorHandle							m_hActor;
+	CDnMonsterActor*						m_pMonsterActor;
+	std::vector<MonsterSkillTable>*			m_pSkillTable;
+	std::vector<MonsterRandomSkillGroup>*	m_pRandomSkillTable;
+	std::map<int,int>						m_mSkillTable;	// SkillID/m_pSkillTable vector index
+	CDNCoolTime								m_CoolTime;
+	int										m_iNextLuaSkillIndex;
 
 	struct _UsableSkill 
 	{
 		int nTableIdx;
 		int nSkillID;
+		int iNextLuaSkillIndex;
 		DnActorHandle hTargetActor;
 	};
 

@@ -324,6 +324,7 @@ public:
 #else
 	std::vector<MonsterSkillTable>			m_SkillTable;
 #endif // PRE_ADD_64990
+	std::vector<MonsterRandomSkillGroup>	m_RandomSkillTable;
 
 	// Check target state
 	std::map<std::string, StateCondition>	m_StateContidionMap;

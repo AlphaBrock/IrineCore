@@ -1778,7 +1778,8 @@ public:
 };
 
 struct ChangeAxisStruct : public TBoostMemoryPool< ChangeAxisStruct > {
-	char cReserved1[256];
+	float fAngle;
+	char cReserved1[252];
 
 private:
 	ChangeAxisStruct(const ChangeAxisStruct&);
@@ -1906,7 +1907,7 @@ static int GetSignalDataUsingCount(int signalIdx) {
 	case 124: return 14;
 	case 125: return 0;
 	case 126: return 1;
-	case 127: return 0;
+	case 127: return 1;
 	case 128: return 3;
 	}
 	return 64;
@@ -2016,10 +2017,14 @@ static int GetSignalDataUsingCount64(int signalIdx) {
 	case 124: return 16;
 	case 125: return 0;
 	case 126: return 1;
-	case 127: return 0;
+	case 127: return 1;
 	case 128: return 5;
 	}
 	return 64;
+};
+
+static bool IsKnownSignalIndex(int signalIdx) {
+	return GetSignalDataUsingCount(signalIdx) != 64;
 };
 
 static bool IsSignalPointerSlot32(int signalIdx, int slot32) {
