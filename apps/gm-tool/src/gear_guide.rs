@@ -105,29 +105,158 @@ impl Guide {
     }
 }
 
+/// Kind of place an item comes from; decides the icon of its tag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WayKind {
+    Dungeon,
+    Field,
+    Quest,
+    Shop,
+    Craft,
+}
+
+/// One way to get an item: a short label for a tag and the full text behind it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Way {
+    pub kind: WayKind,
+    pub label: String,
+    pub detail: String,
+}
+
+impl Way {
+    fn new(kind: WayKind, label: impl Into<String>, detail: impl Into<String>) -> Self {
+        Self {
+            kind,
+            label: label.into(),
+            detail: detail.into(),
+        }
+    }
+
+    fn parse(text: &str) -> Vec<Self> {
+        if text.contains("商人处制作") {
+            return vec![Self::new(WayKind::Craft, "商人制作", "")];
+        }
+        if text.contains("做成纹章") {
+            return vec![Self::new(WayKind::Craft, "纹章学者制作", "")];
+        }
+        if text.starts_with("任务") {
+            return vec![Self::new(WayKind::Quest, "任务", text)];
+        }
+        // The currency is the tag; pieces of one set may differ in price.
+        if let Some((_, currency)) = text.strip_prefix("商店 ").and_then(|t| t.split_once(" 个"))
+        {
+            return vec![Self::new(WayKind::Shop, currency, text)];
+        }
+        if text.contains("次元水晶碎片") {
+            let text = text.trim_start_matches('或');
+            return vec![Self::new(WayKind::Shop, "次元水晶碎片", text)];
+        }
+        if text.contains("首领") {
+            return vec![Self::new(WayKind::Field, "野外首领", text)];
+        }
+        let places = text.trim_end_matches("出金属板");
+        let detail = if places == text { "" } else { "出金属板" };
+        let short = |name: &str| {
+            name.replace("（硬核模式）", " 硬核")
+                .replace("（地狱模式）", " 地狱")
+        };
+        match places.split_once(" 等 ").or(places.split_once('等')) {
+            // A long list is one tag: the first place and how many there are.
+            Some((names, count)) if count.trim_end().ends_with('处') => {
+                let first = names.split('、').next().unwrap_or(names);
+                let label = format!("{} 等 {}", short(first), count.trim());
+                vec![Self::new(WayKind::Dungeon, label, text)]
+            }
+            _ => places
+                .split('、')
+                .map(|name| Self::new(WayKind::Dungeon, short(name), detail))
+                .collect(),
+        }
+    }
+}
+
+impl Item {
+    pub fn ways(&self) -> Vec<Way> {
+        self.source.split('；').flat_map(Way::parse).collect()
+    }
+}
+
+/// A tag of a whole set. `note` says which pieces it covers when it does not cover all of them.
+#[derive(Debug, PartialEq, Eq)]
+pub struct SetWay {
+    pub kind: WayKind,
+    pub label: String,
+    pub note: String,
+}
+
+impl Entry {
+    /// What the piece is called inside its set.
+    pub fn short_name<'a>(&'a self, item: &'a Item) -> &'a str {
+        let name = self.label.as_deref().unwrap_or(&item.part);
+        // Special crests carry the skill in brackets, which is what tells them apart.
+        name.split_once('（')
+            .map_or(name, |(_, skill)| skill.trim_end_matches('）'))
+    }
+}
+
 impl Choice {
-    /// Where to get the items: pieces with the same source share one line.
-    pub fn sources(&self, guide: &'static Guide) -> Vec<(String, &'static str)> {
-        let mut out: Vec<(Vec<&str>, &'static str)> = Vec::new();
+    /// Title without the words that the page already shows in another way.
+    pub fn short_title(&self) -> String {
+        let title = self.title.replace("（L级）", " L");
+        let title = title.split('（').next().unwrap_or_default();
+        let title = title.strip_suffix("过渡装").unwrap_or(title);
+        let title = title.strip_suffix("套装").unwrap_or(title);
+        match title.strip_suffix("首饰") {
+            Some(set) if set != "任务" => set.to_string(),
+            _ => title.to_string(),
+        }
+    }
+
+    /// Where the set comes from: each place once, with the pieces it covers.
+    pub fn ways(&self, guide: &Guide) -> Vec<SetWay> {
+        // Tag, then every distinct detail with the pieces it applies to.
+        type Tag<'a> = (WayKind, String, Vec<(String, Vec<&'a str>)>);
+        let mut tags: Vec<Tag> = Vec::new();
+        let mut pieces = 0;
         for entry in &self.items {
-            let Some(item) = guide.items.get(&entry.id).filter(|i| !i.source.is_empty()) else {
+            let Some(item) = guide.items.get(&entry.id) else {
                 continue;
             };
-            let name = entry.label.as_deref().unwrap_or(&item.part);
-            match out.iter_mut().find(|(_, source)| *source == item.source) {
-                Some((names, _)) => names.push(name),
-                None => out.push((vec![name], &item.source)),
+            pieces += 1;
+            let name = entry.short_name(item);
+            for way in item.ways() {
+                let ix = tags
+                    .iter()
+                    .position(|(kind, label, _)| *kind == way.kind && *label == way.label)
+                    .unwrap_or_else(|| {
+                        tags.push((way.kind, way.label.clone(), Vec::new()));
+                        tags.len() - 1
+                    });
+                let details = &mut tags[ix].2;
+                match details.iter_mut().find(|(detail, _)| *detail == way.detail) {
+                    Some((_, names)) => names.push(name),
+                    None => details.push((way.detail, vec![name])),
+                }
             }
         }
-        let single = out.len() == 1;
-        out.into_iter()
-            .map(|(names, source)| {
-                let names = if single {
-                    String::new()
-                } else {
-                    names.join("、")
-                };
-                (names, source)
+        tags.into_iter()
+            .map(|(kind, label, details)| {
+                let lines: Vec<String> = details
+                    .into_iter()
+                    .filter_map(|(detail, names)| {
+                        match (names.len() == pieces, detail.is_empty()) {
+                            (true, true) => None,
+                            (true, false) => Some(detail),
+                            (false, true) => Some(names.join("、")),
+                            (false, false) => Some(format!("{}：{detail}", names.join("、"))),
+                        }
+                    })
+                    .collect();
+                SetWay {
+                    kind,
+                    label,
+                    note: lines.join("\n"),
+                }
             })
             .collect()
     }
@@ -163,13 +292,46 @@ mod tests {
     }
 
     #[test]
-    fn same_source_shares_one_line() {
+    fn tags_stay_short_and_keep_the_full_text() {
+        for item in Guide::get().items.values() {
+            let ways = item.ways();
+            assert!(!ways.is_empty(), "{}", item.name);
+            for way in ways {
+                let len = way.label.chars().count();
+                assert!((2..=20).contains(&len), "{}: {}", item.name, way.label);
+            }
+        }
+        let labels = |text: &str| -> Vec<(WayKind, String)> {
+            text.split('；')
+                .flat_map(Way::parse)
+                .map(|w| (w.kind, w.label))
+                .collect()
+        };
+        assert_eq!(
+            labels("海龙巢穴、狮蝎巢穴；也能在商人处制作"),
+            [
+                (WayKind::Dungeon, "海龙巢穴".to_string()),
+                (WayKind::Dungeon, "狮蝎巢穴".to_string()),
+                (WayKind::Craft, "商人制作".to_string()),
+            ]
+        );
+        assert_eq!(
+            labels("商店 20 个女神的眼泪"),
+            [(WayKind::Shop, "女神的眼泪".to_string())]
+        );
+    }
+
+    #[test]
+    fn a_set_names_the_pieces_only_when_a_tag_does_not_cover_all() {
         let guide = Guide::get();
-        let crests = &guide.jobs[0].stages[1].groups[2].choices[0];
-        let lines = crests.sources(guide);
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].0.is_empty());
-        assert!(lines[0].1.contains("牛头怪巢穴"));
+        // Red set at level 24: the weapon also comes from a quest.
+        let set = &guide.jobs[0].stages[1].groups[0].choices[0];
+        assert_eq!(set.short_title(), "红色军团");
+        let ways = set.ways(guide);
+        let nest = ways.iter().find(|w| w.label == "牛头怪巢穴").unwrap();
+        assert!(nest.note.is_empty());
+        let quest = ways.iter().find(|w| w.kind == WayKind::Quest).unwrap();
+        assert!(quest.note.starts_with("长剑"), "{}", quest.note);
     }
 
     /// Needs game files: every item of the guide exists there under the same name.
