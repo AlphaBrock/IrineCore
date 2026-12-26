@@ -359,7 +359,7 @@ void CDNUserSkill::SkillLevelUp( int nSkillID, int nUsePoint )
 #endif
 				}
 
-				if( pSkillLevel->cLevelLimit <= (int)m_pUserSession->GetLevel() )
+				if( pSkillLevel->nLevelLimit <= (int)m_pUserSession->GetLevel() )
 				{
 					if( 0 < m_pUserSession->GetSkillPoint() )
 					{

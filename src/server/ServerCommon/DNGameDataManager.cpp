@@ -3600,7 +3600,7 @@ bool CDNGameDataManager::LoadSkillData()
 				iIdx = pSkillLevelTable->GetIDXprimary( vlSkillLevelList.at(j) );
 
 				SkillLevelData.cSkillLevel				= pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._SkillLevel )->GetInteger();
-				SkillLevelData.cLevelLimit				= pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._LevelLimit )->GetInteger();
+				SkillLevelData.nLevelLimit				= pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._LevelLimit )->GetInteger();
 				//SkillLevelData.nNeedJobClass = pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._NeedJobClass )->GetInteger(); // Moved to skill table.
 				SkillLevelData.nDelayTime				= pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._DelayTime )->GetInteger();
 				SkillLevelData.nAddRange				= pSkillLevelTable->GetFieldFromLablePtr( iIdx, sLevelFieldNum._AddRange )->GetInteger();
@@ -3754,7 +3754,7 @@ bool CDNGameDataManager::IsSkillLevel(int nSkillID, char cSkillLevel, BYTE cLeve
 	TSkillData *pSkillData = GetSkillData(nSkillID);
 	if (!pSkillData) return false;
 	if ((cSkillLevel <= 0) ||(cSkillLevel >(char)pSkillData->vLevelDataList.size())) return false;
-	if (pSkillData->vLevelDataList[cSkillLevel - 1].cLevelLimit > cLevel) return false;
+	if (pSkillData->vLevelDataList[cSkillLevel - 1].nLevelLimit > cLevel) return false;
 	return true;
 }
 
@@ -3765,7 +3765,7 @@ bool CDNGameDataManager::IsSkillShopData(int nSkillID, int nJob, BYTE cLevel)
 	if (!pSkillData) return false;
 
 	// Only level 1 skills are sold, so only need to look for index 0
-	if (pSkillData->vLevelDataList[0].cLevelLimit > cLevel) return false;
+	if (pSkillData->vLevelDataList[0].nLevelLimit > cLevel) return false;
 
 	return true;
 }

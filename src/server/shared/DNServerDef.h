@@ -1636,7 +1636,7 @@ struct TStat
 struct TSkillLevelData
 {
 	char cSkillLevel;					// Skill level
-	char cLevelLimit;					// Level limit
+	int nLevelLimit;					// Level limit, up to 315 in the skill level tables
 	//int nNeedJobClass; // Job restriction -> Moved to skill table.
 	int nDelayTime;						// Skill delay (ms)
 	int nAddRange;						// Additional range(cm)

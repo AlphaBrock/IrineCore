@@ -254,7 +254,7 @@ namespace AIBot
 				for (size_t l = 0; l < pSkData->vLevelDataList.size(); ++l)
 				{
 					const TSkillLevelData& lvData = pSkData->vLevelDataList[l];
-					if (lvData.cLevelLimit <= nLv && lvData.cSkillLevel <= pSkData->nMaxLevel && lvData.cSkillLevel > nMaxAtLv)
+					if (lvData.nLevelLimit <= nLv && lvData.cSkillLevel <= pSkData->nMaxLevel && lvData.cSkillLevel > nMaxAtLv)
 						nMaxAtLv = lvData.cSkillLevel;
 				}
 				if (nMaxAtLv > 1)
@@ -1858,7 +1858,7 @@ namespace AIBot
 				for (size_t l = 0; l < pSkill->vLevelDataList.size(); ++l)
 				{
 					const TSkillLevelData& lvData = pSkill->vLevelDataList[l];
-					if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
+					if (lvData.nLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pSkill->nMaxLevel)
 					{
 						if (lvData.cSkillLevel > nMaxLearnLv)
 							nMaxLearnLv = lvData.cSkillLevel;
@@ -1938,7 +1938,7 @@ namespace AIBot
 					for (size_t l = 0; l < pDashSkill->vLevelDataList.size(); ++l)
 					{
 						const TSkillLevelData& lvData = pDashSkill->vLevelDataList[l];
-						if (lvData.cLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pDashSkill->nMaxLevel && lvData.cSkillLevel > nDashLv)
+						if (lvData.nLevelLimit <= nSkillLevelCap && lvData.cSkillLevel <= pDashSkill->nMaxLevel && lvData.cSkillLevel > nDashLv)
 							nDashLv = lvData.cSkillLevel;
 					}
 					mapCandidateLevel[18] = (BYTE)nDashLv;
@@ -1980,7 +1980,7 @@ namespace AIBot
 										for (size_t l = 0; l < pParentSk->vLevelDataList.size(); ++l)
 										{
 											const TSkillLevelData& lvD = pParentSk->vLevelDataList[l];
-											if (lvD.cLevelLimit <= nSkillLevelCap && lvD.cSkillLevel <= pParentSk->nMaxLevel && lvD.cSkillLevel > nParentMaxAtLv)
+											if (lvD.nLevelLimit <= nSkillLevelCap && lvD.cSkillLevel <= pParentSk->nMaxLevel && lvD.cSkillLevel > nParentMaxAtLv)
 												nParentMaxAtLv = lvD.cSkillLevel;
 										}
 									}
@@ -2191,7 +2191,7 @@ namespace AIBot
 						if (learnedIDs.count(pGlyphData->nSkillID))
 							nJobTierBonus += 300;
 
-						int nSkillLvReq = !pSkData->vLevelDataList.empty() ? (int)pSkData->vLevelDataList[0].cLevelLimit : 1;
+						int nSkillLvReq = !pSkData->vLevelDataList.empty() ? (int)pSkData->vLevelDataList[0].nLevelLimit : 1;
 						int nScore = nJobTierBonus * 1000
 							+ (int)pItemData->cRank * 4000
 							+ nSkillLvReq * 60

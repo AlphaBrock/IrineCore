@@ -196,7 +196,7 @@ bool CDnSkillTreeSystem::InitializeTableUsingDataManager( CDNGameDataManager* pD
 
 		// Acquisition condition info
 		pNodeInfo->UnLockCondition.iUnlockSkillBookItemID = pSkillData->nUnlockSkillBookItemID;
-		pNodeInfo->AcquireCondition.iNeedLevel = pSkillData->vLevelDataList.front().cLevelLimit;
+		pNodeInfo->AcquireCondition.iNeedLevel = pSkillData->vLevelDataList.front().nLevelLimit;
 
 		for( int i = 0; i < MAX_PARENT_SKILL_COUNT; ++i )
 		{
