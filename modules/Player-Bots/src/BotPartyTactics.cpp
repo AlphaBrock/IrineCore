@@ -405,8 +405,9 @@ BotFollowStep DecideFollowStep(const BotFollowContext& ctx) noexcept
 {
     if (!IsFollowBlocked(ctx))
         return FOLLOW_NORMAL;
-    // Foes in reach come first: a bot is taken out of a fight only when it cannot take part in it
-    if (ctx.fighting && ctx.foeInReach)
+    // Foes in reach come first: a bot is taken out of a fight only when it cannot take part in it,
+    // or when it would have to fight inside a trap
+    if (ctx.fighting && ctx.foeInReach && !ctx.inTrap)
         return FOLLOW_WAIT;
     if (ctx.onTrail && !ctx.busy && !ctx.fighting)
         return FOLLOW_TRAIL;
@@ -426,7 +427,7 @@ BotFollowStep DecideFollowStep(const BotFollowContext& ctx) noexcept
 const char* DescribeFollowGap(const BotFollowContext& ctx) noexcept
 {
     if (!IsFollowBlocked(ctx))             return "reachable";
-    if (ctx.fighting && ctx.foeInReach)    return "fight";
+    if (ctx.fighting && ctx.foeInReach && !ctx.inTrap) return "fight";
     if (!ctx.onTrail && !ctx.spotKnown)    return "no-solid-spot";
     if (ctx.busy)                          return "busy";
     if (ctx.linked)                        return "stuck";

@@ -726,6 +726,11 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_PLACE;
                 hold.blockedSec = 2.f;
                 stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                hold.foeInReach = hold.inTrap = true;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                hold.blockedSec = 3.1f;
+                check(BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_PLACE,
+                      "Bot follow: a foe in reach does not keep a cut-off bot inside a trap");
                 hold = below;
                 hold.spotKnown = false;
                 hold.blockedSec = 60.f;
