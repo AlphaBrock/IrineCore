@@ -8,6 +8,7 @@
 #include <cstdint>
 #include <map>
 #include <string>
+#include <vector>
 
 namespace Irine {
 namespace Modules {
@@ -88,6 +89,41 @@ enum BotGateStep : int
     GATE_TELEPORT,
 };
 
+// A spot the player stood on
+struct BotTrailPoint
+{
+    float x = 0.f;
+    float y = 0.f;
+    float z = 0.f;
+    bool  jumped = false; // Reached from the point before by a jump, a fall or a teleport, not on foot
+    float badSec = 0.f;   // A bot fell from here; not used again until this has run out
+};
+
+// One bot while the player may be somewhere it cannot walk to
+struct BotFollowContext
+{
+    bool  linked        = true;  // The walk mesh connects the bot with the last spot the player stood on
+    bool  stuck         = false; // Wants to walk, but has not moved for a while
+    bool  onTrail       = false; // Stands on the player's own route
+    bool  approachable  = false; // Can walk to an earlier spot of that route
+    bool  spotKnown     = false; // A solid spot of that route is free
+    bool  inTrap        = false;
+    bool  busy          = false; // In the air, down, staggered, in a skill or an attack
+    bool  fighting      = false; // Has a target
+    bool  foeInReach    = false;
+    float heightGap     = 0.f;
+    float distance      = 0.f;
+    float blockedSec    = 0.f;
+};
+
+enum BotFollowStep : int
+{
+    FOLLOW_NORMAL = 0, // Reachable, the usual movement applies
+    FOLLOW_WAIT,       // Cut off, but not to be moved yet
+    FOLLOW_TRAIL,      // Walk and jump along the player's route
+    FOLLOW_PLACE,
+};
+
 struct BotRangeLearnState
 {
     float learnedMax        = 0.f;
@@ -136,6 +172,22 @@ namespace BotStrategyUtil
     float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept;
     // Log text: why the bot is not ready
     const char* DescribeGateWait(const BotGateContext& ctx) noexcept;
+
+    // Records where the player stood. airborne: the player was in the air since the last call.
+    void RecordTrail(std::vector<BotTrailPoint>& trail, float x, float y, float z, bool airborne, float minStep, size_t maxPoints);
+    // Latest point the bot stands at, or -1
+    int FindTrailPoint(const std::vector<BotTrailPoint>& trail, float x, float y, float z) noexcept;
+    // Points where a bot may be placed, best first: close to the player, on the player's level, and a
+    // different one for each slot. The spot the player stands on comes last.
+    std::vector<int> OrderTrailSpots(const std::vector<BotTrailPoint>& trail, float playerX, float playerY, float playerZ, int slot);
+
+    bool IsFollowBlocked(const BotFollowContext& ctx) noexcept;
+    BotFollowStep DecideFollowStep(const BotFollowContext& ctx) noexcept;
+    // Log text: why the bot cannot follow
+    const char* DescribeFollowGap(const BotFollowContext& ctx) noexcept;
+    // Distance in cm covered by a jump that lands "rise" cm higher, or -1 if it does not get that high.
+    // Speeds in m/s, gravity in m/s2 (positive), moveSpeed in cm/s.
+    float ComputeJumpReach(float jumpSpeed, float gravity, float moveSpeed, float rise) noexcept;
 
     // Bots of one party get different personalities
     BotPersonality PickPersonality(uint32_t seed, int slotIndex) noexcept;

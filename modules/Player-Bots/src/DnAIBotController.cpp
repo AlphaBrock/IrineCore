@@ -451,6 +451,7 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fRecoverTimer( 0.f )
 	, m_vPendingCastTargetPos( 0.f, 0.f, 0.f )
 {
+	ResetFollowState();
 }
 
 CDnAIBotController::~CDnAIBotController()
@@ -517,6 +518,7 @@ void CDnAIBotController::OnStageStart()
 	m_bGateFight = false;
 	m_bGateRefused = false;
 	m_nSyncedGateIndex = -1;
+	ResetFollowState();
 	m_nCombatCastSeq = 0;
 	m_mapSkillLastCastSeq.clear();
 	m_hPathBlockingBreakable.Identity();
@@ -1010,9 +1012,15 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		return;
 	}
 
+	UpdatePlayerTrail( fDelta );
+
 	// 0. A player waiting in a stage portal: runs before every early return below, so no animation
 	// or state of this bot can keep the party out of the next stage
 	if( ProcessGateGathering( LocalTime, fDelta ) )
+		return;
+
+	// 0b. The player stands where the walk mesh does not lead
+	if( ProcessFollowGap( fDelta ) )
 		return;
 
 	// 1. Human-like Air / Knockdown recovery (Aerial Evasion & Wake-Up) runs immediately even while hit!
@@ -1139,7 +1147,8 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		float fLeashDist = ( m_LastScan.bHasAnyEnemy || m_LastScan.bIsNestEncounter ) ? 2800.f : 1500.f;
 		if( fHumanDist > fLeashDist || ( !m_LastScan.bHasAnyEnemy && fHumanDist > 750.f && m_fStuckAccumTime > 3.0f ) )
 		{
-			PerformLeashTeleport( *m_LastScan.hHumanLeader->GetPosition() );
+			if( !PlaceOnTrail( "too-far" ) )
+				PerformLeashTeleport( *m_LastScan.hHumanLeader->GetPosition() );
 			return;
 		}
 	}
@@ -1578,7 +1587,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 
 			if( eType == PTE_Trap )
 			{
-				if( fDistSq < ( 210.f * 210.f ) )
+				if( fDistSq < ( 210.f * 210.f ) && !IsAboveTrap( vMyPos.y, vPropPos.y ) )
 				{
 					res.bHasTrapDanger = true;
 					EtVector3 vAway = vMyPos - vPropPos;
@@ -2588,6 +2597,8 @@ bool CDnAIBotController::TryDirectionalTumble( const EtVector3& vEscapeDir, cons
 	if( !m_pActor ) return false;
 
 	EtVector2 vEsc2 = Normalize2( EtVector2( vEscapeDir.x, vEscapeDir.z ) );
+	if( m_bPerched && !IsSolidAhead( vEsc2, 260.f ) )
+		return false;
 	EtVector2 vFace2 = pFaceTarget ? SafeDir2( *m_pActor->GetPosition(), *pFaceTarget ) : vEsc2;
 	EtVector2 vRight2( vFace2.y, -vFace2.x );
 
@@ -2687,6 +2698,7 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 	float fStopDist = 110.f;
 	bool bHasGoal = false;
 	bool bAllowCombatStrafe = false;
+	bool bSameLevel = false;
 	EtVector3 vFaceTarget = vMyPos;
 	const EtVector3* pCombatFace = NULL;
 
@@ -3009,20 +3021,25 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 		}
 		fStopDist = 65.f;
 		bHasGoal = true;
+		bSameLevel = true;
+		vDesiredPos = GetFollowSpot( vDesiredPos, vLeaderPos );
 	}
 
 	if( bHasGoal )
-		SteerToward( vDesiredPos, fStopDist, fDelta, bOutWantsToMove, bAllowCombatStrafe, pCombatFace );
+		SteerToward( vDesiredPos, fStopDist, fDelta, bOutWantsToMove, bAllowCombatStrafe, pCombatFace, bSameLevel );
 	else if( m_eMoveState == MoveState_Moving )
 		SendStopPacket();
 }
 
-void CDnAIBotController::SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe, const EtVector3* pCombatFaceTarget )
+void CDnAIBotController::SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe, const EtVector3* pCombatFaceTarget, bool bSameLevel )
 {
 	EtVector3 vMyPos = *m_pActor->GetPosition();
 	float fDirectDist = XZDist( vMyPos, vDest );
 
-	if( fDirectDist <= fStopDist )
+	// On a block the only safe way is one that stays solid
+	const bool bEdgeAhead = m_bPerched && fDirectDist > fStopDist && !IsSolidAhead( SafeDir2( vMyPos, vDest ), 100.f );
+	const bool bOtherLevel = bSameLevel && !m_bPerched && m_FollowCtx.linked && fabsf( vDest.y - vMyPos.y ) > 100.f;
+	if( ( fDirectDist <= fStopDist && !bOtherLevel ) || bEdgeAhead )
 	{
 		bOutWantsToMove = false;
 		m_vecWaypoints.clear();
@@ -3053,6 +3070,12 @@ void CDnAIBotController::SteerToward( const EtVector3& vDest, float fStopDist, f
 			SendStopPacket();
 		else
 			CancelSprintPassiveIfActive( false );
+		return;
+	}
+
+	if( m_bPerched )
+	{
+		WalkStraight( vDest );
 		return;
 	}
 
@@ -3514,6 +3537,8 @@ bool CDnAIBotController::CheckSegmentObstacle( const EtVector3& vFrom, const EtV
 		if( !bForProjectileLOS && eType == PTE_Trap )
 		{
 			EtVector3 vTrapPos = pProp->GetMatEx()->m_vPosition;
+			if( IsAboveTrap( vFrom.y, vTrapPos.y ) )
+				continue;
 			EtVector2 vSegXZ( vDelta.x, vDelta.z );
 			float fSegLenSq = vSegXZ.x * vSegXZ.x + vSegXZ.y * vSegXZ.y;
 			if( fSegLenSq > 1.f )
@@ -4754,7 +4779,7 @@ void CDnAIBotController::SendLookPacket( const EtVector2& vDir2 )
 	m_pActor->Send( eActor::SC_CMDLOOK, &Stream );
 }
 
-void CDnAIBotController::SendActionPacket( const char* szActionName, int nLoopCount, float fBlendFrame, bool bSkillChain )
+void CDnAIBotController::SendActionPacket( const char* szActionName, int nLoopCount, float fBlendFrame, bool bSkillChain, char cMoveFlag )
 {
 	CancelSprintPassiveIfActive( false );
 	int nActionIndex = m_pActor->GetElementIndex( szActionName );
@@ -4766,7 +4791,7 @@ void CDnAIBotController::SendActionPacket( const char* szActionName, int nLoopCo
 	EtVector3 vPos = *m_pActor->GetPosition();
 	EtVector2 vZVec = EtVec3toVec2( *m_pActor->GetMoveVectorZ() );
 	EtVector2 vLook = EtVec3toVec2( *m_pActor->GetLookDir() );
-	char cMovePushKeyFlag = 0;
+	char cMovePushKeyFlag = cMoveFlag;
 	bool bFromStateBlow = false;
 
 	Stream.Write( &nActionIndex, sizeof(int), CPacketCompressStream::INTEGER_SHORT );

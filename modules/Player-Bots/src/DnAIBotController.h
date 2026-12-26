@@ -495,6 +495,30 @@ private:
 	int m_nSyncedGateIndex; // Copy of the server state, refreshed every tick
 	DnPropHandle m_hPathBlockingBreakable;
 
+	// Following a player over ledges, blocks and gaps (DnAIBotFollow.cpp)
+	std::vector<Irine::Modules::BotTrailPoint> m_vecTrail; // Solid spots the player stood on, oldest first
+	DWORD m_dwTrailPlayerUID;
+	EtVector3 m_vTrailLastGround;
+	bool m_bTrailHasGround;
+	bool m_bTrailAirborne;
+	float m_fTrailSampleTimer;
+	Irine::Modules::BotFollowContext m_FollowCtx;
+	float m_fFollowCheckTimer;
+	float m_fFollowLogTimer;
+	bool m_bPerched; // Stands on something the walk mesh does not know
+	bool m_bHasFollowApproach;
+	EtVector3 m_vFollowApproach;
+	int m_nFollowSpot;
+	float m_fRingCheckTimer;
+	bool m_bRingUsable; // The usual place behind the player is on the same level and outside traps
+	EtVector3 m_vRingFallback;
+	int m_nTrailIndex;
+	float m_fTrailStallTimer;
+	float m_fTrailPauseTimer;
+	float m_fTrailJumpTimer;
+	float m_fFallCheckTimer;
+	EtVector3 m_vFallCheckPos;
+
 	ArenaScanResult m_LastScan;
 
 	// ---- Dungeon and Nest tactics (DnAIBotPartyTactics.cpp) ----
@@ -617,12 +641,31 @@ private:
 	void SendVehicleStopPacket( CDnVehicleActor* pVehicle, bool bResetStop = false );
 	void SendVehicleJumpPacket( CDnVehicleActor* pVehicle, const EtVector2& vDir2 );
 
-	void SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe = false, const EtVector3* pCombatFaceTarget = NULL );
+	void SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe = false, const EtVector3* pCombatFaceTarget = NULL, bool bSameLevel = false );
 	bool BuildPath( const EtVector3& vStart, const EtVector3& vGoal );
 	bool HasNavMeshConnectivity( const EtVector3& vStart, const EtVector3& vEnd, int& nAStarBudget ) const;
 	bool CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
 	bool ProbePathObstacle( const EtVector3& vFrom, const EtVector2& vDir2, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
 	bool ChooseClearSteeringDir( const EtVector3& vFrom, const EtVector2& vDesiredDir, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, EtVector2& outDir, PathObstacle& outFrontObs );
+	// Following a player over ledges, blocks and gaps (DnAIBotFollow.cpp)
+	void ResetFollowState();
+	void UpdatePlayerTrail( float fDelta );
+	bool ProcessFollowGap( float fDelta );
+	void RefreshFollowState( CDnPlayerActor* pLeader );
+	bool WalkTrail( CDnPlayerActor* pLeader, float fDelta );
+	bool TryTrailJump( const EtVector3& vTarget );
+	bool PlaceOnTrail( const char* szReason );
+	int FindTrailSpot( const EtVector3& vPlayerPos ) const;
+	void StopTrailFor( float fSeconds );
+	void LogFollow( const char* szStep, const char* szReason, const EtVector3& vSpot );
+	bool FindSolidGround( const EtVector3& vPos, float fUp, float fDown, float& fOutY ) const;
+	bool IsWalkLinked( const EtVector3& vStart, const EtVector3& vEnd ) const;
+	bool IsInTrapReach( const EtVector3& vPos ) const;
+	static bool IsAboveTrap( float fFeetY, float fTrapY );
+	bool IsSolidAhead( const EtVector2& vDir2, float fDist ) const;
+	void WalkStraight( const EtVector3& vDest );
+	EtVector3 GetFollowSpot( const EtVector3& vRingPos, const EtVector3& vLeaderPos );
+
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
 	bool ProcessGateApproach( float fDelta );
@@ -655,7 +698,7 @@ private:
 	void SendDirectionalMovePacket( const char* szMoveAction, char cFlag, const EtVector2& vZVec, const EtVector2& vLook );
 	void SendStopPacket( bool bResetStop = false );
 	void SendLookPacket( const EtVector2& vDir2 );
-	void SendActionPacket( const char* szActionName, int nLoopCount = 0, float fBlendFrame = 3.f, bool bSkillChain = false );
+	void SendActionPacket( const char* szActionName, int nLoopCount = 0, float fBlendFrame = 3.f, bool bSkillChain = false, char cMoveFlag = 0 );
 	void SendPassiveSkillActionPacket( int nSkillID, BYTE cLevel, const char* szActionName, int nLoopCount, float fBlendFrame, float fStartFrame, const EtVector2& vZVec, const EtVector2& vLook, char cFlag, bool bChargeKey, bool bOnlyCheck = false );
 	void SendUseSkillPacket( CDnSkill* pSkill );
 

@@ -663,6 +663,8 @@ public:
 	bool IsAIBotActor() const;
 	CDnAIBotController* GetAIBotController() const { return m_pAIBotController; }
 	void OnAIBotStageStart();
+	// Direction keys held by a bot (0x01 left, 0x02 right, 0x04 forward, 0x08 back); a jump goes that way
+	void SetMovePushKeyFlag( char cFlag ) { m_cMovePushKeyFlag = cFlag; }
 #else
 	bool IsAIBotActor() const { return false; }
 	CDnAIBotController* GetAIBotController() const { return NULL; }

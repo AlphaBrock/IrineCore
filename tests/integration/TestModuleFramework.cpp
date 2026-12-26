@@ -665,6 +665,100 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 check(named, "Bot gate: the log names what keeps a bot out");
             }
 
+            {
+                // Grid 26-2A: blocks above a spike field (floor 864). x, top, z from the prop data.
+                const float block[][3] = {{4874.f, 1223.f, 6980.f}, {4651.f, 1213.f, 7195.f}, {4890.f, 1223.f, 7388.f},
+                                          {4654.f, 1301.f, 7564.f}, {4785.f, 1367.f, 7813.f}, {4576.f, 1424.f, 8003.f}};
+                std::vector<BotTrailPoint> trail;
+                for (const auto& b : block)
+                    BotStrategyUtil::RecordTrail(trail, b[0], b[1], b[2], true, 25.f, 64);
+                bool route = trail.size() == 6 && !trail[0].jumped && trail[1].jumped && trail[5].jumped;
+                route = route && BotStrategyUtil::FindTrailPoint(trail, 4650.f, 1301.f, 7570.f) == 3;
+                route = route && BotStrategyUtil::FindTrailPoint(trail, 4650.f, 864.f, 7570.f) == -1;
+                check(route, "Bot follow: a bot below a block does not count as being on the player's route");
+
+                std::vector<BotTrailPoint> walk;
+                for (int i = 0; i < 100; ++i)
+                    BotStrategyUtil::RecordTrail(walk, i * 20.f, 0.f, 0.f, false, 60.f, 16);
+                BotStrategyUtil::RecordTrail(walk, 5000.f, 0.f, 0.f, false, 60.f, 16);
+                check(walk.size() == 16 && !walk[14].jumped && walk[15].jumped && walk[14].x - walk[13].x == 60.f,
+                      "Bot follow: the route is thinned out, bounded and marks where the player was moved");
+
+                // The player stands on the last block
+                const auto spots0 = BotStrategyUtil::OrderTrailSpots(trail, 4576.f, 1424.f, 8003.f, 0);
+                const auto spots1 = BotStrategyUtil::OrderTrailSpots(trail, 4576.f, 1424.f, 8003.f, 1);
+                check(spots0.size() > 2 && spots0[0] == 4 && spots1[0] == 3 && spots0.back() == 5,
+                      "Bot follow: bots get different spots behind the player and the player's own spot last");
+                trail[4].badSec = 5.f;
+                const auto spots2 = BotStrategyUtil::OrderTrailSpots(trail, 4576.f, 1424.f, 8003.f, 0);
+                check(spots2[0] == 3, "Bot follow: a spot a bot fell from is left out");
+                trail[4].badSec = 0.f;
+
+                // Every class reaches the next block, nobody jumps out of the spikes
+                const float level = BotStrategyUtil::ComputeJumpReach(9.3f, 30.f, 300.f, 0.f);
+                const float up = BotStrategyUtil::ComputeJumpReach(9.3f, 30.f, 300.f, 88.f);
+                check(level > 180.f && level < 192.f && up > 100.f && up < level &&
+                          BotStrategyUtil::ComputeJumpReach(10.f, 30.f, 420.f, 359.f) < 0.f &&
+                          BotStrategyUtil::ComputeJumpReach(10.f, 0.f, 420.f, 0.f) < 0.f,
+                      "Bot follow: jump reach matches the jump data of the classes");
+
+                // The screenshot: the bot stands in the spikes right below the player
+                BotFollowContext below;
+                below.linked = false;
+                below.heightGap = 560.f;
+                below.distance = 40.f;
+                below.spotKnown = below.inTrap = true;
+                below.blockedSec = 0.3f;
+                bool moved = BotStrategyUtil::DecideFollowStep(below) == FOLLOW_WAIT;
+                below.blockedSec = 0.6f;
+                moved = moved && BotStrategyUtil::DecideFollowStep(below) == FOLLOW_PLACE;
+                below.inTrap = false;
+                moved = moved && BotStrategyUtil::DecideFollowStep(below) == FOLLOW_WAIT;
+                below.blockedSec = 1.3f;
+                moved = moved && BotStrategyUtil::DecideFollowStep(below) == FOLLOW_PLACE;
+                check(moved, "Bot follow: a bot below the player is moved up, out of spikes sooner");
+
+                BotFollowContext hold = below;
+                hold.fighting = hold.foeInReach = true;
+                hold.blockedSec = 60.f;
+                bool stays = BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                hold.foeInReach = false;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_PLACE;
+                hold.blockedSec = 2.f;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                hold = below;
+                hold.spotKnown = false;
+                hold.blockedSec = 60.f;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                hold.onTrail = true;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_TRAIL;
+                hold.busy = true;
+                stays = stays && BotStrategyUtil::DecideFollowStep(hold) == FOLLOW_WAIT;
+                check(stays, "Bot follow: no placement out of a fight in reach or without a solid spot");
+
+                BotFollowContext near_by;
+                bool normal = BotStrategyUtil::DecideFollowStep(near_by) == FOLLOW_NORMAL;
+                near_by.heightGap = 500.f; // Stairs: another level, but reachable
+                near_by.distance = 900.f;
+                near_by.blockedSec = 60.f;
+                near_by.spotKnown = true;
+                normal = normal && BotStrategyUtil::DecideFollowStep(near_by) == FOLLOW_NORMAL;
+                near_by.stuck = true;
+                normal = normal && BotStrategyUtil::DecideFollowStep(near_by) == FOLLOW_PLACE;
+                near_by.stuck = near_by.linked = false;
+                near_by.heightGap = 20.f;
+                near_by.distance = 200.f; // A small hole in the walk mesh
+                normal = normal && BotStrategyUtil::DecideFollowStep(near_by) == FOLLOW_NORMAL;
+                check(normal, "Bot follow: a reachable player is followed on foot");
+
+                bool named = std::string(BotStrategyUtil::DescribeFollowGap(below)) == "other-level";
+                below.spotKnown = false;
+                named = named && std::string(BotStrategyUtil::DescribeFollowGap(below)) == "no-solid-spot";
+                below.fighting = below.foeInReach = true;
+                named = named && std::string(BotStrategyUtil::DescribeFollowGap(below)) == "fight";
+                check(named, "Bot follow: the log names what keeps a bot from following");
+            }
+
             const auto lines = BotStrategyUtil::ParseCalloutText("\xEF\xBB\xBF# note\r\nA = \xE5\xBF\xAB jump\r\nMuted =\r\nBad\xE5\nLong=abcdef", 6);
             check(lines.size() == 3 && lines.at("A") == L"\u5feb jump" && lines.at("Muted").empty() && lines.at("Long") == L"abcdef",
                   "Callout parser handles BOM, comments, CRLF, muted keys and broken lines");
