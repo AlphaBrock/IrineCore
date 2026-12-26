@@ -31,12 +31,11 @@ protected:
 	std::vector<bool> m_vecTempCheck;
 
 	// Sort data
-	std::vector<CDnItem*> m_vecSortItem;
 	TSortSlot m_SortSlotInfo[INVENTORYMAX];		// INVENTORYMAX is the largest at 150, so it has plenty of room.
+	int m_nSortCount;
 	bool m_bSortRequesting;
 
 #if defined(PRE_PERIOD_INVENTORY)
-	INVENTORY_MAP m_mapNotSortItem;
 	bool m_bSortPeriod;
 #endif	// #if defined(PRE_PERIOD_INVENTORY)
 
@@ -88,7 +87,7 @@ public:
 	bool PrepareSort( bool bPeriod = false );
 	bool Sort( bool bServerSucceed );
 	TSortSlot *GetSortArray() { return m_SortSlotInfo; }
-	int GetSortCount() { return (int)m_vecSortItem.size(); }
+	int GetSortCount() { return m_nSortCount; }
 
 	// Sort for cash items. Keep separate from normal items.
 	bool SortCashInventory();
