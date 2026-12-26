@@ -1998,6 +1998,8 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 	float fDashAccum = 0.f;
 	float fTotalDmgProb = 0.f;
 
+	const bool bThreatSkill = IsThreatSkill( pSkill );
+
 	std::set<std::string> visited;
 	std::vector<std::string> queue = vecRootActions;
 
@@ -2071,8 +2073,9 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 			{
 				HitStruct* pHit = static_cast<HitStruct*>( itHit->second[i]->GetData() );
 				if( !pHit ) continue;
-				// Ignore zero-damage non-combat dummy hits (e.g. Ghoul Social_Dance emote)
-				if( pHit->fDamageProb <= 0.f && ( !pHit->szTargetHitAction || !pHit->szTargetHitAction[0] ) )
+				// Ignore zero-damage non-combat dummy hits (e.g. Ghoul Social_Dance emote).
+				// The hit of a taunt has no damage either, but it carries the reach (Provoke: 15 m).
+				if( !bThreatSkill && pHit->fDamageProb <= 0.f && ( !pHit->szTargetHitAction || !pHit->szTargetHitAction[0] ) )
 					continue;
 
 				if( q == 0 && !prof.bHasHitSignal && !prof.bHasProjectile )
@@ -4743,6 +4746,7 @@ bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos )
 			CDnSkill* pSkill = hSkill.GetPointer();
 			if( !IsOffensiveActiveSkill( pSkill ) ) continue;
 			if( pSkill->bIsExtremitySkill() || pSkill->GetDelayTime() > 11.f ) continue;
+			if( IsThreatSkill( pSkill ) ) continue; // a taunt is wasted on a prop
 			if( pSkill->CanExecute() != CDnSkill::UsingResult::Success ) continue;
 
 			const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );

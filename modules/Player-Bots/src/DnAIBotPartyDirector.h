@@ -71,6 +71,7 @@ private:
 		unsigned int uToken;
 		DWORD dwStageStart;
 		DWORD dwLastDamageTick;
+		DWORD dwLastReportTick;
 		bool bFightSeen;
 		DWORD dwLastFightTick;
 		bool bRescueSeen;
@@ -85,7 +86,7 @@ private:
 		std::map<DWORD, MemberStats> mapStats;
 
 		RoomState()
-			: bStageRunning( false ), uToken( 0 ), dwStageStart( 0 ), dwLastDamageTick( 0 ), bFightSeen( false ), dwLastFightTick( 0 )
+			: bStageRunning( false ), uToken( 0 ), dwStageStart( 0 ), dwLastDamageTick( 0 ), dwLastReportTick( 0 ), bFightSeen( false ), dwLastFightTick( 0 )
 			, bRescueSeen( false ), dwLastRescueTick( 0 ), bCalloutSent( false ), dwLastCalloutTick( 0 ), nFirstPull( -1 )
 		{
 			for( int i = 0; i < Pull_Max; ++i ) nPulls[i] = 0;

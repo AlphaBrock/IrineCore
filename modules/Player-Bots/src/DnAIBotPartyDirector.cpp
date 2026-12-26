@@ -12,6 +12,7 @@ namespace
 	const DWORD kRescueHoldMs = 2500;
 	const DWORD kCalloutGapMs = 5000;
 	const DWORD kCalloutChannelMs = 20000;
+	const DWORD kReportIntervalMs = 60000;
 
 	const WCHAR* PullSourceName( int nSource )
 	{
@@ -168,6 +169,15 @@ void CDnAIBotPartyDirector::RecordDamage( unsigned int uiRoomID, DWORD dwDealerU
 		OpenFightLocked( State, dwNow, bBot ? Pull_Bot : Pull_Human );
 	State.dwLastDamageTick = dwNow; // only for the stage length in the log
 	TouchStats( State, dwDealerUID, wszName, bBot ).nDamage += nDamage;
+
+	// Long nest stages: do not depend on the line at the end of the stage alone
+	if( State.dwLastReportTick == 0 )
+		State.dwLastReportTick = dwNow;
+	else if( dwNow - State.dwLastReportTick >= kReportIntervalMs )
+	{
+		State.dwLastReportTick = dwNow;
+		WriteStageLog( uiRoomID, State );
+	}
 }
 
 bool CDnAIBotPartyDirector::TryClaimCallout( unsigned int uiRoomID, CalloutChannel eChannel, DWORD dwNow )
