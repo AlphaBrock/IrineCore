@@ -5,6 +5,7 @@ mod config;
 mod db;
 mod dnt;
 mod game_files;
+mod gear_guide;
 mod icons;
 mod models;
 mod platform;

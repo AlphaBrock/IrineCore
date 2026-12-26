@@ -10,6 +10,10 @@ data, build GM commands, send mail, and manage accounts and characters.
   game tables. Pick an entry to see its details and the GM commands that use it. Every
   split table with the same prefix is read the same way, so additive imports such as
   `itemtable_v739.dnt` need no extra setup; the table filter can list one table only.
+- **Gear guide**: what each of the 24 second jobs should wear at every level range: sets, accessories and
+  crests, with set effects, recipes and where this server hands each piece out. Any piece can be copied
+  as a `/makeitem` command or added to a mail. The data is embedded from `assets/gear-guide.json`, a
+  snapshot made from the server tables and quest scripts; it does not follow later table changes.
 - **Mail**: to one character or to the whole server, with up to five attachments and gold. Pick the
   account and then the character from searchable lists filled by the database, or search all characters
   at once. Gear gets its table durability and a rolled option. Items arrive bound or sealed, with their

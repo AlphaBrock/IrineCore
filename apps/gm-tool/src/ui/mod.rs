@@ -4,6 +4,7 @@ mod char_picker;
 mod characters;
 mod cmd_studio;
 mod dashboard;
+mod gear_guide;
 mod kit;
 mod mail;
 mod settings;
@@ -86,6 +87,7 @@ impl SelectItem for FilterOption {
 pub enum NavPage {
     Dashboard,
     Catalog,
+    GearGuide,
     Mail,
     Accounts,
     Characters,
@@ -219,6 +221,7 @@ pub struct GmStudioApp {
     pub catalog_row_sizes: Rc<Vec<Size<Pixels>>>,
     pub catalog_scroll_handle: VirtualListScrollHandle,
     pub selected_entity_idx: Option<usize>,
+    pub guide_view: gear_guide::GuideView,
     /// Item icons from the client archives; filled lazily while rows are painted.
     pub icons: RefCell<IconStore>,
     pub icon_meta: String,
@@ -904,6 +907,7 @@ impl GmStudioApp {
             catalog_row_sizes: Rc::new(Vec::new()),
             catalog_scroll_handle: VirtualListScrollHandle::new(),
             selected_entity_idx: None,
+            guide_view: gear_guide::GuideView::default(),
             icons: RefCell::default(),
             icon_meta: String::new(),
             sql: sql_console::SqlConsole::new(window, cx),
@@ -2334,6 +2338,13 @@ impl GmStudioApp {
                         cx,
                     ))
                     .child(nav_row(
+                        "nav-gear-guide",
+                        LucideIcon::Shield,
+                        "配装攻略",
+                        NavPage::GearGuide,
+                        cx,
+                    ))
+                    .child(nav_row(
                         "nav-mail",
                         LucideIcon::Mail,
                         "发邮件",
@@ -2393,6 +2404,7 @@ impl Render for GmStudioApp {
         let content: AnyElement = match self.active_page {
             NavPage::Dashboard => self.render_dashboard(pal, window, cx).into_any_element(),
             NavPage::Catalog => self.render_catalog(pal, window, cx).into_any_element(),
+            NavPage::GearGuide => self.render_gear_guide(pal, window, cx).into_any_element(),
             NavPage::Mail => self.render_mail(pal, window, cx).into_any_element(),
             NavPage::Accounts => self.render_accounts(pal, window, cx).into_any_element(),
             NavPage::Characters => self.render_characters(pal, window, cx).into_any_element(),

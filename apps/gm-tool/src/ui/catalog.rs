@@ -772,7 +772,12 @@ impl GmStudioApp {
             )
     }
 
-    fn render_item_detail(&self, it: GameItem, pal: Palette, cx: &mut Context<Self>) -> AnyElement {
+    pub(super) fn render_item_detail(
+        &self,
+        it: GameItem,
+        pal: Palette,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let icon = self.render_zoomable_icon(IconId::Item(it.icon_index), 54., &it.name, pal, cx);
 
         let args = self.makeitem_args(&it, cx);
@@ -939,6 +944,7 @@ impl GmStudioApp {
                 ))
             })
             .child(give)
+            .children(Self::render_item_source(it.id, pal))
             .when(!it.stats.is_empty(), |d| {
                 d.child(Separator::horizontal())
                     .child(Self::render_stats("属性", &it.stats, pal))
