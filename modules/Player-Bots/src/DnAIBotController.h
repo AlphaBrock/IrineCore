@@ -455,6 +455,8 @@ private:
 	float m_fDefensiveBias;
 	float m_fPostCombatPauseTimer;
 	float m_fOutOfCombatTimer;
+	float m_fHealStanceTimer;		// Weapon drawn between fights to cast a heal
+	float m_fHealStanceCooldown;	// Pause after a heal that could not be cast
 	bool m_bWasInCombatLastTick;
 	bool m_bIsSprintDashing;
 	int m_nSprintSpeedBlowID;
@@ -752,6 +754,9 @@ private:
 	static bool HasSkillBlow( CDnSkill* pSkill, int nBlowIndex );
 	static uint32_t GetSkillTags( CDnSkill* pSkill );	// BotSkillTag flags
 	static bool IsHealSkill( CDnSkill* pSkill );
+	bool AllyMayDie( const DnActorHandle& hAlly ) const;
+	float GetHealThreshold() const;
+	bool WantsHealStance( float fDelta );
 	static bool IsCureSkill( CDnSkill* pSkill );
 	static bool IsPartyOrSelfBuffSkill( CDnSkill* pSkill );
 	static bool IsRaidBurstBuffSkill( CDnSkill* pSkill );

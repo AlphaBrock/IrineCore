@@ -436,6 +436,8 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fDefensiveBias( 0.f )
 	, m_fPostCombatPauseTimer( 0.f )
 	, m_fOutOfCombatTimer( 0.f )
+	, m_fHealStanceTimer( 0.f )
+	, m_fHealStanceCooldown( 0.f )
 	, m_bWasInCombatLastTick( false )
 	, m_bIsSprintDashing( false )
 	, m_nSprintSpeedBlowID( -1 )
@@ -517,6 +519,8 @@ void CDnAIBotController::OnStageStart()
 	m_fBuffCheckTimer = 0.05f + (float)( m_nBotSlotIndex % 3 ) * 0.15f;
 	m_fPostCombatPauseTimer = 0.f;
 	m_fOutOfCombatTimer = 0.f;
+	m_fHealStanceTimer = 0.f;
+	m_fHealStanceCooldown = 0.f;
 	m_bWasInCombatLastTick = false;
 	CancelSprintPassiveIfActive( false );
 	m_bLoggedStageSummary = false;
@@ -1113,17 +1117,22 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	else
 		m_fOutOfCombatTimer += fDelta;
 
+	// Skills need a drawn weapon, so a heal between fights needs the combat stance too
+	const bool bHealStance = !bNeedCombatStance && WantsHealStance( fDelta );
+	if( bNeedCombatStance )
+		m_fHealStanceTimer = 0.f;
+
 	// Strict combat safety: NEVER dash/sprint when any enemy is alive!
 	if( m_LastScan.bHasAnyEnemy && ( m_bIsSprintDashing || m_nSprintSpeedBlowID != -1 || IsActiveWarriorDash() ) )
 	{
 		CancelSprintPassiveIfActive( false );
 	}
 
-	if( bNeedCombatStance && !m_pActor->IsBattleMode() )
+	if( ( bNeedCombatStance || bHealStance ) && !m_pActor->IsBattleMode() )
 	{
 		ToggleBattleState( true );
 	}
-	else if( !bNeedCombatStance && m_pActor->IsBattleMode() && !m_bIsSprintDashing && !( CanUseWarriorDash() && IsHumanLeaderDashing() ) )
+	else if( !bNeedCombatStance && !bHealStance && m_pActor->IsBattleMode() && !m_bIsSprintDashing && !( CanUseWarriorDash() && IsHumanLeaderDashing() ) )
 	{
 		// Sheathe weapons cleanly out of combat so all classes jog at authentic 1.4x Peace speed
 		bool bLeaderFarOrPortal = m_LastScan.bHumanInGate || m_LastScan.bHumanApproachingGate ||
@@ -3829,11 +3838,7 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 		return;
 
 	const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
-	bool bIsNest = ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest );
-	float fBaseHealThresh = bIsNest
-		? ( (float)cfg.healThresholdNest / 100.f + m_fDefensiveBias * 0.06f )
-		: ( (float)cfg.healThresholdDungeon / 100.f );
-	float fHealThreshold = ClampF( fBaseHealThresh, 0.35f, 0.92f );
+	float fHealThreshold = GetHealThreshold();
 
 	bool bWantBuff = HasNonCombatStrategy( NCS_BUFF ) && ( m_fBuffCheckTimer <= 0.f );
 	bool bNeedHeal = ( m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() &&
@@ -3948,6 +3953,68 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 	}
 }
 
+// A player, or a bot while bots are mortal
+bool CDnAIBotController::AllyMayDie( const DnActorHandle& hAlly ) const
+{
+	if( !IsBotActor( hAlly ) || !Irine::Modules::PlayerBotsModule::GetActiveConfig().botImmortal )
+		return true;
+	return m_pActor->GetGameRoom() && m_pActor->GetGameRoom()->bIsPvPRoom();
+}
+
+float CDnAIBotController::GetHealThreshold() const
+{
+	const Irine::Modules::PlayerBotsConfig& cfg = Irine::Modules::PlayerBotsModule::GetActiveConfig();
+	const bool bIsNest = ( m_eEncounterMode == Mode_Nest || m_eEncounterMode == Mode_DragonNest );
+	const float fBase = bIsNest
+		? ( (float)cfg.healThresholdNest / 100.f + m_fDefensiveBias * 0.06f )
+		: ( (float)cfg.healThresholdDungeon / 100.f );
+	return ClampF( fBase, 0.35f, 0.92f );
+}
+
+// Between fights the weapon is sheathed, and the skill system refuses every skill then
+bool CDnAIBotController::WantsHealStance( float fDelta )
+{
+	using namespace Irine::Modules;
+	const float kTryTime = 2.5f;
+	const float kPauseTime = 10.f;
+
+	m_fHealStanceCooldown = ( m_fHealStanceCooldown > fDelta ) ? ( m_fHealStanceCooldown - fDelta ) : 0.f;
+
+	// Keep the weapon out until the heal is finished
+	if( m_fHealStanceTimer > 0.f && m_pActor->IsProcessSkill() )
+		return true;
+
+	DnActorHandle hAlly = m_LastScan.hLowestHpAlly;
+	bool bReady = false;
+	if( m_fHealStanceCooldown <= 0.f && !m_LastScan.bHumanInGate && hAlly && !hAlly->IsDie() &&
+		m_LastScan.fLowestHpRatio < GetHealThreshold() && AllyMayDie( hAlly ) )
+	{
+		const float fAllyDist = XZDist( *m_pActor->GetPosition(), *hAlly->GetPosition() );
+		for( DWORD i = 0; i < m_pActor->GetSkillCount() && !bReady && fAllyDist <= 820.f; ++i )
+		{
+			DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
+			if( !hSkill || hSkill->GetSkillType() != CDnSkill::Active || hSkill->GetElapsedDelayTime() > 0.f || !IsHealSkill( hSkill.GetPointer() ) )
+				continue;
+			const BotRelicInfo* pRelic = BotStrategyUtil::FindRelic( hSkill->GetClassID() );
+			bReady = !pRelic || ( !( pRelic->tags & SKILL_TAG_EMERGENCY ) && BotStrategyUtil::RelicReachesAlly( *pRelic, fAllyDist ) );
+		}
+	}
+	if( !bReady )
+	{
+		m_fHealStanceTimer = 0.f;
+		return false;
+	}
+
+	m_fHealStanceTimer += fDelta;
+	if( m_fHealStanceTimer > kTryTime )
+	{
+		m_fHealStanceTimer = 0.f;
+		m_fHealStanceCooldown = kPauseTime;
+		return false;
+	}
+	return true;
+}
+
 bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, bool bWantBuff, float fAllyDist )
 {
 	using namespace Irine::Modules;
@@ -3961,9 +4028,8 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	bool bReadyForRaidBurst = ( m_LastScan.hPriorityBoss && !m_LastScan.hPriorityBoss->IsDie() && !m_LastScan.bBossInvulnerable && !m_LastScan.BossThreat.bBotCurrentlyInDanger );
 	bool bCriticalAlly = ( m_LastScan.fLowestHpRatio < (float)cfg.criticalHealThreshold / 100.f );
 	const bool bPvPRoom = m_pActor->GetGameRoom() && m_pActor->GetGameRoom()->bIsPvPRoom();
-	const bool bAllyIsBot = IsBotActor( m_LastScan.hLowestHpAlly );
 	const bool bEmergency = m_LastScan.hLowestHpAlly && BotStrategyUtil::MayUseEmergencyHeal( m_LastScan.fLowestHpRatio,
-		(float)cfg.criticalHealThreshold / 100.f, !bAllyIsBot || !cfg.botImmortal || bPvPRoom );
+		(float)cfg.criticalHealThreshold / 100.f, AllyMayDie( m_LastScan.hLowestHpAlly ), bPvPRoom || m_LastScan.bHasAnyEnemy );
 	const float fDebuffedDist = m_LastScan.hDebuffedAlly ? XZDist( *m_pActor->GetPosition(), *m_LastScan.hDebuffedAlly->GetPosition() ) : 0.f;
 	CDnPlayerActor* pHumanActor = ( m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() )
 		? static_cast<CDnPlayerActor*>( m_LastScan.hHumanLeader.GetPointer() ) : NULL;
@@ -4121,6 +4187,15 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	if( eRes == CDnSkill::UsingResult::Success )
 	{
 		SendUseSkillPacket( pChosen );
+		if( bChosenIsHeal && !bPvPRoom )
+		{
+			CDNUserSession* pSess = m_pActor->GetUserSession();
+			g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+				L"[AIBot] Heal Bot=%s SkillID=%d Ally=%s AllyHp=%.0f%% Dist=%.0f Fight=%d\n",
+				m_pActor->GetName(), pChosen->GetClassID(),
+				m_LastScan.hLowestHpAlly ? static_cast<CDnPlayerActor*>( m_LastScan.hLowestHpAlly.GetPointer() )->GetName() : L"(none)",
+				m_LastScan.fLowestHpRatio * 100.f, fAllyDist, m_LastScan.bHasAnyEnemy ? 1 : 0 );
+		}
 		float fBaseDelay = ClampF( (float)cfg.globalSkillDelayMs / 1000.f, 0.08f, 1.0f );
 		m_fSkillDelayTimer = fBaseDelay + 0.14f + m_fReactionJitter;
 		if( !bChosenIsHeal )

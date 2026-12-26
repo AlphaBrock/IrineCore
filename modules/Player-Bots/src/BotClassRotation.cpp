@@ -109,9 +109,9 @@ bool RelicReachesAlly(const BotRelicInfo& relic, float allyDistance) noexcept
     return relic.reach > 0.f && std::fabs(allyDistance - relic.offset) <= relic.reach - kMargin;
 }
 
-bool MayUseEmergencyHeal(float hpRatio, float criticalRatio, bool allyMayDie) noexcept
+bool MayUseEmergencyHeal(float hpRatio, float criticalRatio, bool allyMayDie, bool inFight) noexcept
 {
-    return allyMayDie && hpRatio < criticalRatio;
+    return inFight && allyMayDie && hpRatio < criticalRatio;
 }
 
 } // namespace BotStrategyUtil

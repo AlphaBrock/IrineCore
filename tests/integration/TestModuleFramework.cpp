@@ -486,10 +486,11 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                       !BotStrategyUtil::RelicReachesAlly(*miracle, 0.f) && BotStrategyUtil::RelicReachesAlly(*miracle, 340.f) &&
                       !BotStrategyUtil::RelicReachesAlly(*lightning, 400.f),
                       "Relics help only allies near the spot where they land");
-                check(BotStrategyUtil::MayUseEmergencyHeal(0.30f, 0.42f, true) &&
-                      !BotStrategyUtil::MayUseEmergencyHeal(0.42f, 0.42f, true) &&
-                      !BotStrategyUtil::MayUseEmergencyHeal(0.10f, 0.42f, false),
-                      "The emergency relic is kept for allies who may die");
+                check(BotStrategyUtil::MayUseEmergencyHeal(0.30f, 0.42f, true, true) &&
+                      !BotStrategyUtil::MayUseEmergencyHeal(0.42f, 0.42f, true, true) &&
+                      !BotStrategyUtil::MayUseEmergencyHeal(0.10f, 0.42f, false, true) &&
+                      !BotStrategyUtil::MayUseEmergencyHeal(0.10f, 0.42f, true, false),
+                      "The emergency relic is kept for allies who may die in a fight");
             }
 
             auto near_ = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
