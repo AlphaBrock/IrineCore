@@ -28,6 +28,7 @@ using namespace Irine::Modules;
 namespace
 {
 	const float GATE_FIGHT_RADIUS = 1200.f;
+	const float GATE_CHASER_RADIUS = 600.f;
 	const float GATE_FIGHT_CHECK_SEC = 0.4f;
 	const float GATE_RETRY_SEC = 0.5f;
 	const float GATE_LOG_AFTER_SEC = 3.f;
@@ -61,17 +62,25 @@ CDnPlayerActor* CDnAIBotController::FindPlayerInGate( int& nOutGateIndex ) const
 	return NULL;
 }
 
-bool CDnAIBotController::IsFightNearPlayer( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const
+// Foes near the waiting player that attack the party, or a foe chasing this bot elsewhere
+bool CDnAIBotController::IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const
 {
-	DNVector(DnActorHandle) vecActors;
-	CDnActor::ScanActor( m_pActor->GetRoom(), *pPlayer->GetPosition(), GATE_FIGHT_RADIUS, vecActors );
-	for( size_t i = 0; i < vecActors.size(); ++i )
+	for( int nPass = 0; nPass < 2; ++nPass )
 	{
-		if( !vecActors[i] || !IsHittableEnemy( vecActors[i].GetPointer(), m_pActor->GetActorHandle(), m_pActor->GetTeam(), LocalTime ) )
-			continue;
-		DnActorHandle hAggro = static_cast<CDnMonsterActor*>( vecActors[i].GetPointer() )->GetAggroTarget();
-		if( hAggro && !hAggro->IsDie() && hAggro->GetTeam() == m_pActor->GetTeam() )
-			return true;
+		const bool bAroundPlayer = ( nPass == 0 );
+		DNVector(DnActorHandle) vecActors;
+		CDnActor::ScanActor( m_pActor->GetRoom(), bAroundPlayer ? *pPlayer->GetPosition() : *m_pActor->GetPosition(),
+			bAroundPlayer ? GATE_FIGHT_RADIUS : GATE_CHASER_RADIUS, vecActors );
+		for( size_t i = 0; i < vecActors.size(); ++i )
+		{
+			if( !vecActors[i] || !IsHittableEnemy( vecActors[i].GetPointer(), m_pActor->GetActorHandle(), m_pActor->GetTeam(), LocalTime ) )
+				continue;
+			DnActorHandle hAggro = static_cast<CDnMonsterActor*>( vecActors[i].GetPointer() )->GetAggroTarget();
+			if( !hAggro || hAggro->IsDie() )
+				continue;
+			if( bAroundPlayer ? ( hAggro->GetTeam() == m_pActor->GetTeam() ) : ( hAggro->GetUniqueID() == m_pActor->GetUniqueID() ) )
+				return true;
+		}
 	}
 	return false;
 }
@@ -117,7 +126,7 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 	if( m_fGateFightTimer <= 0.f )
 	{
 		m_fGateFightTimer = GATE_FIGHT_CHECK_SEC;
-		m_bGateFight = IsFightNearPlayer( pPlayer, LocalTime );
+		m_bGateFight = IsGateFightRunning( pPlayer, LocalTime );
 	}
 
 	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
@@ -160,8 +169,6 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 	}
 	if( ( eStep == GATE_TELEPORT || eStep == GATE_MARK_READY ) && m_fGateRetryTimer <= 0.f )
 	{
-		// A refusal (someone joins, is invited or shares an item) is sent to the players, so do not
-		// ask again every tick
 		m_fGateRetryTimer = GATE_RETRY_SEC;
 		m_bGateRefused = !PartyTask.SyncAIBotGateReady( pSess, nGateIndex );
 		ctx.refused = m_bGateRefused;

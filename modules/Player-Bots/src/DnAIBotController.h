@@ -615,7 +615,7 @@ private:
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
 	CDnPlayerActor* FindPlayerInGate( int& nOutGateIndex ) const;
-	bool IsFightNearPlayer( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const;
+	bool IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const;
 	void PerformPortalTeleport( const EtVector3& vGatePos, CDnPlayerActor* pPlayer );
 	EtVector3 ComputeGateStandPoint( CEtWorldEventArea* pGateArea, bool* pbWalkable = NULL ) const;
 	EtVector3 ComputeTargetAimPoint( CDnActor* pTarget, bool bLeadVelocity ) const;

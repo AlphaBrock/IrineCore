@@ -218,8 +218,20 @@ int CDnPartyTask::OnRecvPartyRefreshGateInfo( CDNUserSession *pSession, CSRefres
 			}
 		}
 
+		const int nWantedGate = pStruct->nEnteredGateIndex;
 		if (CheckAndRequestGateIndex(pStruct->nEnteredGateIndex, pSession->GetPartyMemberIndex()) == false)
+		{
 			pStruct->nEnteredGateIndex = -1;
+#ifdef IRINE_MOD_PLAYER_BOTS
+			// The client shows the same "members have not arrived" text as for missing bots
+			if( nWantedGate != -1 && GetRoom() && GetRoom()->HasAIBots() )
+				g_Log.Log( LogType::_NORMAL, pSession, L"[AIBot] GateRefused Player=%s Gate=%d Joining=%d Inviting=%d SharingItem=%d WaitGate=%d\n",
+					pSession->GetCharacterName(), nWantedGate, GetRoom()->bIsExistBreakIntoUser() ? 1 : 0, GetRoom()->IsInviting() ? 1 : 0,
+					IsPartySharingReversionItem() ? 1 : 0, m_bWaitGate ? 1 : 0 );
+#else
+			(void)nWantedGate;
+#endif
+		}
 	}	
 	else
 		_DANGER_POINT();			//Is it okay if this is missing?
@@ -1375,6 +1387,9 @@ bool CDnPartyTask::SyncAIBotGateReady( CDNUserSession* pBotSession, int nGateInd
 		return true;
 	// Report what is stored: a bot told "ready" here would never ask again
 	if( nGateIndex != -1 && ( m_bWaitGate || m_bGateCancelled ) )
+		return false;
+	// CheckAndRequestGateIndex would answer these with a message that walks the player out of the gate
+	if( nGateIndex != -1 && ( GetRoom()->bIsExistBreakIntoUser() || GetRoom()->IsInviting() || IsPartySharingReversionItem() ) )
 		return false;
 
 	if( pBotSession->GetActorHandle() )
