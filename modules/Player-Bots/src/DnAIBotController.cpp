@@ -2867,10 +2867,12 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 	if( !bHasGoal && HasCombatStrategy( CS_HEALER ) && m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() && m_LastScan.fLowestHpRatio < fHealMoveThresh )
 	{
 		float fAllyDist = XZDist( vMyPos, *m_LastScan.hLowestHpAlly->GetPosition() );
-		if( fAllyDist > 480.f )
+		// The strongest instant heals have a short reach
+		const bool bSerious = ( m_LastScan.fLowestHpRatio < 0.50f );
+		if( fAllyDist > ( bSerious ? 330.f : 480.f ) )
 		{
 			vDesiredPos = *m_LastScan.hLowestHpAlly->GetPosition();
-			fStopDist = 340.f;
+			fStopDist = bSerious ? 270.f : 340.f;
 			bHasGoal = true;
 		}
 	}
@@ -3996,7 +3998,7 @@ bool CDnAIBotController::WantsHealStance( float fDelta )
 		const float fAllyDist = XZDist( *m_pActor->GetPosition(), *hAlly->GetPosition() );
 		const bool bRules = UsesClassRules();
 		const BotRotationState Rules = bRules ? GetRotationState() : BotRotationState();
-		for( DWORD i = 0; i < m_pActor->GetSkillCount() && !bReady && fAllyDist <= 820.f; ++i )
+		for( DWORD i = 0; i < m_pActor->GetSkillCount() && !bReady; ++i )
 		{
 			DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
 			if( !hSkill || hSkill->GetSkillType() != CDnSkill::Active || hSkill->GetElapsedDelayTime() > 0.f || !IsHealSkill( hSkill.GetPointer() ) )
@@ -4004,7 +4006,7 @@ bool CDnAIBotController::WantsHealStance( float fDelta )
 			if( bRules && BotStrategyUtil::AdviseSkill( m_pActor->GetJobClassID(), hSkill->GetClassID(), Rules ).hold )
 				continue;
 			const BotRelicInfo* pRelic = BotStrategyUtil::FindRelic( hSkill->GetClassID() );
-			bReady = !pRelic || ( !( pRelic->tags & SKILL_TAG_EMERGENCY ) && BotStrategyUtil::RelicReachesAlly( *pRelic, fAllyDist ) );
+			bReady = !( pRelic && ( pRelic->tags & SKILL_TAG_EMERGENCY ) ) && BotStrategyUtil::HealReachesAlly( hSkill->GetClassID(), fAllyDist );
 		}
 	}
 	if( !bReady )
@@ -4092,6 +4094,9 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 			continue;
 		bool bIsRaidBurst = IsRaidBurstBuffSkill( pSkill );
 		bool bIsBuff = IsPartyOrSelfBuffSkill( pSkill );
+		// The skill table lists party heals as buffs, but they are for the wounded only
+		if( bIsHeal && ( pSkill->GetTargetType() == CDnSkill::Party || pSkill->GetTargetType() == CDnSkill::Friend ) )
+			bIsBuff = false;
 
 		// Strategy gate for major raid burst cooldowns (Spirit Boost / Beyond Time / Genie)
 		if( bIsRaidBurst )
@@ -4133,7 +4138,7 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 		}
 
 		int nPriority = -1;
-		if( bNeedHeal && bIsHeal && fAllyDist <= 820.f )
+		if( bNeedHeal && bIsHeal && BotStrategyUtil::HealReachesAlly( pSkill->GetClassID(), fAllyDist ) )
 		{
 			nPriority = 100;
 			if( bCriticalAlly || m_LastScan.bHumanInDanger ) nPriority += 30;

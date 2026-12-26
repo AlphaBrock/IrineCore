@@ -106,6 +106,8 @@ namespace BotStrategyUtil
     // nullptr for every other skill
     const BotRelicInfo* FindRelic(int skillID) noexcept;
     bool RelicReachesAlly(const BotRelicInfo& relic, float allyDistance) noexcept;
+    // Relics included
+    bool HealReachesAlly(int skillID, float allyDistance) noexcept;
 
     // allyMayDie: a player, or a bot while bots are mortal. Between fights the normal heal is enough.
     bool MayUseEmergencyHeal(float hpRatio, float criticalRatio, bool allyMayDie, bool inFight) noexcept;

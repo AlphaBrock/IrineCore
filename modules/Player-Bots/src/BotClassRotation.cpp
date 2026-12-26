@@ -109,6 +109,16 @@ bool RelicReachesAlly(const BotRelicInfo& relic, float allyDistance) noexcept
     return relic.reach > 0.f && std::fabs(allyDistance - relic.offset) <= relic.reach - kMargin;
 }
 
+bool HealReachesAlly(int skillID, float allyDistance) noexcept
+{
+    const float kDefaultReach = 820.f;
+    const float kHealReach    = 340.f; // The skill heals within 4 m, and the ally keeps moving during the cast
+    if (allyDistance > (skillID == 3003 ? kHealReach : kDefaultReach))
+        return false;
+    const BotRelicInfo* relic = FindRelic(skillID);
+    return !relic || RelicReachesAlly(*relic, allyDistance);
+}
+
 bool MayUseEmergencyHeal(float hpRatio, float criticalRatio, bool allyMayDie, bool inFight) noexcept
 {
     return inFight && allyMayDie && hpRatio < criticalRatio;

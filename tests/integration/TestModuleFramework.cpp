@@ -486,6 +486,10 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                       !BotStrategyUtil::RelicReachesAlly(*miracle, 0.f) && BotStrategyUtil::RelicReachesAlly(*miracle, 340.f) &&
                       !BotStrategyUtil::RelicReachesAlly(*lightning, 400.f),
                       "Relics help only allies near the spot where they land");
+                check(BotStrategyUtil::HealReachesAlly(3003, 300.f) && !BotStrategyUtil::HealReachesAlly(3003, 413.f) &&
+                      BotStrategyUtil::HealReachesAlly(3403, 700.f) && !BotStrategyUtil::HealReachesAlly(3412, 0.f) &&
+                      BotStrategyUtil::HealReachesAlly(4553, 800.f) && !BotStrategyUtil::HealReachesAlly(3403, 1130.f),
+                      "Heal reaches only nearby allies");
                 check(BotStrategyUtil::MayUseEmergencyHeal(0.30f, 0.42f, true, true) &&
                       !BotStrategyUtil::MayUseEmergencyHeal(0.42f, 0.42f, true, true) &&
                       !BotStrategyUtil::MayUseEmergencyHeal(0.10f, 0.42f, false, true) &&
