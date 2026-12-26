@@ -3,6 +3,7 @@
 #define EMITTER_VER_10				10
 #define EMITTER_VER_11				11
 #define EMITTER_VER					12
+#define EMITTER_VER_13				13	// Read only: SEmitter plus a trailing angle (radians) that is not used here
 #define EMITTER_STRUCT_RESERVED_10	( 1024 - sizeof( SEmitter_10 ) )
 #define EMITTER_STRUCT_RESERVED_11	( 1024 - sizeof( SEmitter_11 ) )
 #define EMITTER_STRUCT_RESERVED		( 1024 - sizeof( SEmitter ) )

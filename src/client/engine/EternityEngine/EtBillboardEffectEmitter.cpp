@@ -46,6 +46,7 @@ void CEtBillboardEffectEmitter::LoadEmitter( CStream *pStream, int nVersion )
 	switch( nVersion )
 	{
 	case EMITTER_VER:
+	case EMITTER_VER_13:	// Same layout as SEmitter; the extra angle falls into the reserved area skipped below
 		pStream->Read( &m_EmitterInfo, sizeof( SEmitter ) );
 		pStream->Seek( EMITTER_STRUCT_RESERVED, SEEK_CUR );
 		break;

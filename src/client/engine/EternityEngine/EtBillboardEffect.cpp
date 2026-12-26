@@ -155,7 +155,12 @@ void CEtBillboardEffect::SaveTracePosition()
 {
 	int i, j;
 
-	int nCurTracePos = ( max(0, m_nBillboardEffectTick) % m_hBillboardEffectData->GetMaxBillboardEffectLife() ) * TRACE_POS_COUNT / m_hBillboardEffectData->GetMaxBillboardEffectLife();
+	// An effect with no emitters, or only emitters of an unknown version, has no lifetime: nothing to trace
+	const int nMaxLife = m_hBillboardEffectData->GetMaxBillboardEffectLife();
+	if( nMaxLife <= 0 )
+		return;
+
+	int nCurTracePos = ( max(0, m_nBillboardEffectTick) % nMaxLife ) * TRACE_POS_COUNT / nMaxLife;
 	int nCount = nCurTracePos - m_nPrevTracePos;
 	if( nCurTracePos < m_nPrevTracePos )
 	{
