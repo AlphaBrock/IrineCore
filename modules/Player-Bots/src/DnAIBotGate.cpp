@@ -90,6 +90,24 @@ bool CDnAIBotController::IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME
 	return false;
 }
 
+// Called by the party task when a player enters a portal this bot already stands in
+bool CDnAIBotController::CanJoinPlayerAtGate( CDnPlayerActor* pPlayer ) const
+{
+	return pPlayer && !IsGateFightRunning( pPlayer, m_GateLocalTime );
+}
+
+// The search over the walk mesh runs once per portal, not every tick
+EtVector3 CDnAIBotController::GetGateStand( int nGateIndex, CEtWorldEventArea* pGateArea, bool& bWalkable )
+{
+	if( m_nGateStandIndex != nGateIndex )
+	{
+		m_nGateStandIndex = nGateIndex;
+		m_vGateStand = ComputeGateStandPoint( pGateArea, &m_bGateStandWalkable );
+	}
+	bWalkable = m_bGateStandWalkable;
+	return m_vGateStand;
+}
+
 void CDnAIBotController::FillGateBotState( BotGateContext& ctx ) const
 {
 	ctx.stuck = m_fStuckAccumTime > 1.2f;
@@ -169,7 +187,7 @@ bool CDnAIBotController::ProcessGateApproach( float fDelta )
 	ctx.botInside = pNearGate->pGateArea->CheckArea( vStand, true );
 	if( !ctx.botInside )
 	{
-		vStand = ComputeGateStandPoint( pNearGate->pGateArea, &ctx.walkable );
+		vStand = GetGateStand( nGateIndex, pNearGate->pGateArea, ctx.walkable );
 		ctx.distance = FlatDist( *m_pActor->GetPosition(), vStand );
 	}
 
@@ -193,6 +211,7 @@ bool CDnAIBotController::ProcessGateApproach( float fDelta )
 // Returns true when the bot was teleported and has nothing else to do in this tick
 bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta )
 {
+	m_GateLocalTime = LocalTime;
 	if( !CDnPartyTask::IsActive( m_pActor->GetRoom() ) )
 		return false;
 	CDnPartyTask& PartyTask = CDnPartyTask::GetInstance( m_pActor->GetRoom() );
@@ -260,7 +279,7 @@ bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelt
 		ctx.botInside = pGate->pGateArea->CheckArea( *m_pActor->GetPosition(), true );
 		if( !ctx.botInside )
 		{
-			vStand = ComputeGateStandPoint( pGate->pGateArea, &ctx.walkable );
+			vStand = GetGateStand( nGateIndex, pGate->pGateArea, ctx.walkable );
 			ctx.distance = FlatDist( *m_pActor->GetPosition(), vStand );
 		}
 	}

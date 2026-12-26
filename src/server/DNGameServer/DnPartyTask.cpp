@@ -28,6 +28,9 @@
 #if defined( PRE_ADD_NEWCOMEBACK )
 #include "DnBlow.h"
 #endif
+#ifdef IRINE_MOD_PLAYER_BOTS
+#include "DnAIBotController.h"
+#endif
 
 CDnPartyTask::CDnPartyTask(CDNGameRoom * pRoom)
 : CTask( pRoom )
@@ -39,6 +42,7 @@ CDnPartyTask::CDnPartyTask(CDNGameRoom * pRoom)
 	m_nRandomSeed = 0;
 	m_bWaitGate = false;
 	m_bGateCancelled = false;
+	m_dwGateResendTick = 0;
 	//m_nZoneCountTick = 0;
 	//m_nZoneEnterMapIdx = m_nZoneEnterGate = -1;
 	m_bHoldSharingReversionItem = false;
@@ -189,23 +193,17 @@ int CDnPartyTask::OnRecvPartyRefreshGateInfo( CDNUserSession *pSession, CSRefres
 		pStruct->nEnteredGateIndex = ( pPacket->boEnter ) ? GetCheckGateIndex( pSession ) : -1;
 		m_bGateCancelled = false;
 
-		// Bots leave the portal state with the player. They enter it on their own next update, which
-		// also checks for a running fight.
-		if( !pSession->bIsAIBot() && pStruct->nEnteredGateIndex == -1 && GetRoom() && GetRoom()->HasAIBots() )
-		{
-			for( DWORD i = 0; i < GetUserCount(); ++i )
-			{
-				CDNUserSession* pMate = GetUserData( i );
-				CDNGameRoom::PartyStruct* pMateParty = GetPartyData( i );
-				if( pMate && pMateParty && pMate->bIsAIBot() )
-					pMateParty->nEnteredGateIndex = -1;
-			}
-		}
+		// Keep AI bots synchronized with human gate entry/exit. Must happen before the state is sent:
+		// the client shows "members have not arrived" when it is accepted before the others.
+		if( !pSession->bIsAIBot() )
+			ReadyAIBotsInGate( pStruct->nEnteredGateIndex, pSession );
 
 		const int nWantedGate = pStruct->nEnteredGateIndex;
 		if (CheckAndRequestGateIndex(pStruct->nEnteredGateIndex, pSession->GetPartyMemberIndex()) == false)
 		{
 			pStruct->nEnteredGateIndex = -1;
+			if( !pSession->bIsAIBot() )
+				ReadyAIBotsInGate( -1, pSession );
 #ifdef IRINE_MOD_PLAYER_BOTS
 			// The client shows the same "members have not arrived" text as for missing bots
 			if( nWantedGate != -1 && GetRoom() && GetRoom()->HasAIBots() )
@@ -1360,6 +1358,43 @@ int CDnPartyTask::GetHumanEnteredGateIndex()
 	return -1;
 }
 
+// A player entered (or left, index -1) a portal: bots already standing in it follow at once. During a
+// fight they stay out and get ready on their own later.
+void CDnPartyTask::ReadyAIBotsInGate( int nGateIndex, CDNUserSession* pPlayerSession )
+{
+	if( !GetRoom() || !GetRoom()->HasAIBots() )
+		return;
+	GateStruct* pGate = ( nGateIndex != -1 ) ? CDnWorld::GetInstance( GetRoom() ).GetGateStruct( (char)nGateIndex ) : NULL;
+
+	for( DWORD i = 0; i < GetUserCount(); ++i )
+	{
+		CDNUserSession* pMate = GetUserData( i );
+		CDNGameRoom::PartyStruct* pMateParty = GetPartyData( i );
+		if( !pMate || !pMateParty || !pMate->bIsAIBot() )
+			continue;
+		if( nGateIndex == -1 )
+		{
+			pMateParty->nEnteredGateIndex = -1;
+			continue;
+		}
+#ifdef IRINE_MOD_PLAYER_BOTS
+		if( !pGate || !pGate->pGateArea || !pMate->GetActorHandle() || pMate->GetActorHandle()->IsDie() || !pPlayerSession->GetActorHandle() )
+			continue;
+		CDnPlayerActor* pBotActor = static_cast<CDnPlayerActor*>( pMate->GetActorHandle().GetPointer() );
+		CDnAIBotController* pController = pBotActor->GetAIBotController();
+		EtVector3 vBotPos = *pBotActor->GetPosition();
+		if( !pController || !pGate->pGateArea->CheckArea( vBotPos, true ) ||
+			!pController->CanJoinPlayerAtGate( static_cast<CDnPlayerActor*>( pPlayerSession->GetActorHandle().GetPointer() ) ) )
+			continue;
+		pBotActor->SetStaticPosition( vBotPos );
+		pMateParty->nEnteredGateIndex = nGateIndex;
+		g_Log.Log( LogType::_NORMAL, pMate->GetWorldSetID(), pMate->GetAccountDBID(), pMate->GetCharacterDBID(), pMate->GetSessionID(),
+			L"[AIBot] GateReady Bot=%s MemberIdx=%d Gate=%d WaitGate=%d WithPlayer=1\n",
+			pMate->GetCharacterName(), pMate->GetPartyMemberIndex(), nGateIndex, m_bWaitGate ? 1 : 0 );
+#endif
+	}
+}
+
 // Tells the clients that nobody is registered in a portal, so a client standing in one asks again.
 // Does nothing while the server would refuse the request anyway.
 void CDnPartyTask::ResendGateState()
@@ -1368,6 +1403,11 @@ void CDnPartyTask::ResendGateState()
 		return;
 	if( GetRoom()->bIsExistBreakIntoUser() || GetRoom()->IsInviting() || IsPartySharingReversionItem() )
 		return;
+	// Every bot of the room calls this
+	const DWORD dwNow = timeGetTime();
+	if( m_dwGateResendTick != 0 && dwNow - m_dwGateResendTick < 3000 )
+		return;
+	m_dwGateResendTick = dwNow;
 	CheckAndRequestGateIndex( -1, -1 );
 }
 

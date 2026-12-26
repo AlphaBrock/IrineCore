@@ -35,6 +35,7 @@ protected:
 	// A player declined the stage prompt: AI bots stay "not ready" until a player enters or leaves
 	// a gate again, otherwise the prompt would reopen at once. Only set with Player-Bots.
 	bool m_bGateCancelled;
+	DWORD m_dwGateResendTick;
 
 	DNVector(_KICKMEMBER) m_KickList;
 	struct ReversionItemGetUserInfo
@@ -119,6 +120,7 @@ public:
 	bool SyncAIBotGateReady( CDNUserSession* pBotSession, int nGateIndex );
 	int GetHumanEnteredGateIndex();
 	void ResendGateState();
+	void ReadyAIBotsInGate( int nGateIndex, CDNUserSession* pPlayerSession );
 
 	void HoldSharingReversionItem();
 	void ReleaseSharingReversionItem();

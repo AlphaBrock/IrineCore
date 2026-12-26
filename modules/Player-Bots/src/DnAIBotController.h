@@ -23,6 +23,7 @@ public:
 	~CDnAIBotController();
 
 	void Process( LOCAL_TIME LocalTime, float fDelta );
+	bool CanJoinPlayerAtGate( CDnPlayerActor* pPlayer ) const;
 	void OnStageStart();
 
 	// Live combat & learning feedback hooks from CDnPlayerActor / CDnGameTask
@@ -484,6 +485,10 @@ private:
 	float m_fGateFloorY; // Height a player stood at inside portal m_nGateFloorIndex
 	int m_nGateNearIndex;
 	int m_nGateFloorIndex;
+	int m_nGateStandIndex; // Portal that m_vGateStand and m_bGateStandWalkable belong to
+	EtVector3 m_vGateStand;
+	bool m_bGateStandWalkable;
+	LOCAL_TIME m_GateLocalTime;
 	int m_nGateWaitIndex;
 	bool m_bGateFight;
 	bool m_bGateRefused;
@@ -621,6 +626,7 @@ private:
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
 	bool ProcessGateApproach( float fDelta );
+	EtVector3 GetGateStand( int nGateIndex, CEtWorldEventArea* pGateArea, bool& bWalkable );
 	void FillGateBotState( Irine::Modules::BotGateContext& ctx ) const;
 	CDnPlayerActor* FindPlayerInGate( int& nOutGateIndex ) const;
 	bool IsGateFightRunning( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const;
