@@ -437,6 +437,7 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fPostCombatPauseTimer( 0.f )
 	, m_fOutOfCombatTimer( 0.f )
 	, m_fHealStanceTimer( 0.f )
+	, m_dwRuleSkillLogTime( 0 )
 	, m_fHealStanceCooldown( 0.f )
 	, m_bWasInCombatLastTick( false )
 	, m_bIsSprintDashing( false )
@@ -2608,6 +2609,9 @@ bool CDnAIBotController::TryCastIFrameSkill( const EtVector3& vEscapeDir )
 	if( IsActiveWarriorDash() )
 		CancelSprintPassiveIfActive( false );
 
+	const bool bRules = UsesClassRules();
+	const Irine::Modules::BotRotationState Rules = bRules ? GetRotationState() : Irine::Modules::BotRotationState();
+
 	for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 	{
 		DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
@@ -2618,6 +2622,9 @@ bool CDnAIBotController::TryCastIFrameSkill( const EtVector3& vEscapeDir )
 
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 		if( !prof.bHasIFrame ) continue;
+		// A life saver is not a dodge: Avatar would be on cooldown when the bot is nearly dead
+		if( bRules && Irine::Modules::BotStrategyUtil::AdviseSkill( m_pActor->GetJobClassID(), pSkill->GetClassID(), Rules ).hold )
+			continue;
 		if( prof.bIsUltimate && !IsUltimateReady() ) continue;
 
 		if( m_eMoveState == MoveState_Moving )
@@ -4485,7 +4492,7 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	if( eRes == CDnSkill::UsingResult::Success )
 	{
 		SendUseSkillPacket( pBestSkill );
-		if( bBestByRule )
+		if( bBestByRule || ( bRules && bBestIsUltimate ) )
 			LogClassRule( pBestSkill, Rules );
 		++m_nCombatCastSeq;
 		m_mapSkillLastCastSeq[pBestSkill->GetClassID()] = m_nCombatCastSeq;
@@ -5139,6 +5146,9 @@ bool CDnAIBotController::IsRaidBurstBuffSkill( CDnSkill* pSkill )
 	int nID = pSkill->GetClassID();
 	if( nID == TIME_ACCELERATION_SKILL_ID || nID == SPRIT_BOOST_SKILL_ID )
 		return true;
+	// Heal has the same cooldown, but is for the wounded only
+	if( IsHealSkill( pSkill ) )
+		return false;
 	// Long-cooldown party raid offensive buffs (e.g. Genie, Battle Howl, Cocktail, Blessing)
 	if( pSkill->GetDurationType() == CDnSkill::Buff &&
 		( pSkill->GetTargetType() == CDnSkill::Party || pSkill->GetTargetType() == CDnSkill::Friend ) &&

@@ -13,6 +13,7 @@
 
 #include <cmath>
 #include <cstdlib>
+#include <string>
 
 #ifdef _DEBUG
 #define new new(_NORMAL_BLOCK,__FILE__,__LINE__)
@@ -118,7 +119,36 @@ BotRotationState CDnAIBotController::GetRotationState()
 				++State.relicsAtFoe;
 		}
 	}
+	if( State.inFight && State.foeIsBig )
+		LogRuleSkills( State );
 	return State;
+}
+
+// Tells why a key skill stays unused: ID=cast check (CDnSkill::UsingResult)/seconds of cooldown left/held by the rules
+void CDnAIBotController::LogRuleSkills( const BotRotationState& State )
+{
+	const DWORD kInterval = 15000;
+	static const int s_nKeySkills[] = { 3208, 3209, 3210, 3214, 3302, 3303, 3403, 3411, 3412, 3501, 3503 };
+
+	const DWORD dwNow = timeGetTime();
+	CDNUserSession* pSess = m_pActor->GetUserSession();
+	if( !pSess || ( m_dwRuleSkillLogTime != 0 && dwNow - m_dwRuleSkillLogTime < kInterval ) )
+		return;
+	m_dwRuleSkillLogTime = dwNow;
+
+	std::string strSkills;
+	for( size_t i = 0; i < _countof( s_nKeySkills ); ++i )
+	{
+		DnSkillHandle hSkill = m_pActor->FindSkill( s_nKeySkills[i] );
+		if( !hSkill )
+			continue;
+		const bool bHold = BotStrategyUtil::AdviseSkill( m_pActor->GetJobClassID(), s_nKeySkills[i], State ).hold;
+		strSkills += " " + std::to_string( s_nKeySkills[i] ) + "=" + std::to_string( (int)hSkill->CanExecute() ) +
+			"/" + std::to_string( (int)hSkill->GetElapsedDelayTime() ) + "/" + ( bHold ? "1" : "0" );
+	}
+	g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+		L"[AIBot] RuleSkills Bot=%s MyHp=%.0f%% AllyHp=%.0f%% FoeHitsMe=%d%S\n",
+		m_pActor->GetName(), State.myHp * 100.f, State.allyHp * 100.f, State.foeHitsMe ? 1 : 0, strSkills.c_str() );
 }
 
 void CDnAIBotController::LogClassRule( CDnSkill* pSkill, const BotRotationState& State )

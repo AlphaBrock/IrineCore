@@ -461,6 +461,7 @@ private:
 	float m_fPostCombatPauseTimer;
 	float m_fOutOfCombatTimer;
 	float m_fHealStanceTimer;		// Weapon drawn between fights to cast a heal
+	DWORD m_dwRuleSkillLogTime;		// Last log of the key skills of the class rules
 	float m_fHealStanceCooldown;	// Pause after a heal that could not be cast
 	bool m_bWasInCombatLastTick;
 	bool m_bIsSprintDashing;
@@ -767,6 +768,7 @@ private:
 	bool UsesClassRules() const;
 	Irine::Modules::BotRotationState GetRotationState();
 	void LogClassRule( CDnSkill* pSkill, const Irine::Modules::BotRotationState& State );
+	void LogRuleSkills( const Irine::Modules::BotRotationState& State );
 	static bool IsCureSkill( CDnSkill* pSkill );
 	static bool IsPartyOrSelfBuffSkill( CDnSkill* pSkill );
 	static bool IsRaidBurstBuffSkill( CDnSkill* pSkill );
