@@ -20,4 +20,5 @@ irine_register_module(
         "src/DnAIBotPvP.cpp"
         "src/DnAIBotPartyDirector.cpp"
         "src/DnAIBotPartyTactics.cpp"
+        "src/DnAIBotRotation.cpp"
 )

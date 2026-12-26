@@ -747,6 +747,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.healerManaReservePercent  = ClampInt(ReadIniInt(L"Skills", L"HealerManaReservePercent", 25, path), 0, 80);
     m_config.dpsManaConservePercent    = ClampInt(ReadIniInt(L"Skills", L"DpsManaConservePercent", 15, path), 0, 80);
     m_config.skillTagsV2               = (ReadIniInt(L"Skills", L"SkillTagsV2", 1, path) != 0);
+    m_config.classRules                = (ReadIniInt(L"Skills", L"ClassRules", 1, path) != 0);
 
     // [Strategies]
     m_config.defaultCombatStrategies = ReadIniStringA(

@@ -493,6 +493,74 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                       "The emergency relic is kept for allies who may die in a fight");
             }
 
+            // Class rules of the Guardian (41) and the Saint (43)
+            {
+                check(cfg.classRules, "Player-Bots ClassRules is on by default");
+                auto hold = [](int job, int id, const BotRotationState& s) { return BotStrategyUtil::AdviseSkill(job, id, s).hold; };
+                auto bonus = [](int job, int id, const BotRotationState& s) { return BotStrategyUtil::AdviseSkill(job, id, s).bonus; };
+
+                BotRotationState s;
+                s.inFight = s.foeIsBig = s.foeHitsMe = s.knowsAvatar = s.knowsMiracle = true;
+                check(!hold(36, 3208, s) && bonus(36, 3208, s) == 0.f && !hold(41, 3203, s) && bonus(43, 3401, s) == 0.f,
+                      "Jobs and skills without a class rule are left alone");
+
+                s.tauntReady = true;
+                check(hold(41, 3208, s) && bonus(41, 3303, s) == 0.f, "A Guardian keeps Provoke while the foe attacks the Guardian");
+                s.foeHitsMe = false;
+                s.foeHitsAlly = true;
+                check(bonus(41, 3208, s) > 0.f && bonus(41, 3303, s) == 0.f, "A Guardian provokes a foe that attacks the player");
+                s.tauntReady = false;
+                check(bonus(41, 3303, s) > 0.f, "Justice Crash follows while Provoke is on cooldown");
+
+                check(bonus(41, 3207, s) > 0.f, "A Guardian breaks the armor of a big foe");
+                s.foeArmorBreakLeft = 8.f;
+                check(hold(41, 3207, s), "Armor Break is not wasted while it lasts");
+                s.foeArmorBreakLeft = 2.f;
+                check(bonus(41, 3207, s) > 0.f, "Armor Break is renewed before it ends");
+
+                check(hold(41, 3302, s) && hold(41, 3210, s) && hold(41, 3214, s), "A healthy Guardian keeps the defensive skills");
+                s.myHp = 0.30f;
+                check(bonus(41, 3302, s) > 0.f && bonus(41, 3210, s) > 0.f && bonus(41, 3214, s) > 0.f,
+                      "A badly hurt Guardian uses the defensive skills");
+                s.inFight = false;
+                check(hold(41, 3210, s) && hold(41, 3214, s), "Defensive skills are for fights");
+                s.inFight = true;
+                s.myHp = 1.f;
+
+                check(hold(41, 3209, s) && hold(43, 3411, s), "Attack ultimates wait while they would block the life saver");
+                s.burst = true;
+                check(!hold(41, 3209, s) && !hold(43, 3411, s), "A burst with a healthy party releases the attack ultimates");
+                s.allyHp = 0.55f;
+                check(hold(41, 3209, s) && hold(43, 3411, s), "No attack ultimate while the player is hurt");
+                s.burst = false;
+                s.allyHp = 1.f;
+                s.bossHp = 0.15f;
+                check(!hold(43, 3411, s), "A nearly dead boss releases the attack ultimate");
+                s.bossHp = 1.f;
+                s.knowsMiracle = false;
+                check(!hold(43, 3411, s), "Heaven's Judgment is free when there is no Relic of Miracle to protect");
+
+                s.healThreshold = 0.75f;
+                s.allyHp = s.healHp = 0.70f;
+                check(hold(43, 3003, s) && !hold(43, 3403, s), "A light wound gets the Relic of Heal only");
+                s.allyHp = s.healHp = 0.40f;
+                check(bonus(43, 3003, s) > 0.f && !hold(43, 3403, s), "A serious wound gets Heal first");
+                s.allyHp = 1.f;
+                check(hold(43, 3003, s) && hold(43, 3403, s), "Big heals are not spent on a bot that cannot die");
+                s.healHp = 0.20f;
+                check(!hold(43, 3403, s), "A bot that is nearly down still gets the Relic of Heal");
+
+                s.shockReady = true;
+                check(hold(43, 3408, s) && bonus(43, 3407, s) > 0.f, "A Saint shocks first and detonates later");
+                s.shockReady = false;
+                check(!hold(43, 3408, s) && bonus(43, 3408, s) == 0.f, "A foe that resists shock gets the detonation as a plain attack");
+                s.foeShockLeft = 9.f;
+                check(bonus(43, 3408, s) > 0.f && bonus(43, 3407, s) == 0.f, "A shocked foe is detonated");
+                check(hold(43, 3503, s), "The relic burst needs a relic");
+                s.relicsAtFoe = 1;
+                check(bonus(43, 3503, s) > 0.f, "A relic next to the foe is made to burst");
+            }
+
             auto near_ = [](float a, float b) { return std::fabs(a - b) < 0.01f; };
             check(near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 0, 7, false), 30.f) &&
                   near_(BotStrategyUtil::ComputeSharedBotDamagePercent(30, 150, 1, false), 30.f) &&

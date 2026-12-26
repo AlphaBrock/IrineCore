@@ -166,6 +166,7 @@ struct PlayerBotsConfig
     int  healerManaReservePercent  = 25;
     int  dpsManaConservePercent    = 15;
     bool skillTagsV2               = true; // Tell debuffs, taunts and healing relics from plain damage
+    bool classRules                = true; // Guardian and Saint keep their key skills for the right moment
 
     // [Strategies]
     std::string defaultCombatStrategies    = "+aoe,+burst,+threat,+avoid_aoe,+assist,+save_mana,+break_props,+dodge_cancel";

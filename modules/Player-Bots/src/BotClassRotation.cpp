@@ -114,6 +114,91 @@ bool MayUseEmergencyHeal(float hpRatio, float criticalRatio, bool allyMayDie, bo
     return inFight && allyMayDie && hpRatio < criticalRatio;
 }
 
+namespace
+{
+    const int kGuardian = 41;
+    const int kSaint    = 43;
+
+    BotSkillAdvice Hold() noexcept { BotSkillAdvice a; a.hold = true; return a; }
+    BotSkillAdvice Use(float bonus) noexcept { BotSkillAdvice a; a.bonus = bonus; return a; }
+    BotSkillAdvice UseOrHold(bool use, float bonus) noexcept { return use ? Use(bonus) : Hold(); }
+
+    // An attack ultimate that would put the life saver on cooldown: only while everybody is healthy,
+    // and the fight is in its burst or about to end
+    bool MaySpendLifeSaver(const BotRotationState& s, float healthy) noexcept
+    {
+        return s.allyHp >= healthy && s.myHp >= 0.60f && (s.burst || s.bossHp <= 0.20f);
+    }
+
+    BotSkillAdvice AdviseGuardian(int skillID, const BotRotationState& s) noexcept
+    {
+        const bool loose = s.foeHitsAlly || (s.foeIsBig && !s.foeHitsMe);
+        switch (skillID)
+        {
+        case 3208: // Provoke
+            if (loose)
+                return Use(160.f);
+            return s.foeHitsMe ? Hold() : BotSkillAdvice();
+        case 3303: // Justice Crash, the second taunt
+            return (s.foeHitsAlly && !s.tauntReady) ? Use(140.f) : BotSkillAdvice();
+        case 3207: // Armor Break lasts 14 s and is ready every 10 s
+            if (s.foeArmorBreakLeft >= 3.f)
+                return Hold();
+            return s.foeIsBig ? Use(100.f) : BotSkillAdvice();
+        case 3302: // Guardian Force: shield for the party, costs 2 of 10 bubbles
+            return UseOrHold(s.inFight && (s.allyHp < 0.70f || s.myHp < 0.50f || s.guardianBubbles >= 8), 80.f);
+        case 3210: // Avatar: 20 s invincible
+            return UseOrHold(s.inFight && s.myHp < 0.35f, 90.f);
+        case 3214: // Iron Will: 75 % less damage taken
+            return UseOrHold(s.inFight && s.myHp < 0.50f, 70.f);
+        case 3209: // Attack ultimate
+            return (s.knowsAvatar && !MaySpendLifeSaver(s, 0.60f)) ? Hold() : BotSkillAdvice();
+        default:
+            return BotSkillAdvice();
+        }
+    }
+
+    BotSkillAdvice AdviseSaint(int skillID, const BotRotationState& s) noexcept
+    {
+        switch (skillID)
+        {
+        case 3003: // Heal: at once, for a serious wound
+            return UseOrHold(s.allyHp < 0.50f, 4.f);
+        case 3403: // Relic of Heal: a bot that cannot die gets it only when nearly down
+            return (s.allyHp < s.healThreshold || s.healHp < 0.35f) ? BotSkillAdvice() : Hold();
+        case 3501: // Holy Shield: heals the party whenever it is hit
+            return UseOrHold(s.inFight && s.foeIsBig, 60.f);
+        case 3407: // Lightning storm prepares the detonation below
+            return s.foeShockLeft < 2.f ? Use(60.f) : BotSkillAdvice();
+        case 3408: // Detonates shocked foes. A foe that resists shock gets it as a plain attack.
+            if (s.foeShockLeft >= 1.f)
+                return Use(80.f);
+            return s.shockReady ? Hold() : BotSkillAdvice();
+        case 3503: // Every own relic bursts
+            return UseOrHold(s.relicsAtFoe > 0, 50.f);
+        case 3411: // Heaven's Judgment
+            return (s.knowsMiracle && !MaySpendLifeSaver(s, 0.70f)) ? Hold() : BotSkillAdvice();
+        default:
+            return BotSkillAdvice();
+        }
+    }
+}
+
+bool HasClassRules(int jobID) noexcept
+{
+    return jobID == kGuardian || jobID == kSaint;
+}
+
+BotSkillAdvice AdviseSkill(int jobID, int skillID, const BotRotationState& state) noexcept
+{
+    switch (jobID)
+    {
+    case kGuardian: return AdviseGuardian(skillID, state);
+    case kSaint:    return AdviseSaint(skillID, state);
+    default:        return BotSkillAdvice();
+    }
+}
+
 } // namespace BotStrategyUtil
 } // namespace Modules
 } // namespace Irine

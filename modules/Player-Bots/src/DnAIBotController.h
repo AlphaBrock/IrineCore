@@ -2,6 +2,7 @@
 
 #include "DnActor.h"
 #include "DnAIBotBuildData.h"
+#include "BotClassRotation.h"
 #include "BotPartyTactics.h"
 #include <map>
 #include <string>
@@ -196,6 +197,7 @@ private:
 		DnActorHandle hLowestHpAlly;
 		DnActorHandle hHealerAlly;
 		float fLowestHpRatio;
+		float fLowestMortalHpRatio;	// Most wounded party member who can die
 		float fMyHpRatio;
 		float fMyManaRatio;
 		DnActorHandle hDebuffedAlly;
@@ -219,6 +221,7 @@ private:
 		bool bHasAnyEnemy;
 		bool bIsNestEncounter;
 		bool bBurstWindowActive;
+		bool bPartyBurstBuff;
 		bool bHumanInDanger;
 		bool bBotHasBossAggro;
 		bool bHasLiveTankAlly;
@@ -227,6 +230,7 @@ private:
 
 		ArenaScanResult()
 			: fLowestHpRatio( 1.0f )
+			, fLowestMortalHpRatio( 1.0f )
 			, fMyHpRatio( 1.0f )
 			, fMyManaRatio( 1.0f )
 			, vDangerAvoidVec( 0.f, 0.f, 0.f )
@@ -245,6 +249,7 @@ private:
 			, bHasAnyEnemy( false )
 			, bIsNestEncounter( false )
 			, bBurstWindowActive( false )
+			, bPartyBurstBuff( false )
 			, bHumanInDanger( false )
 			, bBotHasBossAggro( false )
 			, bHasLiveTankAlly( false )
@@ -757,6 +762,11 @@ private:
 	bool AllyMayDie( const DnActorHandle& hAlly ) const;
 	float GetHealThreshold() const;
 	bool WantsHealStance( float fDelta );
+
+	// Rules of the Guardian and the Saint (DnAIBotRotation.cpp)
+	bool UsesClassRules() const;
+	Irine::Modules::BotRotationState GetRotationState();
+	void LogClassRule( CDnSkill* pSkill, const Irine::Modules::BotRotationState& State );
 	static bool IsCureSkill( CDnSkill* pSkill );
 	static bool IsPartyOrSelfBuffSkill( CDnSkill* pSkill );
 	static bool IsRaidBurstBuffSkill( CDnSkill* pSkill );

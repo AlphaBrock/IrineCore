@@ -1331,6 +1331,9 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 			INT64 nMaxHP = pMate->GetMaxHP();
 			float fHpRatio = ( nMaxHP > 0 ) ? ( (float)pMate->GetHP() / (float)nMaxHP ) : 1.0f;
 
+			if( ( !pSess->bIsAIBot() || !cfg.botImmortal ) && fHpRatio < res.fLowestMortalHpRatio )
+				res.fLowestMortalHpRatio = fHpRatio;
+
 			// Prioritize Human Player's safety higher than bots
 			float fEffectiveRatio = BotStrategyUtil::ComputeHealOrder( fHpRatio, pSess->bIsAIBot(), cfg.botImmortal );
 			if( !pSess->bIsAIBot() && fHpRatio < 0.62f )
@@ -1532,6 +1535,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 	}
 
 	// Determine whether a coordinated Raid Burst Window is active!
+	res.bPartyBurstBuff = bAnyPartyBurstBuff;
 	if( res.hPriorityBoss && !res.hPriorityBoss->IsDie() && !res.bBossInvulnerable )
 	{
 		bool bBossIced = HasEnemyBlow( res.hPriorityBoss.GetPointer(), STATE_BLOW::BLOW_041 ) ||
@@ -3990,10 +3994,14 @@ bool CDnAIBotController::WantsHealStance( float fDelta )
 		m_LastScan.fLowestHpRatio < GetHealThreshold() && AllyMayDie( hAlly ) )
 	{
 		const float fAllyDist = XZDist( *m_pActor->GetPosition(), *hAlly->GetPosition() );
+		const bool bRules = UsesClassRules();
+		const BotRotationState Rules = bRules ? GetRotationState() : BotRotationState();
 		for( DWORD i = 0; i < m_pActor->GetSkillCount() && !bReady && fAllyDist <= 820.f; ++i )
 		{
 			DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
 			if( !hSkill || hSkill->GetSkillType() != CDnSkill::Active || hSkill->GetElapsedDelayTime() > 0.f || !IsHealSkill( hSkill.GetPointer() ) )
+				continue;
+			if( bRules && BotStrategyUtil::AdviseSkill( m_pActor->GetJobClassID(), hSkill->GetClassID(), Rules ).hold )
 				continue;
 			const BotRelicInfo* pRelic = BotStrategyUtil::FindRelic( hSkill->GetClassID() );
 			bReady = !pRelic || ( !( pRelic->tags & SKILL_TAG_EMERGENCY ) && BotStrategyUtil::RelicReachesAlly( *pRelic, fAllyDist ) );
@@ -4033,6 +4041,9 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	const float fDebuffedDist = m_LastScan.hDebuffedAlly ? XZDist( *m_pActor->GetPosition(), *m_LastScan.hDebuffedAlly->GetPosition() ) : 0.f;
 	CDnPlayerActor* pHumanActor = ( m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() )
 		? static_cast<CDnPlayerActor*>( m_LastScan.hHumanLeader.GetPointer() ) : NULL;
+	const bool bRules = UsesClassRules();
+	const BotRotationState Rules = bRules ? GetRotationState() : BotRotationState();
+	bool bChosenByRule = false;
 
 	for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 	{
@@ -4065,6 +4076,12 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 				continue;
 			}
 		}
+
+		BotSkillAdvice Advice;
+		if( bRules )
+			Advice = BotStrategyUtil::AdviseSkill( m_pActor->GetJobClassID(), pSkill->GetClassID(), Rules );
+		if( Advice.hold )
+			continue;
 
 		bool bIsHeal = IsHealSkill( pSkill );
 		bool bIsCure = IsCureSkill( pSkill );
@@ -4142,10 +4159,14 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 			nPriority = ( pSkill->GetTargetType() == CDnSkill::Party || pSkill->GetTargetType() == CDnSkill::Friend ) ? 76 : 66;
 			if( HasCombatStrategy( CS_SUPPORT ) ) nPriority += 6;
 		}
+		// A heal keeps its place above everything else, a defensive skill goes before the other buffs
+		if( nPriority >= 0 && Advice.bonus > 0.f )
+			nPriority = bIsHeal ? nPriority + (int)Advice.bonus : 84 + (int)( Advice.bonus * 0.1f );
 
 		if( nPriority > nBestPriority )
 		{
 			nBestPriority = nPriority;
+			bChosenByRule = ( Advice.bonus > 0.f );
 			pChosen = pSkill;
 			bChosenIsBurstBuff = bIsRaidBurst;
 			bChosenIsHeal = bIsHeal;
@@ -4187,6 +4208,8 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	if( eRes == CDnSkill::UsingResult::Success )
 	{
 		SendUseSkillPacket( pChosen );
+		if( bChosenByRule && !bChosenIsHeal )
+			LogClassRule( pChosen, Rules );
 		if( bChosenIsHeal && !bPvPRoom )
 		{
 			CDNUserSession* pSess = m_pActor->GetUserSession();
@@ -4253,6 +4276,9 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	const bool bUltimateReady = IsUltimateReady();
 	const bool bOpener = IsFightOpener();
 	bool bBestIsUltimate = false;
+	const bool bRules = UsesClassRules();
+	const BotRotationState Rules = bRules ? GetRotationState() : BotRotationState();
+	bool bBestByRule = false;
 
 	for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 	{
@@ -4261,6 +4287,12 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 		CDnSkill* pSkill = hSkill.GetPointer();
 		if( !IsOffensiveActiveSkill( pSkill ) ) continue;
 		if( pSkill->CanExecute() != CDnSkill::UsingResult::Success ) continue;
+
+		BotSkillAdvice Advice;
+		if( bRules )
+			Advice = BotStrategyUtil::AdviseSkill( nJobID, pSkill->GetClassID(), Rules );
+		if( Advice.hold )
+			continue;
 
 		const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 
@@ -4412,10 +4444,12 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 			fScore *= 0.40f;
 		if( bTargetIsTrash && fTargetHpRatio < fOverkillRatio && fCD >= 6.f )
 			fScore *= 0.20f;
+		fScore += Advice.bonus;
 
 		if( fScore > fBestScore )
 		{
 			fBestScore = fScore;
+			bBestByRule = ( Advice.bonus > 0.f );
 			pBestSkill = pSkill;
 			fBestEffMaxRange = fEffMaxRange;
 			bBestIsUltimate = prof.bIsUltimate;
@@ -4446,6 +4480,8 @@ bool CDnAIBotController::TryCastCombatSkill( float fDistToTargetBox, float fVert
 	if( eRes == CDnSkill::UsingResult::Success )
 	{
 		SendUseSkillPacket( pBestSkill );
+		if( bBestByRule )
+			LogClassRule( pBestSkill, Rules );
 		++m_nCombatCastSeq;
 		m_mapSkillLastCastSeq[pBestSkill->GetClassID()] = m_nCombatCastSeq;
 		if( bBestIsUltimate )

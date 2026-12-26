@@ -1,7 +1,8 @@
 // =============================================================================
 // IrineCore - modules/Player-Bots/src/BotClassRotation.h
-// Tells what a skill does from its skill table effects. No engine types, so the
-// test suite can cover it.
+// Tells what a skill does from its skill table effects, and when a Guardian or
+// Saint bot should use or keep its key skills. No engine types, so the test
+// suite can cover it.
 // =============================================================================
 #pragma once
 
@@ -64,8 +65,41 @@ struct BotRelicInfo
     float    reach   = 0.f; // How far from the relic an ally is still helped, 0 = not for allies
 };
 
+// What the class rules look at. Health values are ratios.
+struct BotRotationState
+{
+    bool  inFight          = false;
+    bool  foeIsBig         = false; // Elite or boss
+    bool  foeHitsAlly      = false; // The target attacks the player or a healer
+    bool  foeHitsMe        = false;
+    bool  burst            = false; // Boss frozen, or a raid burst buff on the party. Frostbite does not count
+    float myHp             = 1.f;
+    float allyHp           = 1.f;   // Most wounded party member who can die
+    float healHp           = 1.f;   // The party member the healer would heal now
+    float healThreshold    = 0.75f;
+    float bossHp           = 1.f;
+    float foeShockLeft     = 0.f;   // Seconds
+    float foeArmorBreakLeft = 0.f;  // Seconds
+    int   guardianBubbles  = 0;
+    int   relicsAtFoe      = 0;     // Own relics near both the bot and the target
+    bool  tauntReady       = false; // Provoke
+    bool  shockReady       = false; // Lightning storm, shocks every foe it hits
+    bool  knowsAvatar      = false; // Avatar shares its cooldown with the Guardian's attack ultimate
+    bool  knowsMiracle     = false; // The Relic of Miracle shares its cooldown with Heaven's Judgment
+};
+
+struct BotSkillAdvice
+{
+    bool  hold  = false; // Not now
+    float bonus = 0.f;   // Above 0: the moment this skill is kept for. Higher wins.
+};
+
 namespace BotStrategyUtil
 {
+    // Jobs and skills without a rule get neither hold nor bonus
+    BotSkillAdvice AdviseSkill(int jobID, int skillID, const BotRotationState& state) noexcept;
+    bool HasClassRules(int jobID) noexcept;
+
     uint32_t ClassifySkillEffect(int skillTarget, const BotSkillEffect& effect) noexcept;
     uint32_t ClassifySkill(int skillID, int skillTarget, int addThreat, const std::vector<BotSkillEffect>& effects) noexcept;
 
