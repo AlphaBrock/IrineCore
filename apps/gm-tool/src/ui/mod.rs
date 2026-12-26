@@ -7,6 +7,8 @@ mod dashboard;
 mod gear_guide;
 mod kit;
 mod mail;
+mod maps;
+mod quests;
 mod settings;
 mod sql_console;
 mod timed_cash;
@@ -88,6 +90,8 @@ pub enum NavPage {
     Dashboard,
     Catalog,
     GearGuide,
+    Maps,
+    Quests,
     Mail,
     Accounts,
     Characters,
@@ -222,6 +226,10 @@ pub struct GmStudioApp {
     pub catalog_scroll_handle: VirtualListScrollHandle,
     pub selected_entity_idx: Option<usize>,
     pub guide_view: gear_guide::GuideView,
+    pub map_view: maps::MapView,
+    pub map_search_input: Entity<InputState>,
+    pub quest_view: quests::QuestView,
+    pub quest_search_input: Entity<InputState>,
     /// Item icons from the client archives; filled lazily while rows are painted.
     pub icons: RefCell<IconStore>,
     pub icon_meta: String,
@@ -657,7 +665,25 @@ impl GmStudioApp {
                 )
         });
 
+        let map_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索副本、巢穴、区域"));
+
+        let quest_search_input =
+            cx.new(|cx| InputState::new(window, cx).placeholder("搜索任务、NPC、地点"));
+
         let mut subscriptions = Vec::new();
+
+        for input in [&map_search_input, &quest_search_input] {
+            subscriptions.push(cx.subscribe_in(
+                input,
+                window,
+                |_, _, ev: &InputEvent, _, cx| {
+                    if matches!(ev, InputEvent::Change) {
+                        cx.notify();
+                    }
+                },
+            ));
+        }
 
         // Top bar server profile switcher
         subscriptions.push(cx.subscribe_in(
@@ -908,6 +934,10 @@ impl GmStudioApp {
             catalog_scroll_handle: VirtualListScrollHandle::new(),
             selected_entity_idx: None,
             guide_view: gear_guide::GuideView::default(),
+            map_view: maps::MapView::default(),
+            map_search_input,
+            quest_view: quests::QuestView::default(),
+            quest_search_input,
             icons: RefCell::default(),
             icon_meta: String::new(),
             sql: sql_console::SqlConsole::new(window, cx),
@@ -1313,6 +1343,7 @@ impl GmStudioApp {
                         app.f_table.clear();
                         app.f_date_filter.clear();
                         app.catalog = cat;
+                        app.quest_view.forget_scenes();
                         app.rebuild_catalog_filter(cx);
                         app.push_audit("数据表", format!("{}（{stats}）", app.catalog_meta), true);
                     }
@@ -2345,6 +2376,20 @@ impl GmStudioApp {
                         cx,
                     ))
                     .child(nav_row(
+                        "nav-maps",
+                        LucideIcon::MapPinned,
+                        "副本地图",
+                        NavPage::Maps,
+                        cx,
+                    ))
+                    .child(nav_row(
+                        "nav-quests",
+                        LucideIcon::ScrollText,
+                        "剧情任务",
+                        NavPage::Quests,
+                        cx,
+                    ))
+                    .child(nav_row(
                         "nav-mail",
                         LucideIcon::Mail,
                         "发邮件",
@@ -2405,6 +2450,8 @@ impl Render for GmStudioApp {
             NavPage::Dashboard => self.render_dashboard(pal, window, cx).into_any_element(),
             NavPage::Catalog => self.render_catalog(pal, window, cx).into_any_element(),
             NavPage::GearGuide => self.render_gear_guide(pal, window, cx).into_any_element(),
+            NavPage::Maps => self.render_maps(pal, window, cx).into_any_element(),
+            NavPage::Quests => self.render_quests(pal, window, cx).into_any_element(),
             NavPage::Mail => self.render_mail(pal, window, cx).into_any_element(),
             NavPage::Accounts => self.render_accounts(pal, window, cx).into_any_element(),
             NavPage::Characters => self.render_characters(pal, window, cx).into_any_element(),

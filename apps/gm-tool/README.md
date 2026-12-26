@@ -15,6 +15,16 @@ data, build GM commands, send mail, and manage accounts and characters.
   for the details; click a piece to copy its `/makeitem` command or add it to a mail. The data is embedded
   from `assets/gear-guide.json`, a snapshot made from the server tables and quest scripts; it does not
   follow later table changes.
+- **Dungeon maps**: how to reach every nest, raid and dungeon. Pick one and a town to start from; the way
+  is a row of zone maps with a pin on the gate or ticket seller to use. Click a map to see all its exits.
+  Below are the modes with level, party size, weekly clears, entry ticket and their `/go` command. Gates
+  come from `maptable.dnt`, `stagesettable.dnt` and the `eventareainfo.ini` of each zone, pictures from the
+  client; only the ticket sellers are built in (`TICKETS` in `src/world.rs`).
+- **Story and quests**: the main story of every class in order, plus side quests, daily quests and board
+  requests. Each step is a card with the zone map and the NPC on it, or the dungeon with a link to the way
+  there. Rewards, required quests and the full dialogue are on the same page. The data comes from
+  `questtable.dnt`, `questrewardtable.dnt` and `script/talk_quest/*.xml`; only the first story quest of each
+  class is built in (`STORY_STARTS` in `src/quests.rs`).
 - **Mail**: to one character or to the whole server, with up to five attachments and gold. Pick the
   account and then the character from searchable lists filled by the database, or search all characters
   at once. Gear gets its table durability and a rolled option. Items arrive bound or sealed, with their

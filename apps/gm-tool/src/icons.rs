@@ -4,6 +4,8 @@
 //! does in `CDnSlotButton::GetIconTexture`: 200 icons per sheet, 50x50 pixels each, sheet number
 //! `index / 200 + 1`. `_JobIcon` counts 55x55 cells of `JobIcon_Main.dds` (`CDnJobIconStatic`).
 //! NPCs have no icon column; their dialogue portrait is found by the name of their dialogue file.
+//! Zone pictures are `mapdata/grid/<map>/<map>_map.dds` or the smaller `<map>.dds`, cut like `CDnZoneMapDlg` cuts them, and doors
+//! have a picture in `dungeonimage`.
 //! Only the archive tables are read up front; one atlas is inflated the first time an icon on it is shown.
 
 use crate::game_files::{PakEntry, client_dirs, list_paks, scan_pak};
@@ -22,6 +24,15 @@ const PORTRAIT_CROP: (usize, usize, usize) = (60, 2, 108);
 /// Atlases are 512 KiB inflated; anything far above that is a damaged table entry.
 const MAX_SHEET_BYTES: usize = 32 << 20;
 const MAX_CACHED_SHEETS: usize = 48;
+/// The part of a door picture without its black edges: left, top, width, height.
+const DOOR_ART: [i32; 4] = [0, 44, 1024, 352];
+/// Its middle in the shape of a list picture, and how much smaller that is drawn.
+const DOOR_THUMB: [i32; 4] = [208, 56, 608, 340];
+const THUMB_SCALE: usize = 4;
+/// Empty border around a zone, as a fraction of its texture.
+const ZONE_MARGIN: usize = 24;
+/// Rows and columns with less than this fraction of visible pixels hold only specks.
+const ZONE_SPECKS: usize = 128;
 const MAX_CACHED_ICONS: usize = 1500;
 
 /// One picture the UI can ask for.
@@ -35,6 +46,13 @@ pub enum IconId {
     Job(i32),
     /// `_TalkFile` of the NPC table.
     Npc(Arc<str>),
+    /// Portrait by its lower-case file stem.
+    Portrait(Arc<str>),
+    /// Zone map; the lower-case folder below `mapdata/grid`.
+    Zone(Arc<str>),
+    /// Wide picture of a dungeon door; its lower-case file stem.
+    Door(Arc<str>),
+    DoorThumb(Arc<str>),
 }
 
 /// One texture file that holds pictures.
@@ -45,6 +63,10 @@ pub enum SheetKey {
     Job,
     /// File name without extension, lower case.
     Portrait(Arc<str>),
+    Zone(Arc<str>),
+    /// The minimap picture, for the few zones without a large one.
+    SmallZone(Arc<str>),
+    Door(Arc<str>),
 }
 
 /// Square cell of a texture.
@@ -54,6 +76,10 @@ enum Cell {
     Slot(usize, usize),
     /// Left, top, side.
     At(usize, usize, usize),
+    /// Left, top, width, height, and the factor to shrink it by.
+    Area([i32; 4], usize),
+    /// Square around everything that is not transparent.
+    Visible,
 }
 
 /// Same character, different spelling: dialogue file name -> portrait file.
@@ -208,6 +234,20 @@ impl IconIndex {
                 let (x, y, side) = PORTRAIT_CROP;
                 Some((self.portrait(talk_file)?, Cell::At(x, y, side)))
             }
+            IconId::Portrait(stem) => {
+                let (x, y, side) = PORTRAIT_CROP;
+                Some((SheetKey::Portrait(stem.clone()), Cell::At(x, y, side)))
+            }
+            IconId::Zone(grid) => [SheetKey::Zone, SheetKey::SmallZone]
+                .map(|size| size(grid.clone()))
+                .into_iter()
+                .find(|key| self.sheets.contains_key(key))
+                .map(|key| (key, Cell::Visible)),
+            IconId::Door(stem) => Some((SheetKey::Door(stem.clone()), Cell::Area(DOOR_ART, 1))),
+            IconId::DoorThumb(stem) => Some((
+                SheetKey::Door(stem.clone()),
+                Cell::Area(DOOR_THUMB, THUMB_SCALE),
+            )),
         }
     }
 
@@ -266,6 +306,16 @@ fn sheet_key_of(path: &str) -> Option<SheetKey> {
     if stem == "jobicon_main" {
         return Some(SheetKey::Job);
     }
+    if let Some(grid) = dir.strip_prefix("mapdata/grid/") {
+        return if stem == grid {
+            Some(SheetKey::SmallZone(grid.into()))
+        } else {
+            (stem.strip_suffix("_map") == Some(grid)).then(|| SheetKey::Zone(grid.into()))
+        };
+    }
+    if dir.ends_with("dungeonimage") {
+        return Some(SheetKey::Door(stem.into()));
+    }
     (dir.ends_with("npcimage") && (stem.starts_with("qn_") || stem.starts_with("qm_")))
         .then(|| SheetKey::Portrait(stem.into()))
 }
@@ -274,11 +324,24 @@ fn u32_at(b: &[u8], at: usize) -> u32 {
     u32::from_le_bytes([b[at], b[at + 1], b[at + 2], b[at + 3]])
 }
 
-/// One inflated DXT3/DXT5 atlas.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Format {
+    Dxt1,
+    Dxt3,
+    Dxt5,
+}
+
+impl Format {
+    fn block_len(self) -> usize {
+        if self == Self::Dxt1 { 8 } else { 16 }
+    }
+}
+
+/// One inflated texture.
 pub struct Sheet {
     width: usize,
     height: usize,
-    dxt5: bool,
+    format: Format,
     blocks: Vec<u8>,
 }
 
@@ -294,9 +357,10 @@ impl Sheet {
         );
         let height = u32_at(&dds, 12) as usize;
         let width = u32_at(&dds, 16) as usize;
-        let dxt5 = match &dds[84..88] {
-            b"DXT5" => true,
-            b"DXT3" => false,
+        let format = match &dds[84..88] {
+            b"DXT5" => Format::Dxt5,
+            b"DXT3" => Format::Dxt3,
+            b"DXT1" => Format::Dxt1,
             other => bail!(
                 "unsupported DDS format {:?}",
                 String::from_utf8_lossy(other)
@@ -308,18 +372,42 @@ impl Sheet {
         );
         dds.drain(..128);
         ensure!(
-            dds.len() >= width.div_ceil(4) * height.div_ceil(4) * 16,
+            dds.len() >= width.div_ceil(4) * height.div_ceil(4) * format.block_len(),
             "truncated DDS data"
         );
         Ok(Self {
             width,
             height,
-            dxt5,
+            format,
             blocks: dds,
         })
     }
 
-    /// Straight-alpha BGRA pixels of one icon, or `None` when the slot is outside the atlas or empty.
+    /// Straight-alpha BGRA pixels of an area. Parts outside the texture stay transparent.
+    fn area_bgra(&self, [x0, y0, w, h]: [i32; 4]) -> Option<Vec<u8>> {
+        let mut out = vec![0u8; w as usize * h as usize * 4];
+        let len = self.format.block_len();
+        let (x1, y1) = (
+            (x0 + w).min(self.width as i32),
+            (y0 + h).min(self.height as i32),
+        );
+        for by in y0.max(0) / 4..(y1 + 3) / 4 {
+            for bx in x0.max(0) / 4..(x1 + 3) / 4 {
+                let at = (by as usize * self.width.div_ceil(4) + bx as usize) * len;
+                let px = decode_block(self.blocks.get(at..at + len)?, self.format);
+                for (i, c) in px.iter().enumerate() {
+                    let (x, y) = (bx * 4 + i as i32 % 4, by * 4 + i as i32 / 4);
+                    if (x0..x1).contains(&x) && (y0..y1).contains(&y) {
+                        let o = ((y - y0) * w + x - x0) as usize * 4;
+                        out[o..o + 4].copy_from_slice(c);
+                    }
+                }
+            }
+        }
+        Some(out)
+    }
+
+    /// Pixels of one icon, or `None` when the slot is outside the atlas or empty.
     fn icon_bgra(&self, cell: Cell) -> Option<(usize, Vec<u8>)> {
         let (x0, y0, side) = match cell {
             Cell::Slot(slot, side) => {
@@ -327,34 +415,92 @@ impl Sheet {
                 (slot % cols * side, slot / cols * side, side)
             }
             Cell::At(x, y, side) => (x, y, side),
+            Cell::Area(..) | Cell::Visible => return None,
         };
         if x0 + side > self.width || y0 + side > self.height {
             return None;
         }
-        let mut out = vec![0u8; side * side * 4];
-        for by in y0 / 4..=(y0 + side - 1) / 4 {
-            for bx in x0 / 4..=(x0 + side - 1) / 4 {
-                let at = (by * self.width.div_ceil(4) + bx) * 16;
-                let px = decode_block(self.blocks.get(at..at + 16)?, self.dxt5);
-                for (i, c) in px.iter().enumerate() {
-                    let (x, y) = (bx * 4 + i % 4, by * 4 + i / 4);
-                    if (x0..x0 + side).contains(&x) && (y0..y0 + side).contains(&y) {
-                        let o = ((y - y0) * side + x - x0) * 4;
-                        out[o..o + 4].copy_from_slice(c);
-                    }
-                }
-            }
-        }
+        let out = self.area_bgra([x0 as i32, y0 as i32, side as i32, side as i32])?;
         out.chunks_exact(4)
             .any(|p| p[3] != 0)
             .then_some((side, out))
     }
 
-    fn icon(&self, cell: Cell) -> Option<Arc<RenderImage>> {
-        let (side, pixels) = self.icon_bgra(cell)?;
-        let buf = image::RgbaImage::from_raw(side as u32, side as u32, pixels)?;
-        Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
+    /// Centred square with everything visible, like `CDnZoneMapDlg` shows it. Unlike there, stray
+    /// pixels do not count: they would make small zones tiny.
+    fn visible_square(&self) -> Option<[i32; 4]> {
+        let (width, height) = (self.width as i32, self.height as i32);
+        let pixels = self.area_bgra([0, 0, width, height])?;
+        let (mut columns, mut rows) = (vec![0; self.width], vec![0; self.height]);
+        for (i, pixel) in pixels.chunks_exact(4).enumerate() {
+            if pixel[3] > 10 {
+                columns[i % self.width] += 1;
+                rows[i / self.width] += 1;
+            }
+        }
+        let bounds = |counts: &[usize]| {
+            let filled = |count: &usize| *count >= self.width / ZONE_SPECKS;
+            let first = counts.iter().position(filled)?;
+            Some((first as i32, counts.iter().rposition(filled)? as i32))
+        };
+        let ((left, right), (top, bottom)) = (bounds(&columns)?, bounds(&rows)?);
+        let side = (right - left).max(bottom - top) + 1 + 2 * (self.width / ZONE_MARGIN) as i32;
+        Some([
+            (left + right + 1 - side) / 2,
+            (top + bottom + 1 - side) / 2,
+            side,
+            side,
+        ])
     }
+
+    /// Part of the texture that a cell covers: left, top, width and height as shares of it.
+    fn crop(&self, area: [i32; 4]) -> [f32; 4] {
+        let (width, height) = (self.width as f32, self.height as f32);
+        [
+            area[0] as f32 / width,
+            area[1] as f32 / height,
+            area[2] as f32 / width,
+            area[3] as f32 / height,
+        ]
+    }
+
+    fn icon(&self, cell: Cell) -> Option<Arc<RenderImage>> {
+        let (area, shrink) = match cell {
+            Cell::Area(area, shrink) => (area, shrink),
+            Cell::Visible => (self.visible_square()?, 1),
+            _ => {
+                let (side, pixels) = self.icon_bgra(cell)?;
+                return picture(side, side, pixels);
+            }
+        };
+        let (width, height) = (area[2] as usize, area[3] as usize);
+        let pixels = self.area_bgra(area)?;
+        if shrink == 1 {
+            return picture(width, height, pixels);
+        }
+        // Door pictures have no alpha, so plain averages are right.
+        let (small_w, small_h) = (width / shrink, height / shrink);
+        let mut small = Vec::with_capacity(small_w * small_h * 4);
+        for y in 0..small_h {
+            for x in 0..small_w {
+                for channel in 0..4 {
+                    let sum: usize = (0..shrink * shrink)
+                        .map(|i| {
+                            let (px, py) = (x * shrink + i % shrink, y * shrink + i / shrink);
+                            pixels[(py * width + px) * 4 + channel] as usize
+                        })
+                        .sum();
+                    small.push((sum / (shrink * shrink)) as u8);
+                }
+            }
+        }
+        picture(small_w, small_h, small)
+    }
+}
+
+fn picture(width: usize, height: usize, pixels: Vec<u8>) -> Option<Arc<RenderImage>> {
+    let buf = image::RgbaImage::from_raw(width as u32, height as u32, pixels)?;
+    Some(Arc::new(RenderImage::new(vec![image::Frame::new(buf)])))
 }
 
 /// Enlarges a decoded icon by a whole factor, either smoothly or with hard pixel edges.
@@ -393,8 +539,15 @@ pub fn enlarge(icon: &RenderImage, factor: u32, sharp: bool) -> Option<Arc<Rende
     Some(Arc::new(RenderImage::new(vec![image::Frame::new(out)])))
 }
 
-/// Decodes one 4x4 DXT3/DXT5 block into BGRA.
-fn decode_block(b: &[u8], dxt5: bool) -> [[u8; 4]; 16] {
+/// Decodes one 4x4 block into BGRA.
+fn decode_block(b: &[u8], format: Format) -> [[u8; 4]; 16] {
+    if format == Format::Dxt1 {
+        // The same colors without an alpha part. The game uses no transparent DXT1 pixels.
+        let mut with_alpha = [0xff; 16];
+        with_alpha[8..].copy_from_slice(b);
+        return decode_block(&with_alpha, Format::Dxt3);
+    }
+    let dxt5 = format == Format::Dxt5;
     let c0 = u16::from_le_bytes([b[8], b[9]]);
     let c1 = u16::from_le_bytes([b[10], b[11]]);
     let bgr = |c: u16| {
@@ -453,6 +606,8 @@ pub struct IconStore {
     index: Option<Arc<IconIndex>>,
     sheets: HashMap<SheetKey, SheetState>,
     icons: HashMap<IconId, (Option<Arc<RenderImage>>, u64)>,
+    /// What part of its texture each zone picture shows.
+    crops: HashMap<Arc<str>, [f32; 4]>,
     tick: u64,
     generation: u64,
 }
@@ -462,11 +617,26 @@ impl IconStore {
         self.generation
     }
 
+    /// Whether the client has a file for this picture.
+    pub fn has(&self, icon: &IconId) -> bool {
+        let index = self.index.as_ref();
+        index.is_some_and(|index| {
+            let found = index.locate(icon);
+            found.is_some_and(|(key, _)| index.sheet(&key).is_some())
+        })
+    }
+
+    /// Left, top, width and height of the shown part of a zone texture, once it is decoded.
+    pub fn zone_crop(&self, grid: &str) -> Option<[f32; 4]> {
+        self.crops.get(grid).copied()
+    }
+
     /// Switches to another client folder; returns the images whose GPU copies must be released.
     pub fn set_index(&mut self, index: Option<Arc<IconIndex>>) -> Vec<Arc<RenderImage>> {
         self.index = index;
         self.generation += 1;
         self.sheets.clear();
+        self.crops.clear();
         self.icons.drain().filter_map(|(_, (img, _))| img).collect()
     }
 
@@ -489,6 +659,11 @@ impl IconStore {
             Some(SheetState::Ready(sheet, used)) => {
                 *used = tick;
                 let img = sheet.icon(cell);
+                if let IconId::Zone(grid) = icon
+                    && let Some(area) = sheet.visible_square()
+                {
+                    self.crops.insert(grid.clone(), sheet.crop(area));
+                }
                 self.icons.insert(icon.clone(), (img.clone(), tick));
                 img.map_or(IconLookup::Missing, IconLookup::Ready)
             }
@@ -597,6 +772,18 @@ mod tests {
             key("resource/ui/npc/npcimage/qn_rose.dds"),
             Some(SheetKey::Portrait("qn_rose".into()))
         );
+        assert_eq!(
+            key("mapdata/grid/windforest/windforest_map.dds"),
+            Some(SheetKey::Zone("windforest".into()))
+        );
+        assert_eq!(
+            key("mapdata/grid/windforest/windforest.dds"),
+            Some(SheetKey::SmallZone("windforest".into()))
+        );
+        assert_eq!(
+            key("resource/ui/dungeon/dungeonimage/potal1-1a.dds"),
+            Some(SheetKey::Door("potal1-1a".into()))
+        );
     }
 
     fn index_with(portraits: &[&str]) -> IconIndex {
@@ -636,17 +823,20 @@ mod tests {
         let mut block = [0u8; 16];
         block[0] = 255;
         block[8..10].copy_from_slice(&0xf800u16.to_le_bytes());
-        assert_eq!(decode_block(&block, true), [[0, 0, 255, 255]; 16]);
+        assert_eq!(decode_block(&block, Format::Dxt5), [[0, 0, 255, 255]; 16]);
         // Alpha index 1 on pixel 0, color index 1 (black) on pixel 0.
         block[2] = 1;
         block[12] = 1;
-        let px = decode_block(&block, true);
+        let px = decode_block(&block, Format::Dxt5);
         assert_eq!(px[0], [0, 0, 0, 0]);
         assert_eq!(px[1], [0, 0, 255, 255]);
+        // DXT1 is the color half alone, always opaque.
+        let px = decode_block(&block[8..], Format::Dxt1);
+        assert_eq!((px[0], px[1]), ([0, 0, 0, 255], [0, 0, 255, 255]));
         // DXT3 stores 4-bit alpha per pixel.
         let mut dxt3 = [0u8; 16];
         dxt3[0] = 0xf0;
-        let px = decode_block(&dxt3, false);
+        let px = decode_block(&dxt3, Format::Dxt3);
         assert_eq!((px[0][3], px[1][3]), (0, 255));
     }
 

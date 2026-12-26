@@ -15,6 +15,8 @@ const PAK_HEADER_LEN: usize = 272;
 const PAK_ENTRY_LEN: usize = 316;
 /// Folders below `resource` that hold everything the tool reads.
 const DATA_DIRS: [&str; 3] = ["ext", "uistring", "script/talk_quest"];
+/// Files of `mapdata/grid/<map>/` that hold the size of a map and its gates.
+const GRID_FILES: [&str; 2] = ["gridinfo.ini", "0_0/eventareainfo.ini"];
 /// The largest table is far below this; anything above is a damaged archive entry.
 const MAX_FILE_BYTES: usize = 256 << 20;
 
@@ -150,7 +152,9 @@ impl DataFile {
 pub struct GameData {
     pub origin: PathBuf,
     pub from_client: bool,
-    /// Keyed by lower-case path below `resource`, e.g. `ext/itemtable.dnt`.
+    /// `mapdata/grid` of a `GameRes` folder; archives list these files in `files`.
+    grids: Option<PathBuf>,
+    /// Keyed by lower-case path below `resource`, e.g. `ext/itemtable.dnt`, or by `grid/<map>/<file>`.
     files: BTreeMap<String, DataFile>,
 }
 
@@ -176,7 +180,11 @@ impl GameData {
                 files.insert(key, DataFile { name, place });
             }
         }
-        Self::checked(dir, false, files)
+        let grids = [Some(dir), dir.parent()]
+            .into_iter()
+            .flatten()
+            .find_map(|dir| sub_dir(&sub_dir(dir, "mapdata")?, "grid"));
+        Self::checked(dir, false, grids, files)
     }
 
     /// Opens a client folder with unencrypted archives.
@@ -184,6 +192,12 @@ impl GameData {
         let mut files = BTreeMap::new();
         for pak in list_paks(dir)? {
             let found = scan_pak(&pak, MAX_FILE_BYTES, |path| {
+                if let Some(grid_file) = path.strip_prefix("mapdata/grid/") {
+                    let (_, file) = grid_file.split_once('/')?;
+                    return GRID_FILES
+                        .contains(&file)
+                        .then(|| format!("grid/{grid_file}"));
+                }
                 let key = path.strip_prefix("resource/")?;
                 let (data_dir, _) = key.rsplit_once('/')?;
                 DATA_DIRS.contains(&data_dir).then(|| key.to_string())
@@ -196,10 +210,15 @@ impl GameData {
                 });
             }
         }
-        Self::checked(dir, true, files)
+        Self::checked(dir, true, None, files)
     }
 
-    fn checked(dir: &Path, from_client: bool, files: BTreeMap<String, DataFile>) -> Result<Self> {
+    fn checked(
+        dir: &Path,
+        from_client: bool,
+        grids: Option<PathBuf>,
+        files: BTreeMap<String, DataFile>,
+    ) -> Result<Self> {
         ensure!(
             files.contains_key("ext/itemtable.dnt"),
             "{} 里没有可读取的数据表{}",
@@ -213,6 +232,7 @@ impl GameData {
         Ok(Self {
             origin: dir.to_path_buf(),
             from_client,
+            grids,
             files,
         })
     }
@@ -243,6 +263,20 @@ impl GameData {
     /// `path` is the lower-case path below `resource`.
     pub fn file(&self, path: &str) -> Option<&DataFile> {
         self.files.get(path)
+    }
+
+    /// Content of one of the [`GRID_FILES`] of a map; `grid` is its lower-case `_ToolName1`.
+    pub fn grid_file(&self, grid: &str, file: &str) -> Option<Vec<u8>> {
+        if let Some(found) = self.files.get(&format!("grid/{grid}/{file}")) {
+            return found.read().ok();
+        }
+        let (dirs, name) = file.rsplit_once('/').unwrap_or(("", file));
+        let dir = sub_dir(self.grids.as_deref()?, grid)?;
+        let dir = dirs
+            .split('/')
+            .filter(|part| !part.is_empty())
+            .try_fold(dir, |dir, part| sub_dir(&dir, part))?;
+        std::fs::read(dir.join(name)).ok()
     }
 
     /// Tables in `ext` whose name starts with `prefix`, in name order.

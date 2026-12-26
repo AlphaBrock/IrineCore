@@ -8,6 +8,8 @@ use crate::models::{
     BagTab, GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
     ItemBinding, ItemSubSlot, class_name, classify_item,
 };
+use crate::quests::Book;
+use crate::world::World;
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
@@ -23,6 +25,10 @@ pub struct LoadedCatalog {
     pub jobs: Vec<GameJob>,
     pub titles: Vec<GameTitle>,
     pub quests: Vec<GameQuest>,
+    /// Zones, gates and the way to every dungeon.
+    pub world: World,
+    /// Quests in detail, and the main story.
+    pub book: Book,
     /// `potentialtable*.dnt`: potential ID -> weight of every option, in table order.
     pub potentials: HashMap<i32, Vec<i32>>,
     /// `_Experience` of `playerleveltable.dnt`, keyed by row ID.
@@ -453,6 +459,47 @@ impl DntHeader {
     fn col(&self, name: &str) -> Option<usize> {
         self.field_names.iter().position(|n| n == name)
     }
+}
+
+/// One row of [`read_rows`]; numbers and texts sit at the place of their column in the request.
+pub struct Row {
+    pub id: i32,
+    pub nums: Vec<i32>,
+    pub texts: Vec<String>,
+}
+
+/// Reads the named columns of a table. A missing column stays 0 or empty.
+pub fn read_rows(file: &DataFile, cols: &[&str]) -> Result<Vec<Row>> {
+    let raw = file.read()?;
+    let mut r = SliceReader::new(&raw);
+    let hdr = parse_dnt_header(&mut r)?;
+    let wanted: Vec<Option<usize>> = hdr
+        .field_names
+        .iter()
+        .map(|field| cols.iter().position(|col| col == field))
+        .collect();
+    let mut rows = Vec::with_capacity(hdr.data_count);
+    for _ in 0..hdr.data_count {
+        let mut row = Row {
+            id: r.read_i32()?,
+            nums: vec![0; cols.len()],
+            texts: vec![String::new(); cols.len()],
+        };
+        for (&kind, &want) in hdr.field_types.iter().zip(&wanted) {
+            match (kind, want) {
+                (1, _) => {
+                    if let (Some(text), Some(at)) = (r.read_or_skip_str(want.is_some())?, want) {
+                        row.texts[at] = text;
+                    }
+                }
+                (6, _) => r.skip(8)?,
+                (_, Some(at)) => row.nums[at] = r.read_i32()?,
+                _ => r.skip(4)?,
+            }
+        }
+        rows.push(row);
+    }
+    Ok(rows)
 }
 
 /// Read a single `i32` lookup column keyed by row ID (or a specified ID column).
@@ -1934,6 +1981,28 @@ pub fn load_catalog(data: &GameData) -> Result<LoadedCatalog> {
         Vec::new()
     };
 
+    // 10. Load zones and dungeon doors
+    let world = World::load(data, &maps, &npcs, |mid| resolve_ui_text(&uistr, mid, ""));
+
+    // 11. Load the quests in detail; their texts name items, monsters and NPCs by ID
+    let monster_names: HashMap<i32, &str> =
+        monsters.iter().map(|m| (m.id, m.name.as_str())).collect();
+    let names = |kind: &str, id: i32| match kind {
+        "item" => {
+            let ix = items.binary_search_by_key(&id, |item| item.id).ok()?;
+            Some(items[ix].name.clone())
+        }
+        "monster" => monster_names.get(&id).map(|name| name.to_string()),
+        "npc" => {
+            let npc = npcs.iter().find(|npc| npc.id == id)?;
+            Some(npc.name.clone())
+        }
+        "ui_string" => Some(resolve_ui_text(&uistr, id, "")),
+        _ => None,
+    };
+    let text = |mid| resolve_ui_text(&uistr, mid, "");
+    let book = Book::load(data, &npcs, &jobs, &world, text, &names);
+
     Ok(LoadedCatalog {
         items,
         item_tables,
@@ -1945,6 +2014,8 @@ pub fn load_catalog(data: &GameData) -> Result<LoadedCatalog> {
         jobs,
         titles,
         quests,
+        world,
+        book,
         potentials,
         level_exp,
         dnt_count,

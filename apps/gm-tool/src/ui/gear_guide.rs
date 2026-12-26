@@ -57,7 +57,7 @@ fn way_icon(kind: WayKind) -> LucideIcon {
 }
 
 /// Tooltip with wrapped lines.
-fn text_tip(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
+pub(super) fn text_tip(text: String) -> impl Fn(&mut Window, &mut App) -> AnyView {
     move |window, cx| {
         let text = text.clone();
         Tooltip::element(move |_, _| {

@@ -9,9 +9,11 @@ mod gear_guide;
 mod icons;
 mod models;
 mod platform;
+mod quests;
 mod sql;
 mod theme;
 mod ui;
+mod world;
 
 use config::AppConfig;
 use gpui_kit::assets::AllAssets;

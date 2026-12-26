@@ -802,8 +802,8 @@ pub fn map_type_name(map_type: i32) -> &'static str {
 
 pub fn quest_type_name(qtype: i32) -> &'static str {
     match qtype {
-        1 => "主线",
-        2 => "支线",
+        1 => "支线",
+        2 => "主线",
         3 => "每日/活动",
         4 => "公会/深渊",
         _ => "其他",
