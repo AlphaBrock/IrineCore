@@ -148,6 +148,7 @@ struct PlayerBotsConfig
     int  dodgeMistakePercent     = 10;   // Attacks a bot fails to notice; never room wipes or stomps
     bool trashFootworkOnly       = true; // Tumble only against elites, bosses and heavy hits
     bool personalities           = true;
+    bool gatherInPartyAreas      = true; // Join a player who waits in an area that needs the whole party
 
     // [PartyBuffs]
     bool enableBotPartyGlobalBuffs    = true; // Global buffs active ONLY while in a party with AI bots

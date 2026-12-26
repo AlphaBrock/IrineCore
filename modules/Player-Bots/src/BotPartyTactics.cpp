@@ -25,6 +25,26 @@ float FlatDistance(float x1, float z1, float x2, float z2) noexcept
     return std::sqrt((x1 - x2) * (x1 - x2) + (z1 - z2) * (z1 - z2));
 }
 
+// fileName in lower case; scriptPath may have folders in front
+bool IsScriptFile(const char* scriptPath, const char* fileName) noexcept
+{
+    if (!scriptPath)
+        return false;
+    const char* name = scriptPath;
+    for (const char* p = scriptPath; *p; ++p)
+    {
+        if (*p == '\\' || *p == '/')
+            name = p + 1;
+    }
+    for (; *name && *fileName; ++name, ++fileName)
+    {
+        const char c = (*name >= 'A' && *name <= 'Z') ? static_cast<char>(*name - 'A' + 'a') : *name;
+        if (c != *fileName)
+            return false;
+    }
+    return !*name && !*fileName;
+}
+
 bool ContainsNoCase(const char* text, const char* needle) noexcept
 {
     for (; *text; ++text)
@@ -444,6 +464,89 @@ float ComputeJumpReach(float jumpSpeed, float gravity, float moveSpeed, float ri
         return -1.f;
     const float airSec = (jumpSpeed + std::sqrt(jumpSpeed * jumpSpeed - 2.f * gravity * rise * 0.01f)) / gravity;
     return airSec * moveSpeed;
+}
+
+bool IsWholePartyAreaScript(const char* scriptPath) noexcept
+{
+    return IsScriptFile(scriptPath, "allplayerisinsideareal.lua") || IsScriptFile(scriptPath, "allplayerisinsideareawithoutghost.lua");
+}
+
+bool IsAnyMemberAreaScript(const char* scriptPath) noexcept
+{
+    return IsScriptFile(scriptPath, "playerisinsidearea.lua") || IsScriptFile(scriptPath, "playerisinsideareabutnotall.lua") ||
+           IsScriptFile(scriptPath, "playerandgostisinsidearea.lua") || IsScriptFile(scriptPath, "onemoreplayerisinsideareawithoutghost.lua");
+}
+
+float ComputeAreaMargin(float halfSize) noexcept
+{
+    return ClampFloat(halfSize * 0.5f, 0.f, 35.f);
+}
+
+std::vector<BotAreaSpot> OrderAreaSpots(float halfWidth, float halfDepth, float playerX, float playerZ, int slot)
+{
+    const int GRID = 7;
+    const int SLOTS = 8;
+    const float REACH = 180.f;
+    const float limitX = halfWidth - ComputeAreaMargin(halfWidth);
+    const float limitZ = halfDepth - ComputeAreaMargin(halfDepth);
+    const float midX = ClampFloat(playerX, -limitX, limitX);
+    const float midZ = ClampFloat(playerZ, -limitZ, limitZ);
+    const float loX = ClampFloat(midX - REACH, -limitX, limitX);
+    const float hiX = ClampFloat(midX + REACH, -limitX, limitX);
+    const float loZ = ClampFloat(midZ - REACH, -limitZ, limitZ);
+    const float hiZ = ClampFloat(midZ + REACH, -limitZ, limitZ);
+
+    std::vector<BotAreaSpot> open;
+    std::vector<float> room; // Distance to the player and to the spots taken before
+    for (int i = 0; i < GRID; ++i)
+    {
+        for (int k = 0; k < GRID; ++k)
+        {
+            BotAreaSpot spot;
+            spot.x = loX + (hiX - loX) * (float)i / (float)(GRID - 1);
+            spot.z = loZ + (hiZ - loZ) * (float)k / (float)(GRID - 1);
+            open.push_back(spot);
+            room.push_back(FlatDistance(spot.x, spot.z, playerX, playerZ));
+        }
+    }
+
+    std::vector<BotAreaSpot> spread;
+    while (!open.empty())
+    {
+        const size_t best = (size_t)(std::max_element(room.begin(), room.end()) - room.begin());
+        const BotAreaSpot taken = open[best];
+        spread.push_back(taken);
+        open.erase(open.begin() + best);
+        room.erase(room.begin() + best);
+        for (size_t i = 0; i < open.size(); ++i)
+            room[i] = (std::min)(room[i], FlatDistance(open[i].x, open[i].z, taken.x, taken.z));
+    }
+
+    // Every slot has its own series, so a bot whose first spot is unusable does not take another's
+    const int own = ((slot % SLOTS) + SLOTS) % SLOTS;
+    std::vector<BotAreaSpot> out, rest;
+    for (int i = 0; i < (int)spread.size(); ++i)
+        (i % SLOTS == own ? out : rest).push_back(spread[i]);
+    out.insert(out.end(), rest.begin(), rest.end());
+    return out;
+}
+
+BotAreaStep DecideAreaStep(const BotAreaContext& ctx) noexcept
+{
+    if (ctx.inside)
+        return AREA_HOLD;
+    if (ctx.placed >= 3)
+        return AREA_GIVE_UP;
+    float limitSec = 3.f + ctx.distance / 300.f;
+    if (!ctx.linked)
+        limitSec = 1.2f;
+    else if (ctx.stuck)
+        limitSec = 2.f;
+    if (ctx.busy)
+        limitSec += 2.5f;
+    if (ctx.outsideSec >= limitSec)
+        return AREA_PLACE;
+    return ctx.linked ? AREA_WALK : AREA_WAIT;
 }
 
 std::map<std::string, std::wstring> ParseCalloutText(const std::string& utf8, size_t maxChars)

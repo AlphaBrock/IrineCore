@@ -1019,7 +1019,11 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	if( ProcessGateGathering( LocalTime, fDelta ) )
 		return;
 
-	// 0b. The player stands where the walk mesh does not lead
+	// 0b. The player waits in a trigger area that needs the whole party
+	if( ProcessAreaGather( fDelta ) )
+		return;
+
+	// 0c. The player stands where the walk mesh does not lead
 	if( ProcessFollowGap( fDelta ) )
 		return;
 
@@ -2971,6 +2975,15 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 		vDesiredPos = m_vStayAnchorPos;
 		fStopDist = 55.f;
 		bHasGoal = true;
+	}
+
+	// Priority 5b: The player waits in a trigger area that needs the whole party
+	if( !bHasGoal && m_bGatherSpot )
+	{
+		vDesiredPos = ( m_bGatherLinked || m_bGatherInside ) ? m_vGatherSpot : vMyPos;
+		fStopDist = m_bGatherInside ? 35.f : 12.f;
+		bHasGoal = true;
+		bSameLevel = true;
 	}
 
 	// Priority 6: Natural out-of-combat formation around Human Party Leader (respecting FollowDistance & AllySpreadRadius!)

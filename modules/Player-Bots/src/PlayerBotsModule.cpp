@@ -729,6 +729,7 @@ bool PlayerBotsModule::OnLoadConfig(const WCHAR* moduleConfigDirPath)
     m_config.dodgeMistakePercent     = ClampInt(ReadIniInt(L"PartyTactics", L"DodgeMistakePercent", 10, path), 0, 100);
     m_config.trashFootworkOnly       = (ReadIniInt(L"PartyTactics", L"TrashFootworkOnly", 1, path) != 0);
     m_config.personalities           = (ReadIniInt(L"PartyTactics", L"Personalities", 1, path) != 0);
+    m_config.gatherInPartyAreas      = (ReadIniInt(L"PartyTactics", L"GatherInPartyAreas", 1, path) != 0);
 
     // [PartyBuffs]
     m_config.enableBotPartyGlobalBuffs    = (ReadIniInt(L"PartyBuffs", L"EnableBotPartyGlobalBuffs", 1, path) != 0);

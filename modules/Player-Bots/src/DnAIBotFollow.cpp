@@ -110,6 +110,8 @@ void CDnAIBotController::ResetFollowState()
 	m_fTrailJumpTimer = 0.f;
 	m_fFallCheckTimer = 0.f;
 	m_vFallCheckPos = EtVector3( 0.f, 0.f, 0.f );
+	ResetAreaGather();
+	m_fGatherLogTimer = 0.f;
 }
 
 // Highest surface between fUp above and fDown below vPos: terrain, walk mesh or a solid prop
@@ -437,6 +439,13 @@ bool CDnAIBotController::ProcessFollowGap( float fDelta )
 		m_fFollowCheckTimer = FOLLOW_CHECK_SEC;
 		RefreshFollowState( pLeader );
 	}
+	// On the way into the player's trigger area, or waiting there
+	if( m_bGatherSpot )
+	{
+		m_FollowCtx.blockedSec = 0.f;
+		m_nTrailIndex = -1;
+		return false;
+	}
 	m_FollowCtx.busy = m_pActor->IsAir() || m_pActor->IsDown() || m_pActor->IsStun() || m_pActor->IsHit() || m_pActor->IsAttack() ||
 		( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
 	const bool bBlocked = BotStrategyUtil::IsFollowBlocked( m_FollowCtx );
@@ -578,11 +587,17 @@ bool CDnAIBotController::PlaceOnTrail( const char* szReason )
 	if( nSpot == -1 )
 		return false;
 
-	EtVector3 vDest = ToVector( m_vecTrail[nSpot] );
-	const EtVector2 vLook = FlatDir( vDest, vPlayer );
+	const EtVector3 vDest = ToVector( m_vecTrail[nSpot] );
 	LogFollow( "Place", szReason, vDest );
 	m_fFollowLogTimer = FOLLOW_LOG_SEC;
+	PlaceBotAt( vDest, vPlayer );
+	return true;
+}
 
+void CDnAIBotController::PlaceBotAt( const EtVector3& vSpot, const EtVector3& vLookAt )
+{
+	EtVector3 vDest = vSpot;
+	const EtVector2 vLook = FlatDir( vDest, vLookAt );
 	// Slightly above: the server finds the floor of a block only while an actor falls onto it.
 	// CmdWarp also moves the bot on the clients at once; a stop packet makes them walk it there.
 	vDest.y += 6.f;
@@ -605,7 +620,6 @@ bool CDnAIBotController::PlaceOnTrail( const char* szReason )
 	m_nTrailIndex = -1;
 	m_vFallCheckPos = vDest;
 	m_fFallCheckTimer = 0.7f;
-	return true;
 }
 
 // No path search and no obstacle probes: used where the walk mesh knows nothing

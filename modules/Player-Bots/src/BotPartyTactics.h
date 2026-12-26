@@ -124,6 +124,33 @@ enum BotFollowStep : int
     FOLLOW_PLACE,
 };
 
+// One bot while the player stands in a trigger area that needs the whole party
+struct BotAreaContext
+{
+    bool  inside    = false;
+    bool  linked    = true;  // The walk mesh leads to the bot's spot
+    bool  stuck     = false;
+    bool  busy      = false; // In the air, down, staggered, in a skill or an attack
+    int   placed    = 0;     // Times the bot was put on its spot without staying there
+    float distance  = 0.f;
+    float outsideSec = 0.f;
+};
+
+enum BotAreaStep : int
+{
+    AREA_HOLD = 0,
+    AREA_WALK,
+    AREA_WAIT,    // Cannot walk there, but not to be moved yet
+    AREA_PLACE,
+    AREA_GIVE_UP,
+};
+
+struct BotAreaSpot
+{
+    float x = 0.f;
+    float z = 0.f;
+};
+
 struct BotRangeLearnState
 {
     float learnedMax        = 0.f;
@@ -188,6 +215,18 @@ namespace BotStrategyUtil
     // Distance in cm covered by a jump that lands "rise" cm higher, or -1 if it does not get that high.
     // Speeds in m/s, gravity in m/s2 (positive), moveSpeed in cm/s.
     float ComputeJumpReach(float jumpSpeed, float gravity, float moveSpeed, float rise) noexcept;
+
+    // Trigger condition scripts that hold only while every party member is inside one area. The script
+    // ending in "Areal_1" means the opposite, and others count members in several areas.
+    bool IsWholePartyAreaScript(const char* scriptPath) noexcept;
+    // Scripts that hold as soon as one member is inside the area
+    bool IsAnyMemberAreaScript(const char* scriptPath) noexcept;
+    // Spots around the player inside a rectangle, best first for this slot. Coordinates are measured
+    // from the centre along the sides. Slots 0-7 share no spot while the area has room for it.
+    std::vector<BotAreaSpot> OrderAreaSpots(float halfWidth, float halfDepth, float playerX, float playerZ, int slot);
+    // How far from the sides a bot should stand
+    float ComputeAreaMargin(float halfSize) noexcept;
+    BotAreaStep DecideAreaStep(const BotAreaContext& ctx) noexcept;
 
     // Bots of one party get different personalities
     BotPersonality PickPersonality(uint32_t seed, int slotIndex) noexcept;

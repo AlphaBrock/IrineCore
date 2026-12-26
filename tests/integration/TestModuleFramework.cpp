@@ -420,7 +420,8 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   cfg.rescueHuman && cfg.rescueHpPercent == 35 && cfg.rescueSurroundCount == 4 &&
                   cfg.ultimateIntervalSec == 8 && cfg.fightOpenerSec == 6 && !cfg.burstOnLowBossHp &&
                   cfg.reactionDelayMinMs == 250 && cfg.reactionDelayMaxMs == 450 &&
-                  cfg.dodgeMistakePercent == 10 && cfg.trashFootworkOnly && cfg.personalities,
+                  cfg.dodgeMistakePercent == 10 && cfg.trashFootworkOnly && cfg.personalities &&
+                  cfg.gatherInPartyAreas,
                   "Player-Bots [PartyTactics] config loaded");
             check(PlayerBotsModule::GetCalloutText("BehindYou", L"fallback") == L"\u5c0f\u5fc3\u80cc\u540e\uff01" &&
                   PlayerBotsModule::GetCalloutText("NoSuchKey", L"fallback") == L"fallback",
@@ -762,6 +763,86 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 below.fighting = below.foeInReach = true;
                 named = named && std::string(BotStrategyUtil::DescribeFollowGap(below)) == "fight";
                 check(named, "Bot follow: the log names what keeps a bot from following");
+            }
+
+            {
+                const char* const yes[] = {"AllPlayerIsInsideAreal.lua", "allplayerisinsideareawithoutghost.lua",
+                                           "Resource\\Trigger\\Condition\\AllPlayerIsInsideAreal.lua", "a/b/AllPlayerIsInsideAreal.LUA"};
+                // Areal_1 holds while somebody is missing; the others count members in several areas
+                const char* const no[] = {"AllPlayerIsInsideAreal_1.lua", "PlayerIsInsideAreaButNotAll.lua", "PlayerIsInsideArea.lua",
+                                          "U10_PartyCountInArea.lua", "CheckPlayersInArea.lua", "AllPlayerIsInsideAreal", "", nullptr};
+                bool matched = true;
+                for (const char* name : yes)
+                    matched = matched && BotStrategyUtil::IsWholePartyAreaScript(name);
+                for (const char* name : no)
+                    matched = matched && !BotStrategyUtil::IsWholePartyAreaScript(name);
+                matched = matched && BotStrategyUtil::IsAnyMemberAreaScript("PlayerIsInsideAreaButNotAll.lua") &&
+                          BotStrategyUtil::IsAnyMemberAreaScript("PlayerAndGostIsInsideArea.lua") &&
+                          !BotStrategyUtil::IsAnyMemberAreaScript("AllPlayerIsInsideAreal.lua");
+                check(matched, "Bot area: only conditions that need everybody in one area are used");
+
+                // Real areas: Gigantes, 81_1a, Manticore, 42-3a, Professor K, 55_1a and a whole room of 12-1a
+                const float sizes[][2] = {{149.f, 111.f}, {162.f, 180.f}, {232.f, 209.f}, {211.f, 330.f}, {280.f, 309.f}, {639.f, 632.f}, {1996.f, 1910.f}};
+                bool inside = true, apart = true, close = true;
+                for (const auto& size : sizes)
+                {
+                    const float halfW = size[0] * 0.5f, halfD = size[1] * 0.5f;
+                    for (int step = 0; step < 25; ++step)
+                    {
+                        // The player stands anywhere, up to the very edge
+                        const float px = halfW * ((step % 5) * 0.5f - 1.f);
+                        const float pz = halfD * ((step / 5) * 0.5f - 1.f);
+                        std::vector<BotAreaSpot> first;
+                        for (int slot = 0; slot < 8; ++slot)
+                        {
+                            const auto spots = BotStrategyUtil::OrderAreaSpots(halfW, halfD, px, pz, slot);
+                            inside = inside && spots.size() == 49;
+                            for (const BotAreaSpot& s : spots)
+                            {
+                                inside = inside && std::fabs(s.x) <= halfW - BotStrategyUtil::ComputeAreaMargin(halfW) + 0.01f &&
+                                         std::fabs(s.z) <= halfD - BotStrategyUtil::ComputeAreaMargin(halfD) + 0.01f;
+                                close = close && std::fabs(s.x - px) < 216.f && std::fabs(s.z - pz) < 216.f;
+                            }
+                            for (const BotAreaSpot& s : first)
+                                apart = apart && std::hypot(s.x - spots[0].x, s.z - spots[0].z) > 12.f;
+                            first.push_back(spots[0]);
+                        }
+                    }
+                }
+                check(inside && BotStrategyUtil::ComputeAreaMargin(55.f) > 25.f,
+                      "Bot area: every spot is inside the area, away from its sides");
+                check(apart, "Bot area: seven bots get different spots even in the smallest areas");
+                check(close, "Bot area: bots stay near the player in an area as large as a room");
+
+                const auto thin = BotStrategyUtil::OrderAreaSpots(200.f, 0.f, 0.f, 0.f, -3);
+                const auto own = BotStrategyUtil::OrderAreaSpots(116.f, 104.f, 0.f, 0.f, 0);
+                const auto other = BotStrategyUtil::OrderAreaSpots(116.f, 104.f, 0.f, 0.f, 1);
+                bool series = thin.size() == 49 && thin[0].z == 0.f;
+                for (int i = 0; i < 6; ++i)
+                    for (int k = 0; k < 6; ++k)
+                        series = series && (own[i].x != other[k].x || own[i].z != other[k].z);
+                check(series, "Bot area: a bot whose first spot is unusable does not take another bot's spot");
+
+                BotAreaContext area;
+                area.distance = 300.f;
+                bool steps = BotStrategyUtil::DecideAreaStep(area) == AREA_WALK;
+                area.outsideSec = 3.9f;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_WALK;
+                area.outsideSec = 4.1f;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_PLACE;
+                area.inside = true;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_HOLD;
+                area.inside = area.linked = false;
+                area.outsideSec = 1.f;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_WAIT;
+                area.outsideSec = 1.3f;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_PLACE;
+                area.busy = true;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_WAIT;
+                area.busy = false;
+                area.placed = 3;
+                steps = steps && BotStrategyUtil::DecideAreaStep(area) == AREA_GIVE_UP;
+                check(steps, "Bot area: walk in, be placed only when that fails, and stop after three tries");
             }
 
             const auto lines = BotStrategyUtil::ParseCalloutText("\xEF\xBB\xBF# note\r\nA = \xE5\xBF\xAB jump\r\nMuted =\r\nBad\xE5\nLong=abcdef", 6);

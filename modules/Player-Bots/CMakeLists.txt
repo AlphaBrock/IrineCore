@@ -11,6 +11,7 @@ irine_register_module(
     VILLAGESERVER_SOURCES
         "src/DnPvPBotStartGate.cpp"
     GAMESERVER_SOURCES
+        "src/DnAIBotAreaGather.cpp"
         "src/DnAIBotBuildData.cpp"
         "src/DnAIBotController.cpp"
         "src/DnAIBotFollow.cpp"

@@ -519,6 +519,23 @@ private:
 	float m_fFallCheckTimer;
 	EtVector3 m_vFallCheckPos;
 
+	// Joining a player in an area that needs the whole party (DnAIBotAreaGather.cpp)
+	int m_nGatherArea; // Create ID of the area, -1 = none
+	std::vector<int> m_vecGatherOthers; // Further areas of that kind around the player, overlapping it
+	bool m_bGatherFired; // Its trigger is running or done, more may follow for those inside
+	bool m_bGatherSpot;
+	EtVector3 m_vGatherSpot;
+	bool m_bGatherInside;
+	bool m_bGatherLinked;
+	int m_nGatherPlaced;
+	EtVector3 m_vGatherAnchor; // Where the player stands
+	float m_fGatherStillSec;
+	float m_fGatherOutsideSec;
+	float m_fGatherFiredSec;
+	float m_fGatherScanTimer;
+	float m_fGatherPickTimer;
+	float m_fGatherLogTimer;
+
 	ArenaScanResult m_LastScan;
 
 	// ---- Dungeon and Nest tactics (DnAIBotPartyTactics.cpp) ----
@@ -665,6 +682,16 @@ private:
 	bool IsSolidAhead( const EtVector2& vDir2, float fDist ) const;
 	void WalkStraight( const EtVector3& vDest );
 	EtVector3 GetFollowSpot( const EtVector3& vRingPos, const EtVector3& vLeaderPos );
+
+	void PlaceBotAt( const EtVector3& vSpot, const EtVector3& vLookAt );
+
+	// Joining a player in an area that needs the whole party (DnAIBotAreaGather.cpp)
+	void ResetAreaGather();
+	bool ProcessAreaGather( float fDelta );
+	bool RefreshAreaGather( CDnPlayerActor* pLeader );
+	bool PickAreaSpot( CDnPlayerActor* pLeader, CEtWorldEventArea* pArea );
+	bool IsUsableAreaSpot( const EtVector3& vPlayer, EtVector3& vSpot ) const;
+	void LogAreaGather( const char* szStep, CEtWorldEventArea* pArea, const EtVector3& vPlayer );
 
 	// Stage portals (DnAIBotGate.cpp)
 	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
