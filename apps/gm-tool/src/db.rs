@@ -883,16 +883,16 @@ pub async fn set_character_deleted(
 }
 
 /// Values one mail attachment binds, in the order of [`push_item_args`].
-const ITEM_PARAMS: usize = 7;
+const ITEM_PARAMS: usize = 9;
 
 /// Named arguments of attachment `n` (1-based); its first value is parameter `first + 1`.
-/// Both mail procedures share these names. Items are permanent, unbound and unsealed.
+/// Both mail procedures share these names. Items are permanent.
 fn item_params_sql(n: usize, first: usize) -> String {
     let p = |offset: usize| format!("@P{}", first + offset);
     format!(
         ", @intItemID{n} = {}, @insItemCount{n} = {}, @insItemDurability{n} = {}, \
          @intRandomSeed{n} = {}, @inyItemLevel{n} = {}, @inyItemPotential{n} = {}, \
-         @bitSoulBoundFlag{n} = 0, @inySealCount{n} = 0, @inyItemOption{n} = {}, \
+         @inyItemOption{n} = {}, @bitSoulBoundFlag{n} = {}, @inySealCount{n} = {}, \
          @bitEternityFlag{n} = 1, @intItemLifespan{n} = 0",
         p(1),
         p(2),
@@ -901,6 +901,8 @@ fn item_params_sql(n: usize, first: usize) -> String {
         p(5),
         p(6),
         p(7),
+        p(8),
+        p(9),
     )
 }
 
@@ -918,6 +920,8 @@ fn push_item_args<'a>(
             &att.enchant_level,
             &att.potential,
             &att.option,
+            &att.binding.bound,
+            &att.binding.seal_count,
         ];
         args.extend(values);
     }
@@ -1278,6 +1282,7 @@ pub async fn trigger_timed_cash_now(prof: &ServerProfile) -> Result<(i32, i32)> 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::models::ItemBinding;
 
     #[test]
     fn gm_item_serial_matches_irinecore_bit_layout() {
@@ -1303,6 +1308,10 @@ mod tests {
             option: 0,
             durability: 24_000,
             is_cash: false,
+            binding: ItemBinding {
+                bound: true,
+                seal_count: 5,
+            },
             max_count: 1,
         };
         let items = [att(10), att(20)];
@@ -1312,9 +1321,11 @@ mod tests {
         assert_eq!(args.len(), items.len() * ITEM_PARAMS);
 
         let second = item_params_sql(2, 6 + ITEM_PARAMS);
-        assert!(second.contains("@intItemID2 = @P14,"), "{second}");
-        assert!(second.contains("@inyItemOption2 = @P20,"), "{second}");
-        assert!(!second.contains("@P21"), "{second}");
+        assert!(second.contains("@intItemID2 = @P16,"), "{second}");
+        assert!(second.contains("@inyItemOption2 = @P22,"), "{second}");
+        assert!(second.contains("@bitSoulBoundFlag2 = @P23,"), "{second}");
+        assert!(second.contains("@inySealCount2 = @P24,"), "{second}");
+        assert!(!second.contains("@P25"), "{second}");
     }
 
     #[test]

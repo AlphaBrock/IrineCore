@@ -6,7 +6,7 @@ use crate::game_files::{DataFile, GameData};
 use crate::icons::IconId;
 use crate::models::{
     BagTab, GameItem, GameJob, GameMap, GameMonster, GameNpc, GameQuest, GameSkill, GameTitle,
-    ItemSubSlot, class_name, classify_item,
+    ItemBinding, ItemSubSlot, class_name, classify_item,
 };
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeSet, HashMap, HashSet};
@@ -845,6 +845,10 @@ struct ItemColIndices {
     level_limit: Option<usize>,
     is_cash: Option<usize>,
     overlap_count: Option<usize>,
+    reversion: Option<usize>,
+    is_sealed: Option<usize>,
+    seal_count: Option<usize>,
+    cash_trade_count: Option<usize>,
     icon_index: Option<usize>,
     need_job_class: Option<usize>,
     type_param1: Option<usize>,
@@ -986,6 +990,10 @@ fn parse_item_dnt(
             "_LevelLimit" => idx.level_limit = Some(i),
             "_IsCash" => idx.is_cash = Some(i),
             "_OverlapCount" => idx.overlap_count = Some(i),
+            "_Reversion" => idx.reversion = Some(i),
+            "_IsSealed" => idx.is_sealed = Some(i),
+            "_SealCount" => idx.seal_count = Some(i),
+            "_CashTradeCount" => idx.cash_trade_count = Some(i),
             "_IconImageIndex" => idx.icon_index = Some(i),
             "_NeedJobClass" => idx.need_job_class = Some(i),
             "_TypeParam1" => idx.type_param1 = Some(i),
@@ -1016,6 +1024,10 @@ fn parse_item_dnt(
         idx.level_limit,
         idx.is_cash,
         idx.overlap_count,
+        idx.reversion,
+        idx.is_sealed,
+        idx.seal_count,
+        idx.cash_trade_count,
         idx.icon_index,
         idx.need_job_class,
         idx.type_param1,
@@ -1051,6 +1063,10 @@ fn parse_item_dnt(
         let mut level_limit = 0i32;
         let mut is_cash = false;
         let mut overlap_count = 1i32;
+        let mut reversion = 0i32;
+        let mut is_sealed = false;
+        let mut seal_count = 0i32;
+        let mut cash_trade_count = 0i32;
         let mut icon_index = 0i32;
         let mut need_job_class = String::new();
         let mut type_param1 = 0i32;
@@ -1100,6 +1116,14 @@ fn parse_item_dnt(
                             is_cash = val != 0;
                         } else if Some(col_i) == idx.overlap_count {
                             overlap_count = val.max(1);
+                        } else if Some(col_i) == idx.reversion {
+                            reversion = val;
+                        } else if Some(col_i) == idx.is_sealed {
+                            is_sealed = val != 0;
+                        } else if Some(col_i) == idx.seal_count {
+                            seal_count = val;
+                        } else if Some(col_i) == idx.cash_trade_count {
+                            cash_trade_count = val;
                         } else if Some(col_i) == idx.icon_index {
                             icon_index = val;
                         } else if Some(col_i) == idx.type_param1 {
@@ -1197,6 +1221,13 @@ fn parse_item_dnt(
             guild_placeholder: delivery.guild_placeholders.contains_key(&row_id),
             removed_at_login: delivery.instant_items.contains_key(&row_id),
             overlap_count,
+            binding: ItemBinding::resolve(
+                is_cash,
+                reversion,
+                is_sealed,
+                seal_count,
+                cash_trade_count,
+            ),
             durability: delivery.durability.get(&row_id).copied().unwrap_or(0),
             potential_id: if rolls_option(item_type) {
                 type_param1
@@ -2091,6 +2122,23 @@ mod tests {
         println!(
             "most options on one item: {:?}",
             cat.items.iter().map(|it| cat.option_count(it)).max()
+        );
+
+        // Mailed items start with the bind state the server gives them.
+        let binding = |id: i32| {
+            let it = cat.items.iter().find(|it| it.id == id);
+            let b = it.unwrap_or_else(|| panic!("item {id} missing")).binding;
+            (b.bound, b.seal_count)
+        };
+        assert_eq!(binding(1_073_756_550), (true, 5), "cash EXP book");
+        assert_eq!(binding(1_073_741_952), (true, 5), "cash costume");
+        assert_eq!(binding(1_078_591_616), (true, 2), "tradable cash weapon");
+        assert_eq!(binding(300_151), (true, 0), "gear bound on pickup");
+        assert_eq!(binding(287_971_712), (false, 7), "sealed gear");
+        assert_eq!(binding(336_617_728), (false, 0), "free material");
+        assert!(
+            cat.items.iter().all(|it| !it.is_cash || it.binding.bound),
+            "an unbound cash item cannot be unsealed in the cash bag"
         );
 
         // Delivery page and guild tooltip placeholders.

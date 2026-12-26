@@ -12,7 +12,8 @@ data, build GM commands, send mail, and manage accounts and characters.
   `itemtable_v739.dnt` need no extra setup; the table filter can list one table only.
 - **Mail**: to one character or to the whole server, with up to five attachments and gold. Pick the
   account and then the character from searchable lists filled by the database, or search all characters
-  at once. Gear gets its table durability and a rolled option. Cash items go to the cash bag; server
+  at once. Gear gets its table durability and a rolled option. Items arrive bound or sealed, with their
+  reseal or trade count, as the item table says. Cash items go to the cash bag; server
   builds before December 2026 store them in the normal bag, where they cannot be used. Vehicles and
   pets cannot be claimed from mail, so the page refuses them; use `/makeitem`.
 - **Accounts**: create, recharge, change the GM level, ban, delete.

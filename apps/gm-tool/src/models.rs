@@ -477,6 +477,48 @@ pub fn makeitem_command(item: &GameItem, args: MakeItemArgs) -> String {
     }
 }
 
+/// Bind state of a newly delivered item: `SoulBoundFlag` and `SealCount` in the database.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ItemBinding {
+    pub bound: bool,
+    /// Reseals left for normal items, trades left for cash items.
+    pub seal_count: u8,
+}
+
+impl ItemBinding {
+    /// `ITEMREVERSION_BELONG`: the item belongs to one character once it is unsealed.
+    const REVERSION_BELONG: i32 = 1;
+
+    /// Same rules as the server: `MakeCashItemStruct` for permanent cash items, `OnRecvPickUp` for the rest.
+    /// Cash items must be bound, because the server only unseals items in the normal bag.
+    pub fn resolve(
+        is_cash: bool,
+        reversion: i32,
+        is_sealed: bool,
+        seal_count: i32,
+        cash_trade_count: i32,
+    ) -> Self {
+        // The server keeps the count in a signed byte.
+        let count = |v: i32| v.clamp(0, i8::MAX as i32) as u8;
+        if is_cash {
+            Self {
+                bound: true,
+                seal_count: count(cash_trade_count),
+            }
+        } else if reversion == Self::REVERSION_BELONG {
+            Self {
+                bound: !is_sealed,
+                seal_count: count(seal_count),
+            }
+        } else {
+            Self {
+                bound: false,
+                seal_count: 0,
+            }
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 #[allow(dead_code)]
 pub struct GameItem {
@@ -497,6 +539,7 @@ pub struct GameItem {
     /// Listed in `instantitemtable.dnt`; the server removes it when the character logs in.
     pub removed_at_login: bool,
     pub overlap_count: i32,
+    pub binding: ItemBinding,
     /// Full durability of weapons and armour; 0 for everything else.
     pub durability: i32,
     /// Key into `LoadedCatalog::potentials`; 0 when the item has no random option.
@@ -631,6 +674,7 @@ pub struct MailAttachment {
     pub option: u8,
     pub durability: i16,
     pub is_cash: bool,
+    pub binding: ItemBinding,
     /// Most units one stack holds.
     pub max_count: i16,
 }
@@ -890,6 +934,22 @@ mod tests {
         assert_eq!(BagTab::resolve(45, true, None), BagTab::Cash(CashTab::Etc));
     }
 
+    #[test]
+    fn binding_follows_the_server_rules() {
+        let get = |cash, reversion, sealed| {
+            let b = ItemBinding::resolve(cash, reversion, sealed, 7, 5);
+            (b.bound, b.seal_count)
+        };
+        for reversion in 0..=3 {
+            assert_eq!(get(true, reversion, false), (true, 5));
+        }
+        assert_eq!(get(false, 1, false), (true, 7));
+        assert_eq!(get(false, 1, true), (false, 7));
+        // Only items that bind carry a seal count, or they would not stack with looted ones.
+        assert_eq!(get(false, 0, true), (false, 0));
+        assert_eq!(get(false, 2, false), (false, 0));
+    }
+
     fn item(id: i32, bag_tab: BagTab) -> GameItem {
         GameItem {
             id,
@@ -907,6 +967,7 @@ mod tests {
             guild_placeholder: false,
             removed_at_login: false,
             overlap_count: 1,
+            binding: ItemBinding::resolve(false, 0, false, 0, 0),
             durability: 0,
             potential_id: 0,
             icon_index: 0,

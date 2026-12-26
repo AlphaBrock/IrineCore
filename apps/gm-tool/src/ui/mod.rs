@@ -2032,6 +2032,7 @@ impl GmStudioApp {
             option,
             durability: item.durability.clamp(0, i16::MAX as i32) as i16,
             is_cash: item.is_cash,
+            binding: item.binding,
             max_count,
         });
         Self::notify_ok(
