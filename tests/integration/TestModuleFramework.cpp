@@ -821,6 +821,8 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 for (int i = 0; i < 6; ++i)
                     for (int k = 0; k < 6; ++k)
                         series = series && (own[i].x != other[k].x || own[i].z != other[k].z);
+                // All own spots unusable: the next choice still differs from bot to bot
+                series = series && (own[7].x != other[7].x || own[7].z != other[7].z);
                 check(series, "Bot area: a bot whose first spot is unusable does not take another bot's spot");
 
                 BotAreaContext area;

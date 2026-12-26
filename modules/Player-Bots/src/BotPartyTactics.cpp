@@ -527,6 +527,9 @@ std::vector<BotAreaSpot> OrderAreaSpots(float halfWidth, float halfDepth, float 
     std::vector<BotAreaSpot> out, rest;
     for (int i = 0; i < (int)spread.size(); ++i)
         (i % SLOTS == own ? out : rest).push_back(spread[i]);
+    // Too few usable spots for everybody: start at different places, so the bots do not all share one
+    if (!rest.empty())
+        std::rotate(rest.begin(), rest.begin() + (own * rest.size() / SLOTS), rest.end());
     out.insert(out.end(), rest.begin(), rest.end());
     return out;
 }

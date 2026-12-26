@@ -42,6 +42,7 @@ namespace
 	const float GATHER_HOLD_SEC = 8.f;
 	const float GATHER_RUNNING_SEC = 60.f;
 	const float GATHER_LEVEL_GAP = 90.f;
+	const float GATHER_STAY_RADIUS = 300.f;
 
 	struct PartyArea
 	{
@@ -247,8 +248,9 @@ bool CDnAIBotController::PickAreaSpot( CDnPlayerActor* pLeader, CEtWorldEventAre
 			vecOthers.push_back( pOther );
 	}
 
-	// Inside already: stay, unless this is the floor below the player or a trap
-	if( IsInAll( vecOthers, vBot ) && IsWellInside( pArea, vBot ) && !IsInTrapReach( vBot ) && !m_pActor->IsAir() &&
+	// Inside already and near the player: stay, unless this is the floor below the player or a trap. Most
+	// areas are as large as a room, there a bot far behind still has to catch up.
+	if( FlatDist( vBot, vPlayer ) < GATHER_STAY_RADIUS && IsInAll( vecOthers, vBot ) && IsWellInside( pArea, vBot ) && !IsInTrapReach( vBot ) && !m_pActor->IsAir() &&
 		( fabsf( vBot.y - vPlayer.y ) < GATHER_LEVEL_GAP || IsWalkLinked( vBot, vPlayer ) ) )
 	{
 		m_vGatherSpot = vBot;
@@ -413,7 +415,8 @@ bool CDnAIBotController::ProcessAreaGather( float fDelta )
 		m_bGatherSpot = PickAreaSpot( pLeader, pArea );
 		if( m_bGatherSpot )
 			m_bGatherLinked = IsWalkLinked( *m_pActor->GetPosition(), m_vGatherSpot );
-		if( m_fGatherLogTimer <= 0.f )
+		// Nothing to report about a bot that stays where it is
+		if( m_fGatherLogTimer <= 0.f && ( !m_bGatherSpot || FlatDist( *m_pActor->GetPosition(), m_vGatherSpot ) > 1.f ) )
 		{
 			m_fGatherLogTimer = GATHER_LOG_SEC;
 			LogAreaGather( m_bGatherSpot ? "Start" : "NoSpot", pArea, vPlayer );
