@@ -13,6 +13,7 @@ irine_register_module(
     GAMESERVER_SOURCES
         "src/DnAIBotBuildData.cpp"
         "src/DnAIBotController.cpp"
+        "src/DnAIBotGate.cpp"
         "src/DnAIBotPvP.cpp"
         "src/DnAIBotPartyDirector.cpp"
         "src/DnAIBotPartyTactics.cpp"

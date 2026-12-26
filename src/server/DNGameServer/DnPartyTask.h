@@ -32,6 +32,9 @@ protected:
 	bool m_bSyncComplete;
 	int m_nPartyChainCount;
 	bool m_bWaitGate;
+	// A player declined the stage prompt: AI bots stay "not ready" until a player enters or leaves
+	// a gate again, otherwise the prompt would reopen at once. Only set with Player-Bots.
+	bool m_bGateCancelled;
 
 	DNVector(_KICKMEMBER) m_KickList;
 	struct ReversionItemGetUserInfo
@@ -133,6 +136,7 @@ public:
 	//inline int GetPartyIndex() { return m_nPartyIndex; }
 	inline int GetEnteredGate() { return m_nEnteredGateIndex; }
 	inline bool GetWaitGate() { return m_bWaitGate; }
+	inline bool IsGateCancelled() const { return m_bGateCancelled; }
 	void SetWaitGate(bool bWait) { m_bWaitGate = bWait; }
 
 #if defined( PRE_PARTY_DB )	

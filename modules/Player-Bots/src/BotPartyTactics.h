@@ -55,6 +55,36 @@ struct BotUltimateContext
     uint32_t fightStartMs    = 0;
 };
 
+// One bot while a player waits in a stage portal
+struct BotGateContext
+{
+    bool  playerWaiting  = false; // The server accepted a living player into the portal
+    bool  gateOpen       = false;
+    bool  stageRequested = false; // The party is ready and the next stage is being requested
+    bool  cancelled      = false; // A player declined the prompt and has not left the portal yet
+    bool  fightRunning   = false; // Foes near the waiting player attack the party
+    bool  botReady       = false; // As stored by the server, not as the bot remembers it
+    bool  botInside      = false;
+    bool  walkable       = true;  // The walk mesh reaches into the portal
+    bool  stuck          = false;
+    bool  inAir          = false;
+    bool  isDown         = false;
+    bool  staggered      = false;
+    bool  acting         = false; // Skill or attack animation
+    bool  refused        = false; // The server refused the last ready request
+    float waitSec        = 0.f;
+    float distance       = 0.f;
+};
+
+enum BotGateStep : int
+{
+    GATE_IDLE = 0,   // Nobody waits in an open portal
+    GATE_HOLD,       // Ready already, or not allowed to get ready now
+    GATE_WALK,
+    GATE_MARK_READY,
+    GATE_TELEPORT,
+};
+
 struct BotRangeLearnState
 {
     float learnedMax        = 0.f;
@@ -94,6 +124,12 @@ namespace BotStrategyUtil
 
     // Returns true when the range was reduced. Whiffs on a target that moved away must not be reported.
     bool LearnSkillRange(BotRangeLearnState& state, float castDist, float staticMax, bool hit) noexcept;
+
+    BotGateStep DecideGateStep(const BotGateContext& ctx) noexcept;
+    // Time a player has waited. Stepping out of the portal for a moment does not start it over.
+    float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept;
+    // Log text: why the bot is not ready
+    const char* DescribeGateWait(const BotGateContext& ctx) noexcept;
 
     // Bots of one party get different personalities
     BotPersonality PickPersonality(uint32_t seed, int slotIndex) noexcept;

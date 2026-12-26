@@ -475,7 +475,13 @@ private:
 	float m_fAvoidSideSign;
 	EtVector2 m_vAvoidDir;
 	float m_fGateWaitTimer;
-	int m_nSyncedGateIndex;
+	float m_fGateFightTimer;
+	float m_fGateRetryTimer;
+	float m_fGateLogTimer;
+	int m_nGateWaitIndex;
+	bool m_bGateFight;
+	bool m_bGateRefused;
+	int m_nSyncedGateIndex; // Copy of the server state, refreshed every tick
 	DnPropHandle m_hPathBlockingBreakable;
 
 	ArenaScanResult m_LastScan;
@@ -606,9 +612,12 @@ private:
 	bool CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
 	bool ProbePathObstacle( const EtVector3& vFrom, const EtVector2& vDir2, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
 	bool ChooseClearSteeringDir( const EtVector3& vFrom, const EtVector2& vDesiredDir, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, EtVector2& outDir, PathObstacle& outFrontObs );
-	void UpdateGateReadiness( float fDelta );
-	void PerformPortalTeleport( const EtVector3& vGatePos );
-	EtVector3 ComputeGateStandPoint( CEtWorldEventArea* pGateArea ) const;
+	// Stage portals (DnAIBotGate.cpp)
+	bool ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta );
+	CDnPlayerActor* FindPlayerInGate( int& nOutGateIndex ) const;
+	bool IsFightNearPlayer( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const;
+	void PerformPortalTeleport( const EtVector3& vGatePos, CDnPlayerActor* pPlayer );
+	EtVector3 ComputeGateStandPoint( CEtWorldEventArea* pGateArea, bool* pbWalkable = NULL ) const;
 	EtVector3 ComputeTargetAimPoint( CDnActor* pTarget, bool bLeadVelocity ) const;
 	static float GetActorEffectiveRadius( CDnActor* pActor );
 

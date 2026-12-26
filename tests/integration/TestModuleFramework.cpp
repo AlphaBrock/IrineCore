@@ -516,6 +516,95 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                   BotStrategyUtil::GetPersonalityTuning(BOT_PROTECTIVE, false).peelBonus == 0,
                   "Bots of one party get different personalities");
 
+            // Stage portals. Numbers from grid 22-3A, gate 2: the portal is a hole in the walk mesh,
+            // the bots stand about 196 units from its centre and cannot get closer.
+            {
+                auto step = [](BotGateContext g) { return BotStrategyUtil::DecideGateStep(g); };
+                BotGateContext altar;
+                altar.playerWaiting = altar.gateOpen = true;
+                altar.walkable = false;
+                altar.distance = 196.f;
+                altar.waitSec = 0.5f;
+                check(step(altar) == GATE_WALK, "Bot gate: no teleport the moment a player touches the portal");
+                altar.waitSec = 1.f;
+                check(step(altar) == GATE_TELEPORT, "Bot gate: a bot next to a portal it cannot walk into is placed inside");
+
+                BotGateContext walk = altar;
+                walk.walkable = true;
+                walk.waitSec = 4.4f;
+                bool ok = step(walk) == GATE_WALK;
+                walk.stuck = true;
+                ok = ok && step(walk) == GATE_TELEPORT;
+                walk.stuck = false;
+                walk.waitSec = 4.5f;
+                ok = ok && step(walk) == GATE_TELEPORT;
+                walk.waitSec = 0.f;
+                walk.distance = 1900.f;
+                ok = ok && step(walk) == GATE_TELEPORT;
+                check(ok, "Bot gate: walking comes first, then stuck, late and far bots are teleported");
+
+                // A bot that never leaves its jump, knockdown, stagger or skill still gets in
+                bool freed = true;
+                for (int i = 0; i < 4; ++i)
+                {
+                    BotGateContext busy = walk;
+                    busy.distance = 500.f;
+                    (i == 0 ? busy.inAir : i == 1 ? busy.isDown : i == 2 ? busy.staggered : busy.acting) = true;
+                    busy.waitSec = 5.f;
+                    freed = freed && step(busy) == GATE_WALK;
+                    busy.waitSec = 7.f;
+                    freed = freed && step(busy) == GATE_TELEPORT;
+                }
+                check(freed, "Bot gate: no animation state blocks the teleport forever");
+
+                BotGateContext wait = altar;
+                wait.waitSec = 60.f;
+                wait.playerWaiting = false;
+                bool held = step(wait) == GATE_IDLE;
+                wait.botInside = true;
+                held = held && step(wait) == GATE_IDLE;
+                wait.playerWaiting = true;
+                held = held && step(wait) == GATE_MARK_READY;
+                wait.gateOpen = false;
+                held = held && step(wait) == GATE_IDLE;
+                wait.gateOpen = true;
+                wait.fightRunning = true;
+                held = held && step(wait) == GATE_HOLD;
+                wait.fightRunning = false;
+                wait.cancelled = true;
+                held = held && step(wait) == GATE_HOLD;
+                wait.cancelled = false;
+                wait.stageRequested = true;
+                held = held && step(wait) == GATE_HOLD;
+                check(held, "Bot gate: nobody gets ready without a player inside, in a fight or after a cancel");
+
+                // The server dropped the ready flag: the bot has to report again
+                BotGateContext dropped = altar;
+                dropped.botInside = true;
+                dropped.botReady = true;
+                bool again = step(dropped) == GATE_HOLD;
+                dropped.botReady = false;
+                again = again && step(dropped) == GATE_MARK_READY;
+                check(again, "Bot gate: a lost ready flag is reported again");
+
+                float waited = 0.f;
+                for (int i = 0; i < 30; ++i) waited = BotStrategyUtil::StepGateWait(waited, true, 0.1f);
+                const float before = waited;
+                for (int i = 0; i < 10; ++i) waited = BotStrategyUtil::StepGateWait(waited, false, 0.1f);
+                const float hop = waited;
+                for (int i = 0; i < 50; ++i) waited = BotStrategyUtil::StepGateWait(waited, false, 0.1f);
+                check(std::fabs(before - 3.f) < 0.01f && std::fabs(hop - 2.f) < 0.01f && waited == 0.f,
+                      "Bot gate: hopping out of the portal does not restart the wait");
+
+                BotGateContext text = altar;
+                bool named = std::string(BotStrategyUtil::DescribeGateWait(text)) == "no-walk-path";
+                text.inAir = true;
+                named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "in-air";
+                text.fightRunning = true;
+                named = named && std::string(BotStrategyUtil::DescribeGateWait(text)) == "fight";
+                check(named, "Bot gate: the log names what keeps a bot out");
+            }
+
             const auto lines = BotStrategyUtil::ParseCalloutText("\xEF\xBB\xBF# note\r\nA = \xE5\xBF\xAB jump\r\nMuted =\r\nBad\xE5\nLong=abcdef", 6);
             check(lines.size() == 3 && lines.at("A") == L"\u5feb jump" && lines.at("Muted").empty() && lines.at("Long") == L"abcdef",
                   "Callout parser handles BOM, comments, CRLF, muted keys and broken lines");

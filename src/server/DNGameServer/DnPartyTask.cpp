@@ -38,6 +38,7 @@ CDnPartyTask::CDnPartyTask(CDNGameRoom * pRoom)
 	m_bSyncComplete = false;
 	m_nRandomSeed = 0;
 	m_bWaitGate = false;
+	m_bGateCancelled = false;
 	//m_nZoneCountTick = 0;
 	//m_nZoneEnterMapIdx = m_nZoneEnterGate = -1;
 	m_bHoldSharingReversionItem = false;
@@ -186,6 +187,7 @@ int CDnPartyTask::OnRecvPartyRefreshGateInfo( CDNUserSession *pSession, CSRefres
 		}
 
 		pStruct->nEnteredGateIndex = ( pPacket->boEnter ) ? GetCheckGateIndex( pSession ) : -1;
+		m_bGateCancelled = false;
 
 		// Keep AI bots synchronized with human gate entry/exit
 		if( !pSession->bIsAIBot() && GetRoom() && GetRoom()->HasAIBots() )
@@ -470,6 +472,9 @@ int CDnPartyTask::OnRecvPartyCancelStage( CDNUserSession *pSession, char *pPacke
 	if (nLen != 0)
 		return ERROR_INVALIDPACKET;
 
+#ifdef IRINE_MOD_PLAYER_BOTS
+	m_bGateCancelled = m_bWaitGate && GetHumanEnteredGateIndex() != -1;
+#endif
 	m_bWaitGate = false;
 	for( DWORD i=0; i<GetUserCount(); i++ ) {
 		if( GetUserData(i) && GetUserData(i)->bIsAIBot() )
@@ -865,6 +870,7 @@ int CDnPartyTask::GetCheckGateIndex( CDNUserSession *pSession )
 void CDnPartyTask::ResetGateIndex()
 {
 	m_bWaitGate = false;
+	m_bGateCancelled = false;
 	m_nEnteredGateIndex = -1;
 	for( DWORD i=0; i<GetUserCount(); i++ ) {
 		GetPartyData(i)->nEnteredGateIndex = -1;
@@ -1362,14 +1368,14 @@ bool CDnPartyTask::SyncAIBotGateReady( CDNUserSession* pBotSession, int nGateInd
 {
 	if( !pBotSession || !pBotSession->bIsAIBot() || !GetRoom() )
 		return false;
-	if( m_bWaitGate && nGateIndex != -1 )
-		return true;
-
 	CDNGameRoom::PartyStruct* pStruct = GetPartyData( pBotSession );
 	if( !pStruct )
 		return false;
 	if( pStruct->nEnteredGateIndex == nGateIndex )
 		return true;
+	// Report what is stored: a bot told "ready" here would never ask again
+	if( nGateIndex != -1 && ( m_bWaitGate || m_bGateCancelled ) )
+		return false;
 
 	if( pBotSession->GetActorHandle() )
 	{

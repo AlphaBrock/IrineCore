@@ -427,6 +427,12 @@ CDnAIBotController::CDnAIBotController( CDnPlayerActor* pActor )
 	, m_fAvoidSideSign( 1.f )
 	, m_vAvoidDir( 0.f, 1.f )
 	, m_fGateWaitTimer( 0.f )
+	, m_fGateFightTimer( 0.f )
+	, m_fGateRetryTimer( 0.f )
+	, m_fGateLogTimer( 0.f )
+	, m_nGateWaitIndex( -1 )
+	, m_bGateFight( false )
+	, m_bGateRefused( false )
 	, m_nSyncedGateIndex( -1 )
 	, m_uTacticsSeed( 1 )
 	, m_uiTacticsRoomID( 0 )
@@ -488,6 +494,12 @@ void CDnAIBotController::OnStageStart()
 	m_fStrafeSign = ( ( m_nBotSlotIndex % 2 ) == 0 ) ? 1.f : -1.f;
 	m_fStrafeSwitchTimer = 2.6f + (float)( m_nBotSlotIndex % 5 ) * 0.55f;
 	m_fGateWaitTimer = 0.f;
+	m_fGateFightTimer = 0.f;
+	m_fGateRetryTimer = 0.f;
+	m_fGateLogTimer = 0.f;
+	m_nGateWaitIndex = -1;
+	m_bGateFight = false;
+	m_bGateRefused = false;
 	m_nSyncedGateIndex = -1;
 	m_nCombatCastSeq = 0;
 	m_mapSkillLastCastSeq.clear();
@@ -982,6 +994,11 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		return;
 	}
 
+	// 0. A player waiting in a stage portal: runs before every early return below, so no animation
+	// or state of this bot can keep the party out of the next stage
+	if( ProcessGateGathering( LocalTime, fDelta ) )
+		return;
+
 	// 1. Human-like Air / Knockdown recovery (Aerial Evasion & Wake-Up) runs immediately even while hit!
 	if( m_pActor->IsAir() || m_pActor->IsDown() )
 	{
@@ -1011,9 +1028,6 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	}
 
 	UpdateSelfPreservation( fDelta );
-
-	// Sync portal readiness whenever human enters/leaves an active stage portal
-	UpdateGateReadiness( fDelta );
 
 	// 4. Maintain Battle / Peace stance cleanly (sheathe weapons out of combat when human is peaceful)
 	bool bNeedCombatStance = ( !m_LastScan.bHumanInGate && m_LastScan.bHasAnyEnemy )
@@ -1102,18 +1116,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		}
 	}
 
-	// 7. Portal catch-up & anti-abandonment leash (never softlock a human waiting in a portal)
-	if( m_LastScan.bHumanInGate && m_LastScan.nActiveGateIndex != -1 && m_nSyncedGateIndex != m_LastScan.nActiveGateIndex )
-	{
-		float fGateDist = XZDist( *m_pActor->GetPosition(), m_LastScan.vGateTargetPos );
-		if( fGateDist > 1800.f || m_fGateWaitTimer > 4.5f || ( m_fGateWaitTimer > 2.2f && m_fStuckAccumTime > 1.2f ) )
-		{
-			PerformPortalTeleport( m_LastScan.vGateTargetPos );
-			UpdateGateReadiness( 0.f );
-			return;
-		}
-	}
-
+	// 7. Anti-abandonment leash
 	if( !m_LastScan.bHumanInGate && m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() )
 	{
 		float fHumanDist = XZDist( *m_pActor->GetPosition(), *m_LastScan.hHumanLeader->GetPosition() );
@@ -1491,7 +1494,8 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 	}
 
 	// 3. Detect Active Stage Portals & Human Gate Readiness / Approach
-	if( pWorld && res.hHumanLeader && !res.hHumanLeader->IsDie() )
+	// (not during a fight next to the portal: the bots help first and gather afterwards)
+	if( pWorld && res.hHumanLeader && !res.hHumanLeader->IsDie() && !m_bGateFight )
 	{
 		int nHumanEnteredGate = -1;
 		if( CDnPartyTask::IsActive( m_pActor->GetRoom() ) )
@@ -3414,90 +3418,6 @@ EtVector3 CDnAIBotController::ComputeTargetAimPoint( CDnActor* pTarget, bool bLe
 		}
 	}
 	return vPos;
-}
-
-EtVector3 CDnAIBotController::ComputeGateStandPoint( CEtWorldEventArea* pGateArea ) const
-{
-	if( !pGateArea )
-		return *m_pActor->GetPosition();
-
-	SOBB* pObb = pGateArea->GetOBB();
-	EtVector3 vCenter = pObb->Center;
-
-	float fExtX = pObb->Extent[0] * 0.45f;
-	float fExtZ = pObb->Extent[2] * 0.45f;
-	if( fExtX > 65.f ) fExtX = 65.f;
-	if( fExtZ > 65.f ) fExtZ = 65.f;
-
-	float fAngle = EtToRadian( (float)( ( m_nBotSlotIndex * 73 ) % 360 ) );
-	EtVector3 vPt = vCenter
-		+ pObb->Axis[0] * ( cosf( fAngle ) * fExtX )
-		+ pObb->Axis[2] * ( sinf( fAngle ) * fExtZ );
-
-	if( !pGateArea->CheckArea( vPt, true ) )
-		vPt = vCenter;
-
-	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
-	if( pWorld )
-		vPt.y = pWorld->GetHeightWithProp( vPt );
-	return vPt;
-}
-
-void CDnAIBotController::UpdateGateReadiness( float fDelta )
-{
-	if( !m_pActor || !m_pActor->GetUserSession() || !CDnPartyTask::IsActive( m_pActor->GetRoom() ) )
-		return;
-
-	CDnPartyTask& PartyTask = CDnPartyTask::GetInstance( m_pActor->GetRoom() );
-	CDNUserSession* pSess = m_pActor->GetUserSession();
-
-	if( m_LastScan.bHumanInGate && m_LastScan.nActiveGateIndex != -1 )
-	{
-		m_fGateWaitTimer += fDelta;
-		CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
-		GateStruct* pGate = pWorld ? pWorld->GetGateStruct( (char)m_LastScan.nActiveGateIndex ) : NULL;
-		if( pGate && pGate->pGateArea && pGate->pGateArea->IsActive() )
-		{
-			EtVector3 vCurPos = *m_pActor->GetPosition();
-			if( pGate->pGateArea->CheckArea( vCurPos, true ) )
-			{
-				if( m_nSyncedGateIndex != m_LastScan.nActiveGateIndex )
-				{
-					if( PartyTask.SyncAIBotGateReady( pSess, m_LastScan.nActiveGateIndex ) )
-						m_nSyncedGateIndex = m_LastScan.nActiveGateIndex;
-				}
-			}
-		}
-	}
-	else
-	{
-		m_fGateWaitTimer = 0.f;
-		if( m_nSyncedGateIndex != -1 )
-		{
-			PartyTask.SyncAIBotGateReady( pSess, -1 );
-			m_nSyncedGateIndex = -1;
-		}
-	}
-}
-
-void CDnAIBotController::PerformPortalTeleport( const EtVector3& vGatePos )
-{
-	if( m_eMoveState == MoveState_Moving )
-		SendStopPacket();
-
-	EtVector3 vDest = vGatePos;
-	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
-	if( pWorld )
-		vDest.y = pWorld->GetHeightWithProp( vDest );
-
-	m_pActor->SetPosition( vDest );
-	m_pActor->SetStaticPosition( vDest );
-	m_vecWaypoints.clear();
-	m_fStuckAccumTime = 0.f;
-	m_bBlockedByObstacle = false;
-	m_hPathBlockingBreakable.Identity();
-	m_vStuckCheckPos = vDest;
-	SendStopPacket( true );
 }
 
 bool CDnAIBotController::HasNavMeshConnectivity( const EtVector3& vStart, const EtVector3& vEnd, int& nAStarBudget ) const

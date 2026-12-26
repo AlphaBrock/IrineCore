@@ -1,0 +1,262 @@
+#include "stdafx.h"
+#include "DnAIBotController.h"
+#include "DnPlayerActor.h"
+#include "DnMonsterActor.h"
+#include "DnWorld.h"
+#include "DnWorldGateStruct.h"
+#include "DNGameRoom.h"
+#include "DNUserSession.h"
+#include "DnPartyTask.h"
+#include "EtWorldEventArea.h"
+#include "navigationcell.h"
+#include "navigationmesh.h"
+
+#include <cmath>
+
+#ifdef _DEBUG
+#define new new(_NORMAL_BLOCK,__FILE__,__LINE__)
+#endif
+
+// Stage portals: gets a bot into the portal a player waits in and reports it as ready. The rules are
+// pure functions in BotPartyTactics.cpp.
+//
+// Many portals cannot be walked into. In grid 22-3A (map table row 163) the portal stands on an
+// altar that is a hole in the walk mesh, so the closest walkable spot is outside the portal.
+
+using namespace Irine::Modules;
+
+namespace
+{
+	const float GATE_FIGHT_RADIUS = 1200.f;
+	const float GATE_FIGHT_CHECK_SEC = 0.4f;
+	const float GATE_RETRY_SEC = 0.5f;
+	const float GATE_LOG_AFTER_SEC = 3.f;
+	const float GATE_LOG_REPEAT_SEC = 10.f;
+
+	float FlatDist( const EtVector3& a, const EtVector3& b )
+	{
+		const float dx = a.x - b.x;
+		const float dz = a.z - b.z;
+		return sqrtf( dx * dx + dz * dz );
+	}
+}
+
+// The party server state decides, not the position: only a player the server accepted into a portal
+// may bring the bots there.
+CDnPlayerActor* CDnAIBotController::FindPlayerInGate( int& nOutGateIndex ) const
+{
+	nOutGateIndex = -1;
+	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	for( DWORD i = 0; i < pRoom->GetUserCount(); ++i )
+	{
+		CDNUserSession* pSess = pRoom->GetUserData( i );
+		CDNGameRoom::PartyStruct* pParty = pRoom->GetPartyData( i );
+		if( !pSess || !pParty || pSess->bIsAIBot() || pSess->bIsGMTrace() || pParty->nEnteredGateIndex == -1 )
+			continue;
+		if( !pSess->GetActorHandle() || pSess->GetActorHandle()->IsDie() )
+			continue;
+		nOutGateIndex = pParty->nEnteredGateIndex;
+		return static_cast<CDnPlayerActor*>( pSess->GetActorHandle().GetPointer() );
+	}
+	return NULL;
+}
+
+bool CDnAIBotController::IsFightNearPlayer( CDnPlayerActor* pPlayer, LOCAL_TIME LocalTime ) const
+{
+	DNVector(DnActorHandle) vecActors;
+	CDnActor::ScanActor( m_pActor->GetRoom(), *pPlayer->GetPosition(), GATE_FIGHT_RADIUS, vecActors );
+	for( size_t i = 0; i < vecActors.size(); ++i )
+	{
+		if( !vecActors[i] || !IsHittableEnemy( vecActors[i].GetPointer(), m_pActor->GetActorHandle(), m_pActor->GetTeam(), LocalTime ) )
+			continue;
+		DnActorHandle hAggro = static_cast<CDnMonsterActor*>( vecActors[i].GetPointer() )->GetAggroTarget();
+		if( hAggro && !hAggro->IsDie() && hAggro->GetTeam() == m_pActor->GetTeam() )
+			return true;
+	}
+	return false;
+}
+
+// Returns true when the bot was teleported and has nothing else to do in this tick
+bool CDnAIBotController::ProcessGateGathering( LOCAL_TIME LocalTime, float fDelta )
+{
+	if( !CDnPartyTask::IsActive( m_pActor->GetRoom() ) )
+		return false;
+	CDnPartyTask& PartyTask = CDnPartyTask::GetInstance( m_pActor->GetRoom() );
+	CDNUserSession* pSess = m_pActor->GetUserSession();
+	CDNGameRoom::PartyStruct* pParty = m_pActor->GetGameRoom()->GetPartyData( pSess );
+	if( !pParty )
+		return false;
+
+	int nGateIndex = -1;
+	CDnPlayerActor* pPlayer = FindPlayerInGate( nGateIndex );
+
+	if( pPlayer && nGateIndex != m_nGateWaitIndex )
+	{
+		m_nGateWaitIndex = nGateIndex;
+		m_fGateWaitTimer = 0.f;
+		m_fGateRetryTimer = 0.f;
+		m_fGateLogTimer = 0.f;
+		m_bGateRefused = false;
+	}
+	m_fGateWaitTimer = BotStrategyUtil::StepGateWait( m_fGateWaitTimer, pPlayer != NULL, fDelta );
+	m_fGateFightTimer -= fDelta;
+	m_fGateRetryTimer -= fDelta;
+	m_fGateLogTimer -= fDelta;
+
+	if( !pPlayer )
+	{
+		m_bGateFight = false;
+		m_fGateFightTimer = 0.f;
+		m_bGateRefused = false;
+		if( pParty->nEnteredGateIndex != -1 )
+			PartyTask.SyncAIBotGateReady( pSess, -1 );
+		m_nSyncedGateIndex = pParty->nEnteredGateIndex;
+		return false;
+	}
+
+	if( m_fGateFightTimer <= 0.f )
+	{
+		m_fGateFightTimer = GATE_FIGHT_CHECK_SEC;
+		m_bGateFight = IsFightNearPlayer( pPlayer, LocalTime );
+	}
+
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	GateStruct* pGate = pWorld ? pWorld->GetGateStruct( (char)nGateIndex ) : NULL;
+
+	BotGateContext ctx;
+	ctx.playerWaiting = true;
+	ctx.gateOpen = pGate && pGate->pGateArea && pGate->pGateArea->IsActive() && pGate->PermitFlag == EWorldEnum::PermitEnter;
+	ctx.stageRequested = PartyTask.GetWaitGate();
+	ctx.cancelled = PartyTask.IsGateCancelled();
+	ctx.fightRunning = m_bGateFight;
+	ctx.botReady = pParty->nEnteredGateIndex == nGateIndex;
+	ctx.stuck = m_fStuckAccumTime > 1.2f;
+	ctx.inAir = m_pActor->IsAir();
+	ctx.isDown = m_pActor->IsDown();
+	ctx.staggered = m_pActor->IsStun() || m_pActor->IsHit();
+	ctx.acting = m_pActor->IsAttack() || ( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
+	ctx.refused = m_bGateRefused;
+	ctx.waitSec = m_fGateWaitTimer;
+
+	EtVector3 vStand = *m_pActor->GetPosition();
+	if( ctx.gateOpen && !ctx.botReady )
+	{
+		ctx.botInside = pGate->pGateArea->CheckArea( *m_pActor->GetPosition(), true );
+		if( !ctx.botInside )
+		{
+			vStand = ComputeGateStandPoint( pGate->pGateArea, &ctx.walkable );
+			ctx.distance = FlatDist( *m_pActor->GetPosition(), vStand );
+		}
+	}
+
+	const BotGateStep eStep = BotStrategyUtil::DecideGateStep( ctx );
+	bool bTeleported = false;
+	if( eStep == GATE_TELEPORT )
+	{
+		PerformPortalTeleport( vStand, pPlayer );
+		bTeleported = true;
+		ctx.botInside = true;
+		m_fGateRetryTimer = 0.f;
+	}
+	if( ( eStep == GATE_TELEPORT || eStep == GATE_MARK_READY ) && m_fGateRetryTimer <= 0.f )
+	{
+		// A refusal (someone joins, is invited or shares an item) is sent to the players, so do not
+		// ask again every tick
+		m_fGateRetryTimer = GATE_RETRY_SEC;
+		m_bGateRefused = !PartyTask.SyncAIBotGateReady( pSess, nGateIndex );
+		ctx.refused = m_bGateRefused;
+		ctx.botReady = pParty->nEnteredGateIndex == nGateIndex;
+	}
+	m_nSyncedGateIndex = pParty->nEnteredGateIndex;
+
+	if( !ctx.botReady && ctx.waitSec >= GATE_LOG_AFTER_SEC && m_fGateLogTimer <= 0.f )
+	{
+		m_fGateLogTimer = GATE_LOG_REPEAT_SEC;
+		g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+			L"[AIBot] GateWait Bot=%s Gate=%d Reason=%S Wait=%.1f Dist=%.0f HeightDiff=%.0f Walkable=%d State=0x%X BotGate=%d WaitGate=%d\n",
+			m_pActor->GetName(), nGateIndex, BotStrategyUtil::DescribeGateWait( ctx ), ctx.waitSec, ctx.distance,
+			pPlayer->GetPosition()->y - m_pActor->GetPosition()->y, ctx.walkable ? 1 : 0, (unsigned int)m_pActor->GetState(),
+			pParty->nEnteredGateIndex, ctx.stageRequested ? 1 : 0 );
+	}
+	return bTeleported;
+}
+
+// Prefers a spot inside the portal that is also on the walk mesh. Without one the caller learns that
+// walking cannot work, and gets a spot around the portal centre.
+EtVector3 CDnAIBotController::ComputeGateStandPoint( CEtWorldEventArea* pGateArea, bool* pbWalkable ) const
+{
+	if( pbWalkable )
+		*pbWalkable = true;
+	if( !pGateArea )
+		return *m_pActor->GetPosition();
+
+	SOBB* pObb = pGateArea->GetOBB();
+	const EtVector3 vCenter = pObb->Center;
+
+	float fExtX = pObb->Extent[0] * 0.45f;
+	float fExtZ = pObb->Extent[2] * 0.45f;
+	if( fExtX > 65.f ) fExtX = 65.f;
+	if( fExtZ > 65.f ) fExtZ = 65.f;
+
+	const float fAngle = EtToRadian( (float)( ( m_nBotSlotIndex * 73 ) % 360 ) );
+	EtVector3 vPt = vCenter
+		+ pObb->Axis[0] * ( cosf( fAngle ) * fExtX )
+		+ pObb->Axis[2] * ( sinf( fAngle ) * fExtZ );
+	if( !pGateArea->CheckArea( vPt, true ) )
+		vPt = vCenter;
+
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	if( !pWorld )
+		return vPt;
+
+	EtVector3 vMeshPos = vCenter;
+	NavigationMesh* pNavMesh = pWorld->GetGrid() ? pWorld->GetGrid()->GetNavMesh( vMeshPos ) : NULL;
+	if( pNavMesh && pNavMesh->TotalCells() > 0 && !pNavMesh->FindCell( vPt ) )
+	{
+		// Closest sample to the centre, so the bot ends up well inside the portal
+		bool bFound = false;
+		float fBestDist = 0.f;
+		for( int x = -4; x <= 4; ++x )
+		{
+			for( int z = -4; z <= 4; ++z )
+			{
+				const EtVector3 vSample = vCenter
+					+ pObb->Axis[0] * ( pObb->Extent[0] * 0.225f * (float)x )
+					+ pObb->Axis[2] * ( pObb->Extent[2] * 0.225f * (float)z );
+				const float fDist = FlatDist( vSample, vCenter );
+				if( ( bFound && fDist >= fBestDist ) || !pNavMesh->FindCell( vSample ) )
+					continue;
+				bFound = true;
+				fBestDist = fDist;
+				vPt = vSample;
+			}
+		}
+		if( !bFound && pbWalkable )
+			*pbWalkable = false;
+	}
+
+	vPt.y = pWorld->GetHeightWithProp( vPt );
+	return vPt;
+}
+
+void CDnAIBotController::PerformPortalTeleport( const EtVector3& vGatePos, CDnPlayerActor* pPlayer )
+{
+	EtVector3 vDest = vGatePos;
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	if( pWorld )
+		vDest.y = pWorld->GetHeightWithProp( vDest );
+	// The height map does not know altars and platforms, but the player stands on this one
+	if( pPlayer && pPlayer->GetPosition()->y > vDest.y )
+		vDest.y = pPlayer->GetPosition()->y;
+
+	m_pActor->SetVelocityY( 0.f );
+	m_pActor->SetPosition( vDest );
+	m_pActor->SetStaticPosition( vDest );
+	m_vecWaypoints.clear();
+	m_fStuckAccumTime = 0.f;
+	m_bBlockedByObstacle = false;
+	m_hPathBlockingBreakable.Identity();
+	m_vStuckCheckPos = vDest;
+	// Also ends a jump that never got its landing event
+	SendStopPacket( true );
+}

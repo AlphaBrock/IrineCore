@@ -274,6 +274,56 @@ BotPersonalityTuning GetPersonalityTuning(BotPersonality personality, bool enabl
     return tuning;
 }
 
+BotGateStep DecideGateStep(const BotGateContext& ctx) noexcept
+{
+    if (!ctx.playerWaiting || !ctx.gateOpen)
+        return GATE_IDLE;
+    if (ctx.botReady || ctx.stageRequested || ctx.cancelled || ctx.fightRunning)
+        return GATE_HOLD;
+    if (ctx.botInside)
+        return GATE_MARK_READY;
+
+    // Walking comes first. A bot that cannot walk in (portal on an altar or behind a ledge) gets
+    // placed inside once it stands next to it.
+    float limitSec = 4.5f;
+    if (ctx.distance > 1800.f)
+        limitSec = 0.f;
+    else if (!ctx.walkable && ctx.distance < 350.f)
+        limitSec = 1.f;
+    else if (ctx.stuck)
+        limitSec = 2.2f;
+
+    // Let a jump, knockdown or skill end first, but never wait for it forever
+    if (ctx.inAir || ctx.isDown || ctx.staggered || ctx.acting)
+        limitSec += 2.5f;
+
+    return ctx.waitSec >= limitSec ? GATE_TELEPORT : GATE_WALK;
+}
+
+float StepGateWait(float waitSec, bool playerWaiting, float deltaSec) noexcept
+{
+    if (playerWaiting)
+        return waitSec + deltaSec;
+    return waitSec > deltaSec ? waitSec - deltaSec : 0.f;
+}
+
+const char* DescribeGateWait(const BotGateContext& ctx) noexcept
+{
+    if (!ctx.playerWaiting)     return "no-player-in-gate";
+    if (!ctx.gateOpen)          return "gate-closed";
+    if (ctx.botReady)           return "ready";
+    if (ctx.stageRequested)     return "stage-requested";
+    if (ctx.cancelled)          return "player-cancelled";
+    if (ctx.fightRunning)       return "fight";
+    if (ctx.botInside)          return ctx.refused ? "server-refused" : "inside";
+    if (ctx.inAir)              return "in-air";
+    if (ctx.isDown)             return "down";
+    if (ctx.staggered)          return "staggered";
+    if (ctx.acting)             return "acting";
+    if (!ctx.walkable)          return "no-walk-path";
+    return ctx.stuck ? "stuck" : "walking";
+}
+
 std::map<std::string, std::wstring> ParseCalloutText(const std::string& utf8, size_t maxChars)
 {
     std::map<std::string, std::wstring> out;
