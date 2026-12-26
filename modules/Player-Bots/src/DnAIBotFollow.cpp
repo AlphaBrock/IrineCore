@@ -113,6 +113,7 @@ void CDnAIBotController::ResetFollowState()
 	ResetAreaGather();
 	m_fGatherLogTimer = 0.f;
 	ResetStageMechanic();
+	m_szBuffReason = "";
 }
 
 // Highest surface between fUp above and fDown below vPos: terrain, walk mesh or a solid prop

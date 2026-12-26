@@ -562,6 +562,11 @@ private:
 	float m_fPushTurn;
 	float m_fPushDirTimer;
 	float m_fPushLogTimer;
+	const char* m_szPushAttack; // What came of the last attempts, for the log
+	const char* m_szBuffReason;
+	int m_nPillarSwings;
+	DWORD m_dwPillarLog;
+	DWORD m_dwPushSkipLog;
 	bool m_bMechanicProp; // hBreakableProp of the scan is a pillar the stage wants destroyed
 
 	ArenaScanResult m_LastScan;
@@ -727,6 +732,7 @@ private:
 	void RefreshStageMechanics( BotRoomMechanics& Room );
 	void AssignStagePlatforms( BotRoomMechanics& Room );
 	int PickStageBuffArea( BotRoomMechanics& Room, float& fOutEta );
+	int FindStageBuffArea( BotRoomMechanics& Room, float& fOutEta, const char*& szOutReason );
 	void HoldStageArea( int nArea, bool bAlone, float fEta, LOCAL_TIME LocalTime, float fDelta );
 	void ApplyStageMechanicTarget( ArenaScanResult& res );
 	Irine::Modules::BotPushStance GetPushStance();

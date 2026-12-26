@@ -2,6 +2,7 @@
 
 #include "BotPartyTactics.h"
 #include "DnWorld.h"
+#include "DnWorldProp.h"
 #include "EtWorldEventArea.h"
 
 #include <cmath>
@@ -23,6 +24,17 @@ namespace BotAreaUtil
 		std::vector<CEtWorldEventArea*> vecArea;
 		pWorld->FindEventAreaFromCreateUniqueID( nID, &vecArea );
 		return vecArea.empty() ? NULL : vecArea[0];
+	}
+
+	// Half the width of a prop. Bots measure from its middle, which is out of reach for the large ones.
+	inline float GetPropRadius( DnPropHandle hProp )
+	{
+		if( !hProp )
+			return 0.f;
+		SAABox Box;
+		Box.Reset();
+		hProp->GetBoundingBox( Box );
+		return max( 0.f, min( 400.f, min( Box.Max.x - Box.Min.x, Box.Max.z - Box.Min.z ) * 0.5f ) );
 	}
 
 	// Inside by a step, so stopping there cannot end outside

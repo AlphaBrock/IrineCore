@@ -17,6 +17,7 @@
 #include "EtWorldSector.h"
 
 #include <atomic>
+#include <cfloat>
 #include <cmath>
 #include <memory>
 #include <mutex>
@@ -281,6 +282,10 @@ void CDnAIBotController::ResetStageMechanic()
 	m_fPushTurn = 0.f;
 	m_fPushDirTimer = 0.f;
 	m_fPushLogTimer = 0.f;
+	m_szPushAttack = "-";
+	m_nPillarSwings = 0;
+	m_dwPillarLog = 0;
+	m_dwPushSkipLog = 0;
 	m_bMechanicProp = false;
 }
 
@@ -798,11 +803,35 @@ void CDnAIBotController::AssignStagePlatforms( BotRoomMechanics& Room )
 	LogStageMechanic( "platform", bMissing ? "TooFewPlatforms" : "Assign", szText + DescribeStageMembers( Room, vecIDs ) );
 }
 
-// Area to stand in for a buff, or -1 to go on fighting
+// Area to stand in for a buff, or -1 to go on fighting. Every change of the reason is logged.
 int CDnAIBotController::PickStageBuffArea( BotRoomMechanics& Room, float& fOutEta )
 {
-	if( Room.vecBuffs.empty() || !( m_LastScan.bHasAnyEnemy || m_LastScan.hPriorityBoss ) ||
-		!m_LastScan.hHumanLeader || m_LastScan.hHumanLeader->IsDie() )
+	const char* szReason = "";
+	const int nArea = FindStageBuffArea( Room, fOutEta, szReason );
+	if( strcmp( szReason, m_szBuffReason ) != 0 )
+	{
+		m_szBuffReason = szReason;
+		if( *szReason )
+		{
+			const EtVector3 vBot = *m_pActor->GetPosition();
+			char szText[128];
+			sprintf_s( szText, "Area=%d Eta=%.1f Enemies=%d Bot=(%.0f,%.0f,%.0f)", nArea, Room.vecBuffs.empty() ? -1.f : Room.vecBuffs[0].fEta,
+				m_LastScan.nAliveEnemyCount, vBot.x, vBot.y, vBot.z );
+			LogStageMechanic( "buff", szReason, szText );
+		}
+	}
+	return nArea;
+}
+
+int CDnAIBotController::FindStageBuffArea( BotRoomMechanics& Room, float& fOutEta, const char*& szOutReason )
+{
+	if( Room.vecBuffs.empty() )
+		return -1;
+	szOutReason = "NoFight";
+	if( !m_LastScan.bHasAnyEnemy && !m_LastScan.hPriorityBoss )
+		return -1;
+	szOutReason = "NoLivingPlayer";
+	if( !m_LastScan.hHumanLeader || m_LastScan.hHumanLeader->IsDie() )
 		return -1;
 	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
 	if( !pWorld )
@@ -823,11 +852,13 @@ int CDnAIBotController::PickStageBuffArea( BotRoomMechanics& Room, float& fOutEt
 		}
 	}
 	// Several platforms give different effects, one of them takes all mana: the player chooses
+	szOutReason = "PlayerHasToChoose";
 	if( !pChosen && bSeveral )
 		return -1;
 	if( !pChosen )
 	{
 		pChosen = &Room.vecBuffs[0];
+		szOutReason = "PlayerTooLate";
 		if( pChosen->fEta <= 0.f && timeGetTime() - Room.dwBuffArmed > BUFF_WAIT_MS )
 		{
 			if( !Room.bBuffLate )
@@ -839,10 +870,13 @@ int CDnAIBotController::PickStageBuffArea( BotRoomMechanics& Room, float& fOutEt
 		}
 	}
 	CEtWorldEventArea* pArea = FindArea( pWorld, pChosen->nArea );
+	szOutReason = "AreaMissing";
 	if( !pArea )
 		return -1;
+	szOutReason = "TooEarly";
 	if( pChosen->fEta > FlatDist( *m_pActor->GetPosition(), pArea->GetOBB()->Center ) / RUN_SPEED + 2.5f )
 		return -1;
+	szOutReason = "Go";
 	fOutEta = pChosen->fEta;
 	return pChosen->nArea;
 }
@@ -878,7 +912,7 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 			CancelSprintPassiveIfActive( false );
 	}
 
-	if( ( m_pActor->IsAir() || m_pActor->IsDown() ) && fEta > 0.6f )
+	if( ( m_pActor->IsAir() || m_pActor->IsDown() ) && ( fEta > 0.6f || !bAlone ) )
 	{
 		CancelSprintPassiveIfActive( false );
 		if( m_fRecoveryCooldown <= 0.f && TryHandleHitRecovery() )
@@ -901,7 +935,8 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	ctx.placed = m_nMechanicPlaced;
 	ctx.distance = FlatDist( vBot, m_vMechanicSpot );
 	ctx.outsideSec = m_fMechanicOutside;
-	ctx.etaSec = fEta;
+	// A buff area stays open for a while, so there is time to walk
+	ctx.etaSec = bAlone ? fEta : max( fEta, 3.f - m_fMechanicOutside );
 	const BotStageMove eMove = BotStageUtil::DecideMove( ctx );
 
 	m_fMechanicLogTimer -= fDelta;
@@ -1042,9 +1077,23 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 			m_bMechanicProp = true;
 		}
 	}
+	if( !Room.vecProps.empty() && timeGetTime() - m_dwPillarLog >= 1000 )
+	{
+		m_dwPillarLog = timeGetTime();
+		const EtVector3 vBot = *m_pActor->GetPosition();
+		CDnWorldBrokenProp* pBroken = m_bMechanicProp ? static_cast<CDnWorldBrokenProp*>( res.hBreakableProp.GetPointer() ) : NULL;
+		char szText[512];
+		sprintf_s( szText, "Prop=%d BossProtected=%d BreakProps=%d Dist=%.0f Radius=%.0f Durability=%d Swings=%d Danger=%d Bot=(%.0f,%.0f,%.0f) Action=%s",
+			pBroken ? (int)pBroken->GetCreateUniqueID() : -1, res.bBossInvulnerable ? 1 : 0, HasCombatStrategy( CS_BREAK_PROPS ) ? 1 : 0,
+			pBroken ? FlatDist( vBot, pBroken->GetMatEx()->m_vPosition ) : -1.f, pBroken ? GetPropRadius( res.hBreakableProp ) : 0.f,
+			pBroken ? (int)pBroken->GetDurability() : -1, m_nPillarSwings, res.BossThreat.bBotCurrentlyInDanger ? 1 : 0, vBot.x, vBot.y, vBot.z,
+			m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-" );
+		LogStageMechanic( "pillar", "Bot", szText );
+	}
 
 	if( !Room.bPush )
 		return;
+	const bool bLogNow = timeGetTime() - m_dwPushSkipLog >= 2000;
 	if( m_Role == AIBot::RoleType::Healer )
 	{
 		int nOthers = 0;
@@ -1059,14 +1108,28 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 				++nOthers;
 		}
 		if( nOthers >= 2 )
+		{
+			if( bLogNow )
+			{
+				m_dwPushSkipLog = timeGetTime();
+				LogStageMechanic( "push", "HealerStaysOut", "" );
+			}
 			return;
+		}
 	}
 
 	DNVector(DnActorHandle) vecLive;
 	pTask->GetBirthAreaLiveActors( Room.nPushMonsterArea, vecLive );
 	CEtWorldEventArea* pGoal = FindArea( pWorld, Room.nPushGoalArea );
 	if( vecLive.empty() || !pGoal )
+	{
+		if( bLogNow )
+		{
+			m_dwPushSkipLog = timeGetTime();
+			LogStageMechanic( "push", pGoal ? "NoMonster" : "NoGoalArea", "" );
+		}
 		return;
+	}
 	const DWORD dwNow = timeGetTime();
 	DnActorHandle hMonster = vecLive[0];
 	if( hMonster->GetMaxHP() > 0 && (float)hMonster->GetHP() / (float)hMonster->GetMaxHP() < PUSH_MIN_HP )
@@ -1190,12 +1253,13 @@ bool CDnAIBotController::MoveToPushStance( float fDelta, bool& bOutWantsToMove )
 		CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
 		CEtWorldEventArea* pGoal = ( spRoom && pWorld ) ? FindArea( pWorld, spRoom->nPushGoalArea ) : NULL;
 		char szText[512];
-		sprintf_s( szText, "Monster=(%.0f,%.0f,%.0f) HP=%d%% GoalDist=%.0f Swings=%d Bot=(%.0f,%.0f,%.0f) Dist=%.0f Angle=%.0f MayHit=%d Around=%d Turn=%.0f Settling=%d Move=%d MonsterAction=%s",
+		sprintf_s( szText, "Monster=(%.0f,%.0f,%.0f) HP=%d%% GoalDist=%.0f Swings=%d Bot=(%.0f,%.0f,%.0f) Dist=%.0f Angle=%.0f MayHit=%d Around=%d Turn=%.0f Settling=%d Move=%d Attack=%s Action=%s MonsterAction=%s",
 			vMon.x, vMon.y, vMon.z, ( m_hTargetActor->GetMaxHP() > 0 ) ? (int)( m_hTargetActor->GetHP() * 100 / m_hTargetActor->GetMaxHP() ) : 0,
 			pGoal ? FlatDist( vMon, pGoal->GetOBB()->Center ) : -1.f, spRoom ? spRoom->nPushHits : 0,
 			vBot.x, vBot.y, vBot.z, FlatDist( vBot, vMon ), Stance.angle, Stance.mayHit ? 1 : 0, Stance.around ? 1 : 0, m_fPushTurn, m_bPushHold ? 1 : 0,
-			bOutWantsToMove ? 1 : 0, m_hTargetActor->GetCurrentAction() ? m_hTargetActor->GetCurrentAction() : "-" );
+			bOutWantsToMove ? 1 : 0, m_szPushAttack, m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-", m_hTargetActor->GetCurrentAction() ? m_hTargetActor->GetCurrentAction() : "-" );
 		LogStageMechanic( "push", "Bot", szText );
+		m_szPushAttack = "-";
 	}
 	return true;
 }
@@ -1203,13 +1267,19 @@ bool CDnAIBotController::MoveToPushStance( float fDelta, bool& bOutWantsToMove )
 // Only basic attacks: a skill does far more damage, and many throw or pull their target somewhere else
 void CDnAIBotController::TryPushAttack()
 {
-	if( m_bPushHold || !m_hTargetActor || m_hTargetActor->IsDie() || !GetPushStance().mayHit )
+	m_szPushAttack = "Settling";
+	if( m_bPushHold || !m_hTargetActor || m_hTargetActor->IsDie() )
 		return;
+	m_szPushAttack = "WrongSide";
+	if( !GetPushStance().mayHit )
+		return;
+	m_szPushAttack = "Refused"; // Out of reach, no basic attack or not able to act
 	const EtVector3 vBot = *m_pActor->GetPosition();
 	const EtVector3 vMon = *m_hTargetActor->GetPosition();
 	const float fBox = max( 0.f, FlatDist( vBot, vMon ) - GetActorEffectiveRadius( m_hTargetActor.GetPointer() ) );
 	if( !TryBasicComboAttack( fBox, fabsf( vMon.y - vBot.y ) ) )
 		return;
+	m_szPushAttack = "Swing";
 	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)m_pActor->GetGameRoom()->GetRoomID(), false );
 	if( spRoom )
 		++spRoom->nPushHits;

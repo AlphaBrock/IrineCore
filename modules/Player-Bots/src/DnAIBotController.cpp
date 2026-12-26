@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnAIBotController.h"
+#include "DnAIBotAreaUtil.h"
 #include "BotClassRotation.h"
 #include "PlayerBotsModule.h"
 #include "DnPlayerActor.h"
@@ -85,17 +86,6 @@ namespace
 			return false;
 		CDNUserSession* pSession = static_cast<CDnPlayerActor*>( hActor.GetPointer() )->GetUserSession();
 		return pSession && pSession->bIsAIBot();
-	}
-
-	// Half the width of a prop. Bots measure from its middle, which is out of reach for the large ones.
-	float GetPropRadius( DnPropHandle hProp )
-	{
-		if( !hProp )
-			return 0.f;
-		SAABox Box;
-		Box.Reset();
-		hProp->GetBoundingBox( Box );
-		return ClampF( min( Box.Max.x - Box.Min.x, Box.Max.z - Box.Min.z ) * 0.5f, 0.f, 400.f );
 	}
 
 	inline EtVector2 SafeDir2( const EtVector3& vFrom, const EtVector3& vTo )
@@ -2871,7 +2861,7 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 	if( !bHasGoal && m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) && m_LastScan.hBreakableProp && m_LastScan.hBreakableProp->IsShow() )
 	{
 		vDesiredPos = m_LastScan.hBreakableProp->GetMatEx()->m_vPosition;
-		fStopDist = GetPropRadius( m_LastScan.hBreakableProp ) + ( HasRangedBasicAttack() ? 250.f : 70.f );
+		fStopDist = BotAreaUtil::GetPropRadius( m_LastScan.hBreakableProp ) + ( HasRangedBasicAttack() ? 250.f : 70.f );
 		bHasGoal = true;
 	}
 
@@ -3955,8 +3945,11 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 		return;
 	}
 	if( m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) && m_LastScan.hBreakableProp && m_LastScan.hBreakableProp->IsShow() &&
-		TryBreakPropSkillOrAttack( m_LastScan.hBreakableProp->GetMatEx()->m_vPosition, GetPropRadius( m_LastScan.hBreakableProp ) ) )
+		TryBreakPropSkillOrAttack( m_LastScan.hBreakableProp->GetMatEx()->m_vPosition, BotAreaUtil::GetPropRadius( m_LastScan.hBreakableProp ) ) )
+	{
+		++m_nPillarSwings;
 		return;
+	}
 
 	// While falling back only ranged bots keep shooting
 	if( m_bRetreating && !HasRangedBasicAttack() )
