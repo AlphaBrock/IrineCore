@@ -530,6 +530,7 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 check(bonus(41, 3207, s) > 0.f, "Armor Break is renewed before it ends");
 
                 check(hold(41, 3302, s) && hold(41, 3210, s) && hold(41, 3214, s), "A healthy Guardian keeps the defensive skills");
+                check(hold(41, 3221, s), "A Guardian does not stand in Stance of Faith");
                 s.myHp = 0.30f;
                 check(bonus(41, 3302, s) > 0.f && bonus(41, 3210, s) > 0.f && bonus(41, 3214, s) > 0.f,
                       "A badly hurt Guardian uses the defensive skills");

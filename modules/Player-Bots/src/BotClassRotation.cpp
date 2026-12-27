@@ -159,6 +159,8 @@ namespace
             return UseOrHold(s.inFight && s.myHp < 0.35f, 90.f);
         case 3214: // Iron Will: 75 % less damage taken
             return UseOrHold(s.inFight && s.myHp < 0.50f, 70.f);
+        case 3221: // Stance of Faith: 33 s without attacking. It only pays off when the jump key is timed to block a hit.
+            return Hold();
         case 3209: // Attack ultimate
             return (s.knowsAvatar && !MaySpendLifeSaver(s, 0.60f)) ? Hold() : BotSkillAdvice();
         default:

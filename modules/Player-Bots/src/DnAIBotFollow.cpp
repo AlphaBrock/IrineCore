@@ -441,8 +441,8 @@ bool CDnAIBotController::ProcessFollowGap( float fDelta )
 		m_fFollowCheckTimer = FOLLOW_CHECK_SEC;
 		RefreshFollowState( pLeader );
 	}
-	// On the way into the player's trigger area, or waiting there
-	if( m_bGatherSpot )
+	// On the way into the player's trigger area, waiting there, or breaking a pillar for the stage
+	if( m_bGatherSpot || StaysAtPillar() )
 	{
 		m_FollowCtx.blockedSec = 0.f;
 		m_nTrailIndex = -1;

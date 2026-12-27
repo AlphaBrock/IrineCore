@@ -288,6 +288,9 @@ void CDnAIBotController::ResetStageMechanic()
 	m_nPillarSwings = 0;
 	m_nPillarSkill = 0;
 	m_dwPillarLog = 0;
+	m_dwPillarSkillLog = 0;
+	m_fNoActionSec = 0.f;
+	m_strLastAction.clear();
 	m_dwPushSkipLog = 0;
 	m_fMechanicBusySec = 0.f;
 	m_bPushDuty = false;
@@ -750,7 +753,7 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 			const EtVector3 vProp = pProp->GetMatEx()->m_vPosition;
 			CDnWorldBrokenProp* pBroken = pProp->IsBrokenType() ? static_cast<CDnWorldBrokenProp*>( pProp ) : NULL;
 			sprintf_s( szText, " %d(%.0f,%.0f,%.0f show=%d hittable=%d)", vecProps[i], vProp.x, vProp.y, vProp.z, pProp->IsShow() ? 1 : 0,
-				( pBroken && pBroken->IsHittable( m_pActor->GetActorHandle(), m_pActor->GetLocalTime() ) ) ? 1 : 0 );
+				( pBroken && pBroken->IsHittable( NULL, m_pActor->GetLocalTime() ) ) ? 1 : 0 );
 		}
 		strProps += szText;
 	}
@@ -1166,6 +1169,46 @@ void CDnAIBotController::FreeStuckAction( const char* szKind )
 	m_fSkillDelayTimer = 0.f;
 }
 
+// Some skill actions (Tow Shot of archers) have no next action. The input of a player ends that state,
+// a bot would stand there until something hits it.
+void CDnAIBotController::RecoverLostAction( float fDelta )
+{
+	const char* szAction = m_pActor->GetCurrentAction();
+	if( szAction && szAction[0] )
+	{
+		m_fNoActionSec = 0.f;
+		if( m_strLastAction != szAction )
+			m_strLastAction = szAction;
+		return;
+	}
+	m_fNoActionSec += fDelta;
+	if( m_fNoActionSec < 0.1f )
+		return;
+	m_fNoActionSec = 0.f;
+	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+	CDNUserSession* pSess = m_pActor->GetUserSession();
+	if( pSess )
+		g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+			L"[AIBot] LostAction Bot=%s After=%S Skill=%d ProcessSkill=%d Attack=%d Stay=%d Move=%d Hit=%d Air=%d\n", m_pActor->GetName(), m_strLastAction.c_str(),
+			hSkill ? hSkill->GetClassID() : 0, m_pActor->IsProcessSkill() ? 1 : 0, m_pActor->IsAttack() ? 1 : 0, m_pActor->IsStay() ? 1 : 0, m_pActor->IsMove() ? 1 : 0,
+			m_pActor->IsHit() ? 1 : 0, m_pActor->IsAir() ? 1 : 0 );
+	m_pActor->CancelUsingSkill();
+	m_pActor->CmdAction( "Stand", 0, 3.f );
+	SendActionPacket( "Stand", 0, 3.f, false );
+	m_eMoveState = MoveState_Stopped;
+}
+
+// A pillar stands for seconds only: following a player who was thrown or walked away from it has to wait
+bool CDnAIBotController::StaysAtPillar()
+{
+	if( !m_bMechanicProp || !HasCombatStrategy( Irine::Modules::CS_BREAK_PROPS ) || !m_LastScan.hBreakableProp || !m_LastScan.hBreakableProp->IsShow() )
+		return false;
+	if( !m_LastScan.hHumanLeader )
+		return true;
+	const EtVector3 vProp = m_LastScan.hBreakableProp->GetMatEx()->m_vPosition;
+	return FlatDist( *m_pActor->GetPosition(), vProp ) <= FlatDist( *m_LastScan.hHumanLeader->GetPosition(), vProp );
+}
+
 // Runs at the end of a scan: makes the monster to be pushed the target, or a pillar the prop to break
 void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 {
@@ -1194,7 +1237,8 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 				continue;
 			CDnWorldBrokenProp* pBroken = static_cast<CDnWorldBrokenProp*>( pProp );
 			const float fDist = FlatDist( *m_pActor->GetPosition(), pProp->GetMatEx()->m_vPosition );
-			if( pBroken->IsBroken() || pBroken->GetDurability() <= 0 || !pBroken->IsHittable( m_pActor->GetActorHandle(), m_pActor->GetLocalTime() ) || fDist >= fBest )
+			// Without a hitter: for the one who hit it last, a prop is not hittable for a moment after each hit
+			if( pBroken->IsBroken() || pBroken->GetDurability() <= 0 || !pBroken->IsHittable( NULL, m_pActor->GetLocalTime() ) || fDist >= fBest )
 				continue;
 			fBest = fDist;
 			res.hBreakableProp = pProp->GetMySmartPtr();

@@ -149,6 +149,7 @@ private:
 		float fTotalDamageProb;
 		float fPropDurability;	// What all hits of the skill together take off the durability of a prop
 		float fActionSec;
+		bool bLeapsBack;		// Named "..._Back": the animation carries the bot away
 		float fFirstHitSec;
 		bool bCanHitDown;
 		bool bHasHitSignal;
@@ -175,6 +176,7 @@ private:
 			, fTotalDamageProb( 1.0f )
 			, fPropDurability( 0.f )
 			, fActionSec( 0.f )
+			, bLeapsBack( false )
 			, fFirstHitSec( 0.40f )
 			, bCanHitDown( false )
 			, bHasHitSignal( false )
@@ -572,6 +574,9 @@ private:
 	int m_nPillarSwings;
 	int m_nPillarSkill; // Last skill used on a prop, 0 = basic attack
 	DWORD m_dwPillarLog;
+	DWORD m_dwPillarSkillLog;
+	float m_fNoActionSec; // Since the last action ended without a next one
+	std::string m_strLastAction;
 	DWORD m_dwPushSkipLog;
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
 	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
@@ -754,6 +759,8 @@ private:
 	void BeginPushTrace( float fDelta );
 	void NotePush( const char* szWhat );
 	void FreeStuckAction( const char* szKind );
+	void RecoverLostAction( float fDelta );
+	bool StaysAtPillar();
 	bool IsHoldingCharge();
 	static bool IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* pActor );
 	static float GetStagePushDamageScale();

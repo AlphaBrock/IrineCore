@@ -1118,6 +1118,8 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		FinalizePendingSkillOutcome( false );
 	}
 
+	RecoverLostAction( fDelta );
+
 	// PvP rooms use their own decision loop; everything below is dungeon party behaviour
 	if( bPvPRoom )
 	{
@@ -1296,7 +1298,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	}
 
 	// 7. Anti-abandonment leash
-	if( !m_LastScan.bHumanInGate && m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() )
+	if( !m_LastScan.bHumanInGate && m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() && !StaysAtPillar() )
 	{
 		float fHumanDist = XZDist( *m_pActor->GetPosition(), *m_LastScan.hHumanLeader->GetPosition() );
 		float fLeashDist = ( m_LastScan.bHasAnyEnemy || m_LastScan.bIsNestEncounter ) ? 2800.f : 1500.f;
@@ -2083,6 +2085,7 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 			vecRootActions.push_back( pAni->GetActionName() );
 		if( pAni->GetChainActionName() && pAni->GetChainActionName()[0] )
 			vecRootActions.push_back( pAni->GetChainActionName() );
+		prof.bLeapsBack = pAni->GetActionName() && strstr( pAni->GetActionName(), "_Back" ) != NULL;
 	}
 	IDnSkillProcessor* pPartial = pSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI );
 	if( pPartial )
@@ -4902,36 +4905,78 @@ bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos, f
 	// so the skill that takes off the most per second goes first. Ultimates stay for the boss.
 	if( m_LastScan.bBossInvulnerable || m_bMechanicProp )
 	{
+		struct SkippedSkill
+		{
+			float fPerSec;
+			int nSkillID;
+			const char* szReason;
+		};
 		std::vector< std::pair<float, CDnSkill*> > vecUsable;
+		std::vector<SkippedSkill> vecSkipped; // For the log: why a better skill was not used
 		for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 		{
 			DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
 			if( !hSkill ) continue;
 			CDnSkill* pSkill = hSkill.GetPointer();
 			if( !IsOffensiveActiveSkill( pSkill ) ) continue;
-			if( pSkill->bIsExtremitySkill() || ( !m_bMechanicProp && pSkill->GetDelayTime() > 11.f ) ) continue;
-			if( IsThreatSkill( pSkill ) ) continue; // a taunt is wasted on a prop
-			if( pSkill->CanExecute() != CDnSkill::UsingResult::Success ) continue;
-
 			const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 			if( !prof.bHasHitSignal && !prof.bHasProjectile ) continue;
-			if( prof.bIsUltimate || prof.bIsStanceChange || prof.bIsBackstep ) continue;
-			if( fDist > GetEffectiveSkillMaxRange( prof ) ) continue;
 			const float fPerSec = prof.fPropDurability / max( 0.5f, prof.fActionSec );
-			if( fPerSec >= MIN_PROP_SKILL_PER_SEC )
+			if( fPerSec < MIN_PROP_SKILL_PER_SEC ) continue;
+
+			const char* szReason = NULL;
+			CDnSkill::UsingResult eResult = CDnSkill::UsingResult::Success;
+			if( pSkill->bIsExtremitySkill() || prof.bIsUltimate )
+				szReason = "ultimate";
+			else if( IsThreatSkill( pSkill ) )
+				szReason = "taunt"; // wasted on a prop
+			else if( prof.bIsStanceChange )
+				szReason = "stance";
+			else if( prof.bIsBackstep || ( m_bMechanicProp && prof.bLeapsBack ) )
+				szReason = "back";
+			else if( !m_bMechanicProp && pSkill->GetDelayTime() > 11.f )
+				szReason = "long-cooldown";
+			else if( fDist > GetEffectiveSkillMaxRange( prof ) )
+				szReason = "range";
+			else if( ( eResult = pSkill->CanExecute() ) != CDnSkill::UsingResult::Success )
+				szReason = ( eResult == CDnSkill::UsingResult::FailedByCooltime ) ? "cooldown" : ( eResult == CDnSkill::UsingResult::FailedByUsableChecker ) ? "condition" : "not-now";
+			if( !szReason )
+			{
 				vecUsable.push_back( std::make_pair( fPerSec, pSkill ) );
+				continue;
+			}
+			SkippedSkill Skip = { fPerSec, (int)pSkill->GetClassID(), szReason };
+			vecSkipped.push_back( Skip );
 		}
 		std::sort( vecUsable.begin(), vecUsable.end(), []( const std::pair<float, CDnSkill*>& a, const std::pair<float, CDnSkill*>& b ) { return a.first > b.first; } );
+		std::sort( vecSkipped.begin(), vecSkipped.end(), []( const SkippedSkill& a, const SkippedSkill& b ) { return a.fPerSec > b.fPerSec; } );
+		const auto LogChoice = [&]( int nSkillID, float fPerSec )
+		{
+			// Skills at every use, basic attacks once a second
+			if( !m_bMechanicProp || ( nSkillID == 0 && timeGetTime() - m_dwPillarSkillLog < 1000 ) )
+				return;
+			m_dwPillarSkillLog = timeGetTime();
+			std::string strText = "Skill=" + std::to_string( nSkillID ) + " PerSec=" + std::to_string( (int)fPerSec ) + " Dist=" + std::to_string( (int)fDist ) + " Better:";
+			for( size_t i = 0; i < vecSkipped.size() && i < 10 && vecSkipped[i].fPerSec > fPerSec; ++i )
+				strText += " " + std::to_string( vecSkipped[i].nSkillID ) + "=" + std::to_string( (int)vecSkipped[i].fPerSec ) + "/" + vecSkipped[i].szReason;
+			LogStageMechanic( "pillar", "Skill", strText );
+		};
 		for( size_t i = 0; i < vecUsable.size(); ++i )
 		{
 			CDnSkill* pSkill = vecUsable[i].second;
 			if( m_pActor->UseSkill( pSkill->GetClassID(), true ) != CDnSkill::UsingResult::Success )
+			{
+				SkippedSkill Skip = { vecUsable[i].first, (int)pSkill->GetClassID(), "refused" };
+				vecSkipped.insert( vecSkipped.begin(), Skip );
 				continue;
+			}
+			LogChoice( pSkill->GetClassID(), vecUsable[i].first );
 			SendUseSkillPacket( pSkill );
 			m_nPillarSkill = pSkill->GetClassID();
 			m_fSkillDelayTimer = 0.36f;
 			return true;
 		}
+		LogChoice( 0, 0.f );
 	}
 	m_nPillarSkill = 0;
 
