@@ -291,6 +291,7 @@ void CDnAIBotController::ResetStageMechanic()
 	m_dwPillarSkillLog = 0;
 	m_fNoActionSec = 0.f;
 	m_strLastAction.clear();
+	m_dwLostActionLog = 0;
 	m_dwPushSkipLog = 0;
 	m_fMechanicBusySec = 0.f;
 	m_bPushDuty = false;
@@ -1169,8 +1170,8 @@ void CDnAIBotController::FreeStuckAction( const char* szKind )
 	m_fSkillDelayTimer = 0.f;
 }
 
-// Some skill actions (Tow Shot of archers) have no next action. The input of a player ends that state,
-// a bot would stand there until something hits it.
+// Some skill actions (Tow Shot of archers) have no next action. The skill ends by itself then, but the bot
+// is neither standing nor moving, so it decides nothing until it has to walk or something hits it.
 void CDnAIBotController::RecoverLostAction( float fDelta )
 {
 	const char* szAction = m_pActor->GetCurrentAction();
@@ -1187,12 +1188,14 @@ void CDnAIBotController::RecoverLostAction( float fDelta )
 	m_fNoActionSec = 0.f;
 	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
 	CDNUserSession* pSess = m_pActor->GetUserSession();
-	if( pSess )
+	if( pSess && timeGetTime() - m_dwLostActionLog >= 1000 )
+	{
+		m_dwLostActionLog = timeGetTime();
 		g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
 			L"[AIBot] LostAction Bot=%s After=%S Skill=%d ProcessSkill=%d Attack=%d Stay=%d Move=%d Hit=%d Air=%d\n", m_pActor->GetName(), m_strLastAction.c_str(),
 			hSkill ? hSkill->GetClassID() : 0, m_pActor->IsProcessSkill() ? 1 : 0, m_pActor->IsAttack() ? 1 : 0, m_pActor->IsStay() ? 1 : 0, m_pActor->IsMove() ? 1 : 0,
 			m_pActor->IsHit() ? 1 : 0, m_pActor->IsAir() ? 1 : 0 );
-	m_pActor->CancelUsingSkill();
+	}
 	m_pActor->CmdAction( "Stand", 0, 3.f );
 	SendActionPacket( "Stand", 0, 3.f, false );
 	m_eMoveState = MoveState_Stopped;

@@ -577,6 +577,7 @@ private:
 	DWORD m_dwPillarSkillLog;
 	float m_fNoActionSec; // Since the last action ended without a next one
 	std::string m_strLastAction;
+	DWORD m_dwLostActionLog;
 	DWORD m_dwPushSkipLog;
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
 	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
