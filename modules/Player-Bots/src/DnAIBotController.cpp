@@ -1046,12 +1046,14 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	{
 		m_bLoggedStageSummary = true;
 		int nOffSkills = 0;
+		std::vector< std::pair<int, int> > vecPropSkills; // Durability per second against a prop, skill
 		for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 		{
 			DnSkillHandle hSk = m_pActor->GetSkillFromIndex( i );
 			if( hSk && IsOffensiveActiveSkill( hSk.GetPointer() ) )
 			{
-				GetOrAnalyzeSkillProfile( hSk.GetPointer() );
+				const SkillProfile& prof = GetOrAnalyzeSkillProfile( hSk.GetPointer() );
+				vecPropSkills.push_back( std::make_pair( (int)( prof.fPropDurability / max( 0.5f, prof.fActionSec ) ), hSk->GetClassID() ) );
 				++nOffSkills;
 			}
 		}
@@ -1063,6 +1065,13 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 			L"[AIBot] StageInit Bot=%s Role=%d Mode=%d Class=%d Job=%d Skills=%u OffSkills=%d BasicAct=%S Ranged=%d\n",
 			m_pActor->GetName(), (int)m_Role, (int)m_eEncounterMode, m_pActor->GetClassID(), m_pActor->GetJobClassID(),
 			m_pActor->GetSkillCount(), nOffSkills, szBasic ? szBasic : "(none)", bRangedBasic ? 1 : 0 );
+
+		std::sort( vecPropSkills.rbegin(), vecPropSkills.rend() );
+		std::string strTop;
+		for( size_t i = 0; i < vecPropSkills.size() && i < 6; ++i )
+			strTop += " " + std::to_string( vecPropSkills[i].second ) + "=" + std::to_string( vecPropSkills[i].first );
+		g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
+			L"[AIBot] PropSkills Bot=%s DurabilityPerSec:%S\n", m_pActor->GetName(), strTop.c_str() );
 	}
 
 	if( fDelta <= 0.f || fDelta > 0.5f )
