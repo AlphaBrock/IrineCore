@@ -38,6 +38,8 @@
 #include "DnIncreaseCooltimeChargingBlow.h"
 #include "DnFearBlow.h"
 #include "DnMonsterOrderBlow.h"
+#include "DnDeliveryHPBlow.h"
+#include "DnDuplicateExplosionAndPassByDisconnectBlow.h"
 #include "DnExtendedCombatBlows.h"
 #include "DnChainAttackBlow.h"
 #include "DnCantUseItemBlow.h"
@@ -485,10 +487,12 @@ DnBlowHandle CDnCreateBlow::CreateBlow( STATE_BLOW::emBLOW_INDEX emBlowIndex, Dn
 		case STATE_BLOW::BLOW_299:  pBlow = new CDnDamageTransitionToSummonMonsterBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_300:  pBlow = new CDnAddStateOnBlockBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_301:  pBlow = new CDnGaugeShieldBlow( hActor, szParam ); break;
+		case STATE_BLOW::BLOW_302:  pBlow = new CDnDeliveryHPBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_303:  pBlow = new CDnDuplicateExplosionBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_304:  pBlow = new CDnIncreaseCooltimeChargingBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_305:  pBlow = new CDnFearBlow( hActor, szParam ); break;
 		case STATE_BLOW::BLOW_314:  pBlow = new CDnDecreaseSuperArmorBlow( hActor, szParam ); break;
+		case STATE_BLOW::BLOW_319:  pBlow = new CDnDuplicateExplosionAndPassByDisconnectBlow( hActor, szParam ); break;
 
 		default:
 			return CDnBlow::Identity();
@@ -574,6 +578,7 @@ bool CDnCreateBlow::IsBasicBlow( STATE_BLOW::emBLOW_INDEX emBlowIndex )
 		case STATE_BLOW::BLOW_311:
 		case STATE_BLOW::BLOW_312:
 		case STATE_BLOW::BLOW_313:
+		case STATE_BLOW::BLOW_326:
 			return true;
 	}
 

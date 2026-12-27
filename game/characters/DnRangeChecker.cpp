@@ -52,6 +52,9 @@ bool CDnRangeChecker::CanUse( void )
 
 			if( hTargetActor->GetActorType() == CDnActor::NoAggroTrap )
 				continue;
+
+			if( hTargetActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) )
+				continue;
 		}
 
 		if ( NULL != dynamic_cast<CDnPetActor*>(hTargetActor.GetPointer()))

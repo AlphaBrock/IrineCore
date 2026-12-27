@@ -65,6 +65,7 @@ bool g_bEnableShadow[MAX_SESSION_COUNT] = { 0, };
 #include "DnComboDamageLimitBlow.h"
 #include "DnTransmitDamageBlow.h"
 #include "DnExtendedCombatBlows.h"
+#include "DnBlowParamUtil.h"
 #include "DnChangeStandActionBlow.h"
 
 #if defined(PRE_ADD_TOTAL_LEVEL_SKILL)
@@ -4322,19 +4323,35 @@ void CDnActor::OnDamage( CDnDamageBase *pHitter, SHitParam &HitParam, HitStruct 
 								}
 								nAmmorDamage = int((float)nAmmorDamage * fValue);
 							}
-							// BLOW_314: Target takes increased super armor damage (decreased super armor)
-							if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_314 ) )
+							// BLOW_314: Attacker probabilistically reduces target's current super armor by ratio
+							// (e.g. "1;1" = 100% chance, -100% SA on Black Dragon attacks; "1;0.1" on pet skills)
+							if( hHitter && hHitter->IsAppliedThisStateBlow( STATE_BLOW::BLOW_314 ) && !IsImmuned( STATE_BLOW::BLOW_314 ) )
 							{
 								DNVector(DnBlowHandle) vlBlows314;
-								GatherAppliedStateBlowByBlowIndex( STATE_BLOW::BLOW_314, vlBlows314 );
-								float fReduceRatio = 0.0f;
+								hHitter->GatherAppliedStateBlowByBlowIndex( STATE_BLOW::BLOW_314, vlBlows314 );
+								const int nCurSuperArmor = m_nSkillSuperAmmorValue[m_HitParam.nSkillSuperAmmorIndex];
+								float fAppliedReduceRatio = 0.0f;
 								for( DWORD bi = 0; bi < vlBlows314.size(); ++bi )
 								{
-									if( vlBlows314[bi] )
-										fReduceRatio += static_cast<CDnDecreaseSuperArmorBlow*>( vlBlows314[bi].GetPointer() )->GetDecreaseRatio();
+									CDnDecreaseSuperArmorBlow* pSABlow = vlBlows314[bi] ? static_cast<CDnDecreaseSuperArmorBlow*>( vlBlows314[bi].GetPointer() ) : NULL;
+									if( !pSABlow )
+										continue;
+
+									const float fReduceRatio = pSABlow->GetDecreaseRatio();
+									const float fProb = pSABlow->GetProbability();
+									if( fReduceRatio <= 0.0f || fProb <= 0.0f )
+										continue;
+
+									const bool bTriggered = ( fProb >= 1.0f ) || ( ( _rand( GetRoom() ) % 10000 ) < (int)( fProb * 10000.0f ) );
+									if( bTriggered )
+									{
+										fAppliedReduceRatio += fReduceRatio;
+									}
 								}
-								if( fReduceRatio > 0.0f )
-									nAmmorDamage = (int)( (float)nAmmorDamage * ( 1.0f + fReduceRatio ) );
+								if( fAppliedReduceRatio > 0.0f )
+								{
+									nAmmorDamage = DnBlowParamUtil::ApplyDecreaseSuperArmorDamage( nCurSuperArmor, nAmmorDamage, fAppliedReduceRatio );
+								}
 							}
 							//////////////////////////////////////////////////////////////////////////
 

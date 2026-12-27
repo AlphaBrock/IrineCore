@@ -3242,6 +3242,9 @@ DnActorHandle CDnProjectile::FindNextChainActor(int iRootAttackerTeam, DnActorHa
 		if (hTargetActor->IsDie())
 			continue;
 
+		if( hTargetActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) )
+			continue;
+
 		// Do not pass the state effect back to the actor that just passed it to me.
 		if( hPrevActor != hTargetActor )
 		{

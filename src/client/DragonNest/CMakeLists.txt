@@ -386,6 +386,8 @@ add_executable(DragonNest WIN32
     "${CMAKE_SOURCE_DIR}/game/combat/DnIncreaseCooltimeChargingBlow.cpp"
     "${CMAKE_SOURCE_DIR}/game/combat/DnFearBlow.cpp"
     "${CMAKE_SOURCE_DIR}/game/combat/DnMonsterOrderBlow.cpp"
+    "${CMAKE_SOURCE_DIR}/game/combat/DnDeliveryHPBlow.cpp"
+    "${CMAKE_SOURCE_DIR}/game/combat/DnDuplicateExplosionAndPassByDisconnectBlow.cpp"
     "${CMAKE_SOURCE_DIR}/game/combat/DnExtendedCombatBlows.cpp"
     "${CMAKE_SOURCE_DIR}/game/combat/DnOrderMySummonedMonsterBlow.cpp"
     "${CMAKE_SOURCE_DIR}/game/combat/DnParryBlow.cpp"

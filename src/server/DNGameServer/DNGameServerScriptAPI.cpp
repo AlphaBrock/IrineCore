@@ -5460,7 +5460,8 @@ void api_trigger_BuffFromActor( CDNGameRoom *pRoom, int nActorHandle, int nSkill
 	sSkillInfo.hSkillUser = hActor;
 	for( int itr = 0; itr < (int)vecSkillEffectList.size(); ++itr )
 	{
-		hActor->CmdAddStateEffect( &sSkillInfo, (STATE_BLOW::emBLOW_INDEX)vecSkillEffectList[itr].nID, nDelay,
+		const int nDuration = ( nDelay != 0 ) ? nDelay : vecSkillEffectList[itr].nDurationTime;
+		hActor->CmdAddStateEffect( &sSkillInfo, (STATE_BLOW::emBLOW_INDEX)vecSkillEffectList[itr].nID, nDuration,
 			vecSkillEffectList[itr].szValue.c_str(), false, true );
 	}
 }

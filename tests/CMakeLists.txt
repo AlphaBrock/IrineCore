@@ -8,6 +8,7 @@ set(_IRINE_TEST_SOURCES
     "TestMain.cpp"
     "unit/TestPlatformAndMath.cpp"
     "unit/TestActAndAiExtensions.cpp"
+    "unit/TestBlowFixes.cpp"
     "integration/TestModuleFramework.cpp"
     "networking/TestWirePacketAbi.cpp"
     "compatibility/TestConfigAndCountryPurge.cpp"

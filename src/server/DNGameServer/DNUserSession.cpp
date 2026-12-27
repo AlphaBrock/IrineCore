@@ -49,6 +49,7 @@
 #include "LadderStats.h"
 #include "DNTimeEventSystem.h"
 #include "DnBlow.h"
+#include "DnDuplicateExplosionAndPassByDisconnectBlow.h"
 #include "DNGuildRecruitCacheRepository.h"
 #if defined (PRE_ADD_BESTFRIEND)
 #include "DNBestFriend.h"
@@ -2842,6 +2843,19 @@ void CDNUserSession::FinalUser()
 
 	if( m_hActor ) {
 		if( m_iState != SESSION_STATE_SERVER_CHANGE && m_iState != SESSION_STATE_RECONNECTLOGIN ) {
+			// BLOW_319: Transfer active DuplicateExplosionAndPassByDisconnect debuffs to another
+			// alive teammate before tearing down this player's actor on disconnect or stage exit.
+			if( m_hActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_319 ) )
+			{
+				DNVector(DnBlowHandle) vlBlows319;
+				m_hActor->GatherAppliedStateBlowByBlowIndex( STATE_BLOW::BLOW_319, vlBlows319 );
+				for( DWORD bi = 0; bi < vlBlows319.size(); ++bi )
+				{
+					if( vlBlows319[bi] )
+						static_cast<CDnDuplicateExplosionAndPassByDisconnectBlow*>( vlBlows319[bi].GetPointer() )->PassToAnotherPlayerOnDisconnect();
+				}
+			}
+
 			// Decrease durability
 			if( m_hActor->IsPlayerActor() )
 			{

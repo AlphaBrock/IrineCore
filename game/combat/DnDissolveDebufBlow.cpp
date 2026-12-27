@@ -26,7 +26,8 @@ bool CDnDissolveDebufBlow::_IsBadStateBlow( DnBlowHandle hBlow )
 		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_045 || // Sleep
 		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_078 ||	// Skill disable state effect
 		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_070 ||
-		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_071;
+		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_071 ||
+		   hBlow->GetBlowIndex() == STATE_BLOW::BLOW_305;
 }
 
 

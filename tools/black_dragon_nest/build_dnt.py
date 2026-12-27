@@ -407,20 +407,11 @@ def main():
             print(f"  WARN: skill {sid} not found in reference tables")
             continue
         pr = project_row(r, st60_cols)
-        removed_slots = set()
         for i in range(1, 11):
             ec_col = f"_EffectClass{i}"
             ec = pr.get(ec_col, 0)
             if ec and ec not in cap60_blows:
-                if ec == 326:
-                    pr[ec_col] = 0
-                    removed_slots.add(i)
-                    sanitizations += 1
-                elif ec in (302, 319):
-                    pr[ec_col] = 308
-                    sanitizations += 1
-                else:
-                    raise ValueError(f"Unhandled StateBlow {ec} on skill {sid} slot {i}")
+                raise ValueError(f"Unhandled StateBlow {ec} on skill {sid} slot {i}")
         st_out.append(pr)
 
         for sr in (sl_ref.get(sid) or sl_739.get(sid) or []):
@@ -429,18 +420,15 @@ def main():
                 vc = f"_EffectClassValue{i}"
                 dc = f"_EffectClassValue{i}Duration"
                 ec = pr.get(f"_EffectClass{i}", 0)
-                if i in removed_slots:
-                    psr[vc] = ""
-                    if dc in psr:
-                        psr[dc] = 0
-                    continue
                 val = str(psr.get(vc, "") or "")
                 if sid == 34821 and i == 1:
-                    psr[vc] = "1"
+                    # BLOW_319 (Gate 4 Ruin Frost-Flame): Cap 60 lethal 2-stack explosion (2,000,000) and 30s debuff window
+                    psr[vc] = "2000000"
                     psr[dc] = 30000
                     sanitizations += 1
                 elif sid == 34749 and i == 1:
-                    psr[vc] = "1"
+                    # BLOW_302 (Gate 2 Valine HP delivery): scaled to Cap 60 Valine MaxHP (4M -> 1M per 2s tick = 25%)
+                    psr[vc] = "2000;655;1000000;"
                     sanitizations += 1
                 elif ec == 42 and val:
                     parts = val.split(";")
@@ -477,9 +465,10 @@ def main():
             if not ec:
                 continue
             val = str(sr.get(f"_EffectClassValue{i}", "") or "")
+            max_tok = 2000000 if ec == 319 else (1000000 if ec == 302 else 99999)
             for tok in re.split(r"[;,]", val):
                 try:
-                    assert abs(float(tok)) < 100000, f"Uncapped flat value {val!r} on skill {sr['_SkillIndex']} BLOW_{ec}"
+                    assert abs(float(tok)) <= max_tok, f"Uncapped flat value {val!r} on skill {sr['_SkillIndex']} BLOW_{ec}"
                 except ValueError:
                     pass
     print(f"New skills: {len(st_out)} | skill levels: {len(sl_out)} | sanitizations: {sanitizations}")

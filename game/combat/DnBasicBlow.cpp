@@ -92,6 +92,13 @@ void CDnBasicBlow::SetBlowState()
 		case STATE_BLOW::BLOW_309: m_eRefreshState = SetBlowState_309();	break;
 		case STATE_BLOW::BLOW_310: m_eRefreshState = SetBlowState_310();	break;
 		case STATE_BLOW::BLOW_313: m_eRefreshState = SetBlowState_313();	break;
+		case STATE_BLOW::BLOW_308:
+		case STATE_BLOW::BLOW_311:
+		case STATE_BLOW::BLOW_312:
+		case STATE_BLOW::BLOW_326:
+			// Marker-only BasicBlows do not modify actor stats.
+			m_bNeedRefreshState = false;
+			break;
 
 		default:
 			_ASSERT( "Missing BasicStateBlow enumeration case." );

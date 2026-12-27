@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnExtendedCombatBlows.h"
+#include "DnBlowParamUtil.h"
 #include "DnStateBlow.h"
 #ifdef _GAMESERVER
 #include "DnMonsterActor.h"
@@ -1163,11 +1164,11 @@ void CDnDuplicateExplosionBlow::OnEnd( LOCAL_TIME LocalTime, float fDelta ) {}
 // BLOW_314: CDnDecreaseSuperArmorBlow
 // =============================================================================
 CDnDecreaseSuperArmorBlow::CDnDecreaseSuperArmorBlow( DnActorHandle hActor, const char* szValue )
-	: CDnBlow( hActor ), m_fDecreaseRatio( 0.0f )
+	: CDnBlow( hActor ), m_fDecreaseRatio( 0.0f ), m_fProbability( 0.0f )
 {
 	m_StateBlow.emBlowIndex = STATE_BLOW::BLOW_314;
 	SetValue( szValue );
-	m_fDecreaseRatio = szValue ? (float)atof( szValue ) : 0.0f;
+	DnBlowParamUtil::ParseDecreaseSuperArmorParam( szValue, m_fDecreaseRatio, m_fProbability );
 	m_fValue = m_fDecreaseRatio;
 }
 CDnDecreaseSuperArmorBlow::~CDnDecreaseSuperArmorBlow( void ) {}

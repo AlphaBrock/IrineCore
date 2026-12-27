@@ -1,5 +1,6 @@
 #include "stdafx.h"
 #include "DnFearBlow.h"
+#include "DnBlowParamUtil.h"
 #include "DnCantActionBlow.h"
 #include "DnPlayerActor.h"
 #ifndef _GAMESERVER
@@ -19,6 +20,7 @@ CDnFearBlow::CDnFearBlow( DnActorHandle hActor, const char* szValue )
 	, m_pCantActionBlow( NULL )
 	, m_nParam0( 0 )
 	, m_fReduceTimePerMash( 0.0f )
+	, m_bForcedBattleMode( false )
 #ifndef _GAMESERVER
 	, m_ComboCalc( CDnComboCalculator::CIRCULAR_CHECK )
 #endif
@@ -30,14 +32,7 @@ CDnFearBlow::CDnFearBlow( DnActorHandle hActor, const char* szValue )
 	if( m_pCantActionBlow )
 		m_pCantActionBlow->SetPermanent( true );
 
-	std::vector<std::string> vlTokens;
-	std::string strValue = szValue ? szValue : "";
-	TokenizeA( strValue, vlTokens, ";" );
-	if( vlTokens.size() == 2 )
-	{
-		m_nParam0 = atoi( vlTokens[0].c_str() );
-		m_fReduceTimePerMash = (float)atoi( vlTokens[1].c_str() ) * 0.001f;
-	}
+	DnBlowParamUtil::ParseFearBlowParam( szValue, m_nParam0, m_fReduceTimePerMash );
 
 #ifndef _GAMESERVER
 	std::vector<BYTE> vlKeysToCheck;
@@ -63,16 +58,33 @@ CDnFearBlow::~CDnFearBlow( void )
 	SAFE_DELETE( m_pCantActionBlow );
 }
 
+#ifdef _GAMESERVER
+bool CDnFearBlow::CanBegin( void )
+{
+	if( m_nParam0 <= 0 )
+		return false;
+	if( m_nParam0 >= 100 )
+		return true;
+	CMultiRoom* pRoom = m_hActor ? m_hActor->GetRoom() : NULL;
+	int nRoll = pRoom ? ( _rand( pRoom ) % 100 ) : ( rand() % 100 );
+	return nRoll < m_nParam0;
+}
+#endif
+
 void CDnFearBlow::OnBegin( LOCAL_TIME LocalTime, float fDelta )
 {
 	if( m_pCantActionBlow )
 		m_pCantActionBlow->OnBegin( LocalTime, fDelta );
 
+	m_bForcedBattleMode = false;
 	if( m_hActor && m_hActor->IsPlayerActor() )
 	{
 		CDnPlayerActor* pPlayer = static_cast<CDnPlayerActor*>( m_hActor.GetPointer() );
 		if( pPlayer && !pPlayer->IsBattleMode() )
+		{
 			pPlayer->CmdToggleBattle( true );
+			m_bForcedBattleMode = true;
+		}
 	}
 
 #ifndef _GAMESERVER
@@ -112,6 +124,14 @@ void CDnFearBlow::OnEnd( LOCAL_TIME LocalTime, float fDelta )
 {
 	if( m_pCantActionBlow )
 		m_pCantActionBlow->OnEnd( LocalTime, fDelta );
+
+	if( m_bForcedBattleMode && m_hActor && m_hActor->IsPlayerActor() && !m_hActor->IsDie() )
+	{
+		CDnPlayerActor* pPlayer = static_cast<CDnPlayerActor*>( m_hActor.GetPointer() );
+		if( pPlayer && pPlayer->IsBattleMode() && !pPlayer->IsProcessSkill() )
+			pPlayer->CmdToggleBattle( false );
+	}
+	m_bForcedBattleMode = false;
 
 #ifndef _GAMESERVER
 	if( CDnLocalPlayerActor::s_hLocalActor == m_hActor && m_fReduceTimePerMash > 0.0f )

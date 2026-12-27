@@ -816,6 +816,9 @@ void CDnLocalPlayerActor::ProcessPositionRevision( bool bForce )
 		if( m_hCatcherMonster ) return;		// Do not send even while grabbed.
 #endif // #ifdef PRE_ADD_MONSTER_CATCH
 
+		// BLOW_305 (Fear): do not send movement sync packets while feared.
+		if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_305 ) ) return;
+
 		int nMoveSendTime = s_nGameMaximumMoveSendTime;
 		CTask *pTask = CTaskManager::GetInstance().GetTask( "VillageTask" );
 		if( pTask ) nMoveSendTime = s_nVillageMaximumMoveSendTime;
@@ -1254,6 +1257,8 @@ void CDnLocalPlayerActor::ProcessInput( LOCAL_TIME LocalTime, float fDelta )
 {
 	if(IsVehicleMode()) return;
 	if(IsFollowObserver() ) return;
+	// BLOW_305 (Fear): block player movement/action key input (escape mash is handled inside CDnFearBlow::Process).
+	if( IsAppliedThisStateBlow( STATE_BLOW::BLOW_305 ) ) return;
 
 	// Mixed action hack test code
 #ifdef HACKTEST_MIXEDACTION
@@ -3505,11 +3510,12 @@ void CDnLocalPlayerActor::ProcessCrosshair()
 						}
 					}
 					else
-					// No crosshair reaction if the target has transparent status effect.
-					if( false == hResultTarget->GetStateBlow()->IsApplied( STATE_BLOW::BLOW_073 )
+					// No crosshair reaction if the target has transparent, spectator, or untargetable status effect.
+					if( false == hResultTarget->IsAppliedThisStateBlow( STATE_BLOW::BLOW_073 )
 #ifdef PRE_FIX_GUIDEDARROW_ON_PVPTOURNAMENT
-						&& false == hResultTarget->GetStateBlow()->IsApplied( STATE_BLOW::BLOW_230 )
+						&& false == hResultTarget->IsAppliedThisStateBlow( STATE_BLOW::BLOW_230 )
 #endif
+						&& false == hResultTarget->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 )
 						)
 					{
 						nCrossHairIndex = CrossHairType::Enemy;
@@ -3906,6 +3912,10 @@ bool CDnLocalPlayerActor::CalcCrosshairOffset( EtVector3 *pvStartPos, MatrixEx *
 				break;
 		}
 		if( !bValid ) continue;
+
+		// BLOW_308 (Untargetable) / BLOW_230 (Spectator): skip from crosshair raycast so hidden/untargetable actors cannot hijack aim.
+		if( hVecList[i]->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) ) continue;
+		if( hVecList[i]->IsAppliedThisStateBlow( STATE_BLOW::BLOW_230 ) ) continue;
 
 		MAActorRenderBase *pRender = dynamic_cast<MAActorRenderBase *>(hVecList[i].GetPointer());
 		if( !pRender->GetObjectHandle() ) continue;

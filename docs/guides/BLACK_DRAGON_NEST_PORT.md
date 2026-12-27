@@ -27,8 +27,21 @@ and server monster AI scripts without lossy offline conversion:
      `g_Lua_RandomSkill` tables with per-entry `next_lua_skill_index` overrides and condition checkers.
    - Pre-filters random-skill candidates before `TargetCheck` to avoid spurious aggro mutations.
    - Supports `globalcooltime1` alongside `globalcooltime` and existing `PRE_FIX_68096` multi-slot cooldowns.
-4. **Unit Test Coverage**: `tests/unit/TestActAndAiExtensions.cpp` verifies ACT v1-v6 parsing,
-   unknown signal filtering, `STE_ChangeAxis`, mixed-version `LoadActionMulti`, and `g_Lua_RandomSkill`.
+4. **Black Dragon StateBlow Support & Fixes**
+   (`game/characters/DnBlowDef.h`, `game/combat/DnDeliveryHPBlow.{h,cpp}`,
+   `game/combat/DnDuplicateExplosionAndPassByDisconnectBlow.{h,cpp}`, `game/combat/DnBlowParamUtil.h`,
+   `game/combat/DnExtendedCombatBlows.{h,cpp}`, `game/combat/DnFearBlow.{h,cpp}`,
+   `game/combat/DnBasicBlow.cpp`, `game/combat/DnCreateBlow.cpp`, `game/combat/DnStateBlow.cpp`):
+   - Adds native `BLOW_302` (`CDnDeliveryHPBlow`, Gate 2 Valine HP delivery by `EventAreaID`),
+     `BLOW_319` (`CDnDuplicateExplosionAndPassByDisconnectBlow`, Gate 4 Ruin 2-stack explosion +
+     disconnect transfer), and `BLOW_326` (marker state).
+   - Fixes `BLOW_314` (`CDnDecreaseSuperArmorBlow`, attacker check + dual-token probability),
+     `BLOW_308` (4 client + server untargetable hooks), `BLOW_305` (`CDnFearBlow` probability,
+     client input/camera locks, dissolve, battle-mode cleanup), and `api_trigger_BuffFromActor`
+     default duration fallback when `nDelay == 0`.
+5. **Unit Test Coverage**: `tests/unit/TestActAndAiExtensions.cpp` and `tests/unit/TestBlowFixes.cpp`
+   verify ACT v1-v6 parsing, unknown signal filtering, `STE_ChangeAxis`, mixed-version
+   `LoadActionMulti`, `g_Lua_RandomSkill`, and StateBlow parameter/math/enum invariants.
 
 ## 2. Reproducible Data & Patch Pipeline
 
@@ -77,7 +90,7 @@ python tools/black_dragon_nest/pack_patch.py `
   - Boss base stats follow the Cap 60 Desert Dragon ruler (base HP `839,034`, Atk `27,648-30,413`) with HP weights 480 (Baropa), 600 (Umbara), 720 (Meruka), 768 (Titanion), and 1500 (Pather Phases 1-4).
   - Phase 4 Pather (`503696`) uses dedicated SkillGroup `467` (including claw skills `34881` and `34882`).
   - Legacy Cap 60 `monstercompoundtable.dnt` typos (`21017/21019/21020/21021/21028`) are corrected automatically.
-  - Higher-cap StateBlows (`326`, `319`, `302`) and flat damage values (`BLOW_42` burn, `BLOW_161` bonus hit) are sanitized to Cap 60 ranges.
+  - Black Dragon StateBlows (`302`, `319`, `326`) are preserved natively with Cap 60 numeric scaling (`34749`: `"2000;655;1000000;"`; `34821`: `"2000000"` / `30000 ms`), while high-cap flat damage values (`BLOW_42` burn, `BLOW_161` bonus hit) are capped to Cap 60 ranges.
 - **Equipment, Sets, Drops, Achievements**:
   - All 63 Black Dragon gear items are adjusted to Level 60 (weapons = Desert Dragon x 1.45, armor = Desert Dragon x 1.25) with all missing models staged.
   - All 8 class and accessory sets (`864027220`, `864027258`-`864027264`) are generated in `setitemtable_bd.dnt` scaled to Cap 60.

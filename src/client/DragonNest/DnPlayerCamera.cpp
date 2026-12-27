@@ -527,6 +527,7 @@ void CDnPlayerCamera::Process( LOCAL_TIME LocalTime, float fDelta )
 		if( m_bLockFreeYaw ) return;
 		if( m_bFollowCam ) return;
 		if( IsFreeze() ) return;
+		if( pPlayer && pPlayer->IsAppliedThisStateBlow( STATE_BLOW::BLOW_305 ) ) return;
 
 		if( !bNowFishing )
 			RefreshPlayerView( fDelta, false );

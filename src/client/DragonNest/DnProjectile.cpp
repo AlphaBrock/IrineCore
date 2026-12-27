@@ -1228,6 +1228,8 @@ CDnProjectile *CDnProjectile::CreateProjectile( DnActorHandle hShooter, MatrixEx
 									if(pPlayer->IsSpectatorMode())
 										continue;
 								}
+								if( hTargetActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) )
+									continue;
 
 								if( hTargetActor->GetTeam() != hShooter->GetTeam() &&
 									(false == hTargetActor->IsDie()) /*&& hTargetActor->CDnActorState::IsHittable()*/ )	// #26934 Fixed an issue where the target actor could not be set if the target rolls right before firing.

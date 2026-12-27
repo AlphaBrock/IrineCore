@@ -308,18 +308,21 @@ struct STATE_BLOW
 		BLOW_299 = 299, // 299) Damage Transition To Summon Monster (CDnDamageTransitionToSummonMonsterBlow)
 		BLOW_300 = 300, // 300) Add State On Block (CDnAddStateOnBlockBlow)
 		BLOW_301 = 301, // 301) Gauge Shield (CDnGaugeShieldBlow)
+		BLOW_302 = 302, // 302) Delivery HP to EventArea Monster (CDnDeliveryHPBlow)
 		BLOW_303 = 303, // 303) Duplicate Explosion (CDnDuplicateExplosionBlow)
 		BLOW_304 = 304, // 304) Increase Cooltime Charging (CDnIncreaseCooltimeChargingBlow)
 		BLOW_305 = 305, // 305) Fear (CDnFearBlow)
 		BLOW_306 = 306, // 306) All Element Defense (BasicBlow)
 		BLOW_307 = 307, // 307) All Element Attack (BasicBlow)
-		BLOW_308 = 308, // 308) Monster Activate / Marker State (BasicBlow)
+		BLOW_308 = 308, // 308) Untargetable / Ignore auto-target & range checker (BasicBlow)
 		BLOW_309 = 309, // 309) Physical + Magical Attack Absolute (BasicBlow)
 		BLOW_310 = 310, // 310) Physical + Magical Attack Ratio (BasicBlow)
 		BLOW_311 = 311, // 311) Skill Passive State Marker (BasicBlow)
 		BLOW_312 = 312, // 312) Monster State Marker (BasicBlow)
 		BLOW_313 = 313, // 313) Final Damage Absolute (BasicBlow)
 		BLOW_314 = 314, // 314) Decrease Super Armor (CDnDecreaseSuperArmorBlow)
+		BLOW_319 = 319, // 319) Duplicate Explosion & Pass By Disconnect (CDnDuplicateExplosionAndPassByDisconnectBlow)
+		BLOW_326 = 326, // 326) Trigger / Non-interactive Marker State (BasicBlow)
 
 		BLOW_MAX,
 	};

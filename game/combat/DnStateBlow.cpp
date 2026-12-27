@@ -11,6 +11,7 @@
 #include "DnIgnoreEffectBlow.h"
 #include "DnComboDamageLimitBlow.h"
 #include "DnPileAddEffectBlow.h"
+#include "DnDuplicateExplosionAndPassByDisconnectBlow.h"
 #ifdef PRE_ADD_DECREASE_EFFECT
 #include "DnPuppetBlow.h"
 #endif // PRE_ADD_DECREASE_EFFECT
@@ -417,6 +418,12 @@ int CDnStateBlow::CanAddThisBlow( const CDnSkill::SkillInfo* pParentSkill, STATE
 				if (pPileAddEffectBlow && pPileAddEffectBlow->IsActivatedBlow())
 					iResult = ADD_FAIL_BY_COMBOLIMITBLOW;	//Using this directly without adding a separate enum..
 			}
+			else if (hNowBlow->GetBlowIndex() == STATE_BLOW::BLOW_319)
+			{
+				CDnDuplicateExplosionAndPassByDisconnectBlow* pExplodeBlow = static_cast<CDnDuplicateExplosionAndPassByDisconnectBlow*>(hNowBlow.GetPointer());
+				if (pExplodeBlow && pExplodeBlow->IsExploded())
+					iResult = ADD_FAIL_BY_COMBOLIMITBLOW;
+			}
 #endif // _GAMESERVER
 
 
@@ -693,7 +700,7 @@ DnBlowHandle CDnStateBlow::CreateStateBlow( DnActorHandle hActor, const CDnSkill
 					bool bIndexCheck = pExistParentSkillInfo->iSkillID == pParentSkill->iSkillID;
 
 					// #65533 Configure effects like PileAddEffect to stack even when created by different skill levels.
-					if( emBlowIndex == STATE_BLOW::BLOW_249 ) 
+					if( emBlowIndex == STATE_BLOW::BLOW_249 || emBlowIndex == STATE_BLOW::BLOW_319 ) 
 						bLevelCheck = true;
 
 					if( bLevelCheck && bIndexCheck )
@@ -709,7 +716,7 @@ DnBlowHandle CDnStateBlow::CreateStateBlow( DnActorHandle hActor, const CDnSkill
 						BlowInfo.szValue = szParam;
 
 						//#53448 Must update SkillUser to the final attacker when stacking.
-						if (emBlowIndex == STATE_BLOW::BLOW_249)
+						if (emBlowIndex == STATE_BLOW::BLOW_249 || emBlowIndex == STATE_BLOW::BLOW_319)
 							hExistBlow->SetParentSkillInfo(pParentSkill);
 
 						hExistBlow->Duplicate( BlowInfo );
@@ -1316,9 +1323,9 @@ CDnSkill::CanApply CDnStateBlow::CanApplySkillStateEffect(const CDnSkill::SkillI
 						{
 							DnBlowHandle hBlow = vlhSameSkillBlows.at( iBlow );
 
-							//#53448 State effect 249 cannot be added beyond its max stack count.
+							//#53448 State effect 249 / 319 cannot be added beyond its max stack count.
 							//If max stack count is exceeded, no need to loop below to remove existing state effect and re-add.
-							if (hBlow && hBlow->GetBlowIndex() == STATE_BLOW::BLOW_249)
+							if (hBlow && (hBlow->GetBlowIndex() == STATE_BLOW::BLOW_249 || hBlow->GetBlowIndex() == STATE_BLOW::BLOW_319))
 								continue;
 
 							// Deleting completely and re-adding is clearer.

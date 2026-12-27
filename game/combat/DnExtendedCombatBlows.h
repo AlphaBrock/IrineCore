@@ -360,6 +360,7 @@ class CDnDecreaseSuperArmorBlow : public CDnBlow, public TBoostMemoryPool< CDnDe
 {
 protected:
 	float m_fDecreaseRatio;
+	float m_fProbability;
 public:
 	CDnDecreaseSuperArmorBlow( DnActorHandle hActor, const char* szValue );
 	virtual ~CDnDecreaseSuperArmorBlow( void );
@@ -367,4 +368,5 @@ public:
 	virtual void Process( LOCAL_TIME LocalTime, float fDelta );
 	virtual void OnEnd( LOCAL_TIME LocalTime, float fDelta );
 	float GetDecreaseRatio( void ) const { return m_fDecreaseRatio; }
+	float GetProbability( void ) const { return m_fProbability; }
 };

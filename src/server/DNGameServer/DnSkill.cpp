@@ -2580,7 +2580,9 @@ CDnSkill::CanApply CDnSkill::CanApplySkillStateEffect( const SkillInfo* pUsingSk
 					//State effect 249 cannot be added beyond the max stack count.
 					//If max stack count is exceeded, no need to loop below to remove existing state effect and re-add.
 					if (hBlow && 
-						(hBlow->GetBlowIndex() == STATE_BLOW::BLOW_249 || hBlow->GetBlowIndex() == STATE_BLOW::BLOW_242)
+						(hBlow->GetBlowIndex() == STATE_BLOW::BLOW_249 ||
+						 hBlow->GetBlowIndex() == STATE_BLOW::BLOW_242 ||
+						 hBlow->GetBlowIndex() == STATE_BLOW::BLOW_319)
 						)
 						continue;
 					//////////////////////////////////////////////////////////////////////////

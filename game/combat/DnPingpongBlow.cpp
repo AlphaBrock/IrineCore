@@ -177,6 +177,9 @@ void CDnPingpongBlow::Process_Server(LOCAL_TIME LocalTime, float fDelta)
 		if (hActor->IsDie() || hActor->IsNpcActor() )
 			continue;
 
+		if( hActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) )
+			continue;
+
 		if( hActor->IsPlayerActor() )
 		{
 			CDnPlayerActor *pPlayer = static_cast<CDnPlayerActor*>(hActor.GetPointer());
@@ -357,6 +360,9 @@ void CDnPingpongBlow::Process_Client(LOCAL_TIME LocalTime, float fDelta)
 			continue;
 
 		if (hActor->IsDie() || hActor->IsNpcActor() )
+			continue;
+
+		if( hActor->IsAppliedThisStateBlow( STATE_BLOW::BLOW_308 ) )
 			continue;
 
 		if( hActor->IsPlayerActor() )
