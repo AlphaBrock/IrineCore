@@ -288,7 +288,6 @@ void CDnAIBotController::ResetStageMechanic()
 	m_nPillarSwings = 0;
 	m_dwPillarLog = 0;
 	m_dwPushSkipLog = 0;
-	m_fChargeSec = 0.f;
 	m_fMechanicBusySec = 0.f;
 	m_bPushDuty = false;
 	m_fPushTick = 0.f;
@@ -1138,7 +1137,8 @@ void CDnAIBotController::NotePush( const char* szWhat )
 		m_fPushIdleSec = 0.f;
 }
 
-// A charge skill (Fireball) repeats its first action until the key is released
+// A charge skill (Fireball) repeats its first action until the key is released. Stances (Siege Stance,
+// Stand of Faith) look the same, so this is only for a bot that has to leave its place.
 bool CDnAIBotController::IsHoldingCharge()
 {
 	DnSkillHandle hSkill = m_pActor->GetProcessSkill();

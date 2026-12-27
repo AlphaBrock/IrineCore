@@ -1198,16 +1198,11 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		if( m_hTargetActor && !m_hTargetActor->IsDie() )
 			m_vAimPos = ComputeTargetAimPoint( m_hTargetActor.GetPointer(), true );
 		NotePush( "Skill" );
-		// TrySkillChainFollowUp releases a charge at a target in reach. Without one it would never end.
-		m_fChargeSec = IsHoldingCharge() ? ( m_fChargeSec + fDelta ) : 0.f;
-		if( m_fChargeSec > ( ( m_bPushing || !m_hTargetActor || m_hTargetActor->IsDie() ) ? 0.f : 4.f ) )
-		{
-			m_fChargeSec = 0.f;
-			FreeStuckAction( "charge" );
-		}
+		// Only TrySkillChainFollowUp releases a charge, and it is off while pushing
+		if( m_bPushing && IsHoldingCharge() )
+			FreeStuckAction( "push" );
 		return;
 	}
-	m_fChargeSec = 0.f;
 
 	if( m_pActor->IsAttack() )
 	{

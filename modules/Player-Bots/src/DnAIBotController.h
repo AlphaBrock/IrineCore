@@ -568,7 +568,6 @@ private:
 	int m_nPillarSwings;
 	DWORD m_dwPillarLog;
 	DWORD m_dwPushSkipLog;
-	float m_fChargeSec; // How long a charge skill has been held
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
 	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
 	float m_fPushTick;
