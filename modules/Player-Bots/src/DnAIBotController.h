@@ -220,6 +220,7 @@ private:
 		bool bHasTrapDanger;
 		bool bBossCastingNearMe;
 		bool bBossInvulnerable;
+		DnActorHandle hProtectedBoss; // The stage switched damage off, so no other code sees this boss
 		bool bHasAnyEnemy;
 		bool bIsNestEncounter;
 		bool bBurstWindowActive;
@@ -567,6 +568,13 @@ private:
 	int m_nPillarSwings;
 	DWORD m_dwPillarLog;
 	DWORD m_dwPushSkipLog;
+	float m_fChargeSec; // How long a charge skill has been held
+	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
+	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
+	float m_fPushTick;
+	float m_fPushIdleSec; // Since the bot last walked or swung for the push
+	float m_fPushTraceSec;
+	std::map<std::string, float> m_mapPushTime; // Seconds per reason since the last trace line
 	bool m_bMechanicProp; // hBreakableProp of the scan is a pillar the stage wants destroyed
 
 	ArenaScanResult m_LastScan;
@@ -694,7 +702,7 @@ private:
 	void SteerToward( const EtVector3& vDest, float fStopDist, float fDelta, bool& bOutWantsToMove, bool bAllowCombatStrafe = false, const EtVector3* pCombatFaceTarget = NULL, bool bSameLevel = false );
 	bool BuildPath( const EtVector3& vStart, const EtVector3& vGoal );
 	bool HasNavMeshConnectivity( const EtVector3& vStart, const EtVector3& vEnd, int& nAStarBudget ) const;
-	bool CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
+	bool CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs, bool bIgnoreTraps = false ) const;
 	bool ProbePathObstacle( const EtVector3& vFrom, const EtVector2& vDir2, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, PathObstacle& outObs ) const;
 	bool ChooseClearSteeringDir( const EtVector3& vFrom, const EtVector2& vDesiredDir, float fProbeDist, bool bTestWorldCollision, LOCAL_TIME LocalTime, EtVector2& outDir, PathObstacle& outFrontObs );
 	// Following a player over ledges, blocks and gaps (DnAIBotFollow.cpp)
@@ -738,6 +746,11 @@ private:
 	Irine::Modules::BotPushStance GetPushStance();
 	bool MoveToPushStance( float fDelta, bool& bOutWantsToMove );
 	void TryPushAttack();
+	bool StaysOutOfPush() const;
+	void BeginPushTrace( float fDelta );
+	void NotePush( const char* szWhat );
+	void FreeStuckAction( const char* szKind );
+	bool IsHoldingCharge();
 	static bool IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* pActor );
 	static float GetStagePushDamageScale();
 	std::string DescribeStageMembers( const BotRoomMechanics& Room, const std::vector<int>& vecAreas );

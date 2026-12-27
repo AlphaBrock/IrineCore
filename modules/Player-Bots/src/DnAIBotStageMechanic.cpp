@@ -12,6 +12,7 @@
 #include "DNGameRoom.h"
 #include "DnGameTask.h"
 #include "DNUserSession.h"
+#include "IDnSkillProcessor.h"
 #include "EtTriggerObject.h"
 #include "EtTriggerElement.h"
 #include "EtWorldSector.h"
@@ -55,6 +56,7 @@ namespace
 	const float ETA_OVER = 99.f;
 	const float LEVEL_GAP = 150.f;
 	const float RUN_SPEED = 230.f;
+	const float STUCK_ACTION_SEC = 2.f; // A normal action is over by then or may be cut short
 	const float PUSH_PROBE = 280.f;
 	// Bots only have to move the monster, so their hits hardly hurt it
 	const float PUSH_DAMAGE_SCALE = 0.02f;
@@ -286,6 +288,13 @@ void CDnAIBotController::ResetStageMechanic()
 	m_nPillarSwings = 0;
 	m_dwPillarLog = 0;
 	m_dwPushSkipLog = 0;
+	m_fChargeSec = 0.f;
+	m_fMechanicBusySec = 0.f;
+	m_bPushDuty = false;
+	m_fPushTick = 0.f;
+	m_fPushIdleSec = 0.f;
+	m_fPushTraceSec = 0.f;
+	m_mapPushTime.clear();
 	m_bMechanicProp = false;
 }
 
@@ -932,6 +941,15 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	ctx.stuck = m_fStuckAccumTime > 1.2f;
 	ctx.busy = m_pActor->IsAir() || m_pActor->IsDown() || m_pActor->IsStun() || m_pActor->IsHit() || m_pActor->IsAttack() ||
 		( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
+	// Nothing releases a charge skill here
+	const bool bInAnimation = !ctx.inside && ( m_pActor->IsAttack() || ( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() ) );
+	m_fMechanicBusySec = bInAnimation ? ( m_fMechanicBusySec + fDelta ) : 0.f;
+	if( m_fMechanicBusySec > STUCK_ACTION_SEC || ( bInAnimation && IsHoldingCharge() ) )
+	{
+		m_fMechanicBusySec = 0.f;
+		FreeStuckAction( bAlone ? "platform" : "buff" );
+		return;
+	}
 	ctx.placed = m_nMechanicPlaced;
 	ctx.distance = FlatDist( vBot, m_vMechanicSpot );
 	ctx.outsideSec = m_fMechanicOutside;
@@ -1043,6 +1061,109 @@ float CDnAIBotController::GetStagePushDamageScale()
 	return PUSH_DAMAGE_SCALE;
 }
 
+// With two other bots at work the healer keeps healing
+bool CDnAIBotController::StaysOutOfPush() const
+{
+	if( m_Role != AIBot::RoleType::Healer )
+		return false;
+	int nOthers = 0;
+	CDNGameRoom* pGameRoom = m_pActor->GetGameRoom();
+	for( DWORD i = 0; i < pGameRoom->GetUserCount(); ++i )
+	{
+		CDNUserSession* pSess = pGameRoom->GetUserData( i );
+		if( !pSess || !pSess->bIsAIBot() || !pSess->GetActorHandle() || pSess->GetActorHandle()->IsDie() )
+			continue;
+		CDnPlayerActor* pMate = static_cast<CDnPlayerActor*>( pSess->GetActorHandle().GetPointer() );
+		if( AIBot::GetJobRole( (BYTE)pMate->GetJobClassID() ) != AIBot::RoleType::Healer )
+			++nOthers;
+	}
+	return nOthers >= 2;
+}
+
+// Called first in every tick. Writes once a second where the time of a pushing bot went, whatever
+// keeps it busy, and ends an animation that keeps it from pushing.
+void CDnAIBotController::BeginPushTrace( float fDelta )
+{
+	const std::shared_ptr<BotRoomMechanics> spRoom = PlayerBotsModule::GetActiveConfig().stageMechanics ?
+		FindRoom( (unsigned int)m_pActor->GetGameRoom()->GetRoomID(), false ) : std::shared_ptr<BotRoomMechanics>();
+	const bool bDuty = spRoom && spRoom->bPush && !HasNonCombatStrategy( NCS_PASSIVE ) && !HasNonCombatStrategy( NCS_STAY ) && !StaysOutOfPush();
+	m_fPushTick = fDelta;
+	if( !bDuty || !m_bPushDuty )
+	{
+		m_bPushDuty = bDuty;
+		m_fPushIdleSec = 0.f;
+		m_fPushTraceSec = 0.f;
+		m_mapPushTime.clear();
+		return;
+	}
+
+	const bool bKnocked = m_pActor->IsAir() || m_pActor->IsDown() || m_pActor->IsStun() || m_pActor->IsHit();
+	m_fPushIdleSec = bKnocked ? 0.f : ( m_fPushIdleSec + fDelta );
+	m_fPushTraceSec += fDelta;
+	if( m_fPushTraceSec >= 1.f )
+	{
+		std::string strTime;
+		for( std::map<std::string, float>::const_iterator it = m_mapPushTime.begin(); it != m_mapPushTime.end(); ++it )
+		{
+			char szPart[64];
+			sprintf_s( szPart, "%s%s:%.2f", strTime.empty() ? "" : ",", it->first.c_str(), it->second );
+			strTime += szPart;
+		}
+		DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+		const EtVector3 vBot = *m_pActor->GetPosition();
+		char szText[512];
+		sprintf_s( szText, "Sec=%.2f Time=%s Idle=%.1f Skill=%d Action=%s Frame=%.0f Stay=%d Move=%d Atk=%d CantMove=%d CantAct=%d SkillDelay=%.2f Danger=%d Pushing=%d Target=%d Bot=(%.0f,%.0f,%.0f)",
+			m_fPushTraceSec, strTime.empty() ? "-" : strTime.substr( 0, 200 ).c_str(), m_fPushIdleSec, hSkill ? hSkill->GetClassID() : 0,
+			m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-", m_pActor->GetCurFrame(), m_pActor->IsStay() ? 1 : 0, m_pActor->IsMove() ? 1 : 0,
+			m_pActor->IsAttack() ? 1 : 0, m_pActor->GetCantMoveSEReferenceCount(), m_pActor->GetCantActionSEReferenceCount(), m_fSkillDelayTimer,
+			(int)m_LastScan.BossThreat.eKind, m_bPushing ? 1 : 0, m_hTargetActor ? (int)m_hTargetActor->GetUniqueID() : -1, vBot.x, vBot.y, vBot.z );
+		LogStageMechanic( "push", "Trace", szText );
+		m_fPushTraceSec = 0.f;
+		m_mapPushTime.clear();
+	}
+
+	if( m_fPushIdleSec > STUCK_ACTION_SEC && ( m_pActor->IsAttack() || m_pActor->IsProcessSkill() || ( !m_pActor->IsStay() && !m_pActor->IsMove() ) ) )
+	{
+		m_fPushIdleSec = 0.f;
+		FreeStuckAction( "push" );
+	}
+}
+
+void CDnAIBotController::NotePush( const char* szWhat )
+{
+	if( !m_bPushDuty )
+		return;
+	m_mapPushTime[szWhat] += m_fPushTick;
+	if( strcmp( szWhat, "Move" ) == 0 )
+		m_fPushIdleSec = 0.f;
+}
+
+// A charge skill (Fireball) repeats its first action until the key is released
+bool CDnAIBotController::IsHoldingCharge()
+{
+	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+	const int nAction = m_pActor->GetCurrentActionIndex();
+	CDnActionBase::ActionElementStruct* pElem = ( nAction >= 0 ) ? m_pActor->GetElement( nAction ) : NULL;
+	// Channelled skills repeat an action too, but end by time
+	return hSkill && pElem && m_pActor->IsProcessSkill() && !IsActiveWarriorDash() && !hSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) &&
+		pElem->szName == pElem->szNextActionName && pElem->MapSearch.find( STE_Input ) != pElem->MapSearch.end();
+}
+
+// No player holds or releases a key for a bot, so some actions never end by themselves
+void CDnAIBotController::FreeStuckAction( const char* szKind )
+{
+	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+	char szText[256];
+	sprintf_s( szText, "Skill=%d Action=%s Frame=%.0f Attack=%d", hSkill ? hSkill->GetClassID() : 0,
+		m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-", m_pActor->GetCurFrame(), m_pActor->IsAttack() ? 1 : 0 );
+	LogStageMechanic( szKind, "Unstuck", szText );
+	m_pActor->CancelUsingSkill();
+	m_pActor->CmdAction( "Stand", 0, 3.f );
+	SendActionPacket( "Stand", 0, 3.f, false );
+	m_eMoveState = MoveState_Stopped;
+	m_fSkillDelayTimer = 0.f;
+}
+
 // Runs at the end of a scan: makes the monster to be pushed the target, or a pillar the prop to break
 void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 {
@@ -1058,7 +1179,8 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 		return;
 	BotRoomMechanics& Room = *spRoom;
 
-	if( res.bBossInvulnerable )
+	const bool bBossProtected = res.bBossInvulnerable || res.hProtectedBoss;
+	if( bBossProtected )
 	{
 		float fBest = FLT_MAX;
 		for( size_t i = 0; i < Room.vecProps.size(); ++i )
@@ -1075,6 +1197,7 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 			fBest = fDist;
 			res.hBreakableProp = pProp->GetMySmartPtr();
 			m_bMechanicProp = true;
+			res.bHasAnyEnemy = true; // Keeps the weapon drawn
 		}
 	}
 	if( !Room.vecProps.empty() && timeGetTime() - m_dwPillarLog >= 1000 )
@@ -1084,7 +1207,7 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 		CDnWorldBrokenProp* pBroken = m_bMechanicProp ? static_cast<CDnWorldBrokenProp*>( res.hBreakableProp.GetPointer() ) : NULL;
 		char szText[512];
 		sprintf_s( szText, "Prop=%d BossProtected=%d BreakProps=%d Dist=%.0f Radius=%.0f Durability=%d Swings=%d Danger=%d Bot=(%.0f,%.0f,%.0f) Action=%s",
-			pBroken ? (int)pBroken->GetCreateUniqueID() : -1, res.bBossInvulnerable ? 1 : 0, HasCombatStrategy( CS_BREAK_PROPS ) ? 1 : 0,
+			pBroken ? (int)pBroken->GetCreateUniqueID() : -1, bBossProtected ? 1 : 0, HasCombatStrategy( CS_BREAK_PROPS ) ? 1 : 0,
 			pBroken ? FlatDist( vBot, pBroken->GetMatEx()->m_vPosition ) : -1.f, pBroken ? GetPropRadius( res.hBreakableProp ) : 0.f,
 			pBroken ? (int)pBroken->GetDurability() : -1, m_nPillarSwings, res.BossThreat.bBotCurrentlyInDanger ? 1 : 0, vBot.x, vBot.y, vBot.z,
 			m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-" );
@@ -1094,28 +1217,14 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 	if( !Room.bPush )
 		return;
 	const bool bLogNow = timeGetTime() - m_dwPushSkipLog >= 2000;
-	if( m_Role == AIBot::RoleType::Healer )
+	if( StaysOutOfPush() )
 	{
-		int nOthers = 0;
-		CDNGameRoom* pGameRoom = m_pActor->GetGameRoom();
-		for( DWORD i = 0; i < pGameRoom->GetUserCount(); ++i )
+		if( bLogNow )
 		{
-			CDNUserSession* pSess = pGameRoom->GetUserData( i );
-			if( !pSess || !pSess->bIsAIBot() || !pSess->GetActorHandle() || pSess->GetActorHandle()->IsDie() )
-				continue;
-			CDnPlayerActor* pMate = static_cast<CDnPlayerActor*>( pSess->GetActorHandle().GetPointer() );
-			if( AIBot::GetJobRole( (BYTE)pMate->GetJobClassID() ) != AIBot::RoleType::Healer )
-				++nOthers;
+			m_dwPushSkipLog = timeGetTime();
+			LogStageMechanic( "push", "HealerStaysOut", "" );
 		}
-		if( nOthers >= 2 )
-		{
-			if( bLogNow )
-			{
-				m_dwPushSkipLog = timeGetTime();
-				LogStageMechanic( "push", "HealerStaysOut", "" );
-			}
-			return;
-		}
+		return;
 	}
 
 	DNVector(DnActorHandle) vecLive;
@@ -1196,14 +1305,15 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 			const EtVector3 vDir( fDirX * cosf( fRad ) - fDirZ * sinf( fRad ), 0.f, fDirX * sinf( fRad ) + fDirZ * cosf( fRad ) );
 			const EtVector3 vProbe = vMon + vDir * min( PUSH_PROBE, max( fLen, 60.f ) );
 			PathObstacle Obstacle;
-			// Traps do not stop a monster, and the goal can be one
-			bool bBlocked = CheckSegmentObstacle( vMon, vProbe, 40.f, true, m_pActor->GetLocalTime(), Obstacle );
-			if( !bBlocked && res.hPriorityBoss && !res.hPriorityBoss->IsDie() && res.hPriorityBoss != hMonster )
+			// Traps do not stop a monster, and the goal can be one. Raised pillars let projectiles through, a monster not.
+			bool bBlocked = CheckSegmentObstacle( vMon, vProbe, 40.f, false, m_pActor->GetLocalTime(), Obstacle, true );
+			DnActorHandle hBoss = res.hProtectedBoss ? res.hProtectedBoss : res.hPriorityBoss;
+			if( !bBlocked && hBoss && !hBoss->IsDie() && hBoss != hMonster )
 			{
-				const EtVector3 vBoss = *res.hPriorityBoss->GetPosition() - vMon;
+				const EtVector3 vBoss = *hBoss->GetPosition() - vMon;
 				const float fAlong = vBoss.x * vDir.x + vBoss.z * vDir.z;
 				const float fAside = fabsf( vBoss.x * vDir.z - vBoss.z * vDir.x );
-				bBlocked = fAlong > 0.f && fAlong < PUSH_PROBE && fAside < GetActorEffectiveRadius( res.hPriorityBoss.GetPointer() ) + 40.f;
+				bBlocked = fAlong > 0.f && fAlong < PUSH_PROBE && fAside < GetActorEffectiveRadius( hBoss.GetPointer() ) + 40.f;
 			}
 			if( i == 0 || !bBlocked )
 			{
@@ -1280,6 +1390,7 @@ void CDnAIBotController::TryPushAttack()
 	if( !TryBasicComboAttack( fBox, fabsf( vMon.y - vBot.y ) ) )
 		return;
 	m_szPushAttack = "Swing";
+	m_fPushIdleSec = 0.f;
 	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)m_pActor->GetGameRoom()->GetRoomID(), false );
 	if( spRoom )
 		++spRoom->nPushHits;

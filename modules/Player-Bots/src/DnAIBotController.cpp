@@ -1065,24 +1065,38 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 
 	// 0. A player waiting in a stage portal: runs before every early return below, so no animation
 	// or state of this bot can keep the party out of the next stage
+	BeginPushTrace( fDelta );
 	if( ProcessGateGathering( LocalTime, fDelta ) )
+	{
+		NotePush( "Gate" );
 		return;
+	}
 
 	// 0a. The stage wants every party member at a certain place right now
 	if( ProcessStageMechanic( LocalTime, fDelta ) )
+	{
+		NotePush( "StageArea" );
 		return;
+	}
 
 	// 0b. The player waits in a trigger area that needs the whole party
 	if( ProcessAreaGather( fDelta ) )
+	{
+		NotePush( "AreaGather" );
 		return;
+	}
 
 	// 0c. The player stands where the walk mesh does not lead
 	if( ProcessFollowGap( fDelta ) )
+	{
+		NotePush( "FollowGap" );
 		return;
+	}
 
 	// 1. Human-like Air / Knockdown recovery (Aerial Evasion & Wake-Up) runs immediately even while hit!
 	if( m_pActor->IsAir() || m_pActor->IsDown() )
 	{
+		NotePush( m_pActor->IsAir() ? "Air" : "Down" );
 		CancelSprintPassiveIfActive( false );
 		if( m_fRecoveryCooldown <= 0.f && TryHandleHitRecovery() )
 		{
@@ -1095,6 +1109,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 	// 2. If currently stunned or flinching (grounded hitstun), wait out hitstun naturally
 	if( m_pActor->IsStun() || m_pActor->IsHit() )
 	{
+		NotePush( m_pActor->IsStun() ? "Stun" : "Hit" );
 		CancelSprintPassiveIfActive( false );
 		return;
 	}
@@ -1169,7 +1184,10 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 				( botCfg.smartDodgeAllFoes && T.fTimeToImpact <= 0.26f ) ||
 				( m_LastScan.bSelfInCriticalHp && T.fTimeToImpact <= 0.34f ) );
 			if( bLethalUrgent && TryReactToBossThreat() )
+			{
+				NotePush( "Dodge" );
 				return;
+			}
 		}
 		if( !m_bPushing && !HasNonCombatStrategy( Irine::Modules::NCS_PASSIVE ) && m_fComboChainTimer <= 0.f && TrySkillChainFollowUp() )
 		{
@@ -1179,17 +1197,32 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		// Keep aim updated if target moves slightly
 		if( m_hTargetActor && !m_hTargetActor->IsDie() )
 			m_vAimPos = ComputeTargetAimPoint( m_hTargetActor.GetPointer(), true );
+		NotePush( "Skill" );
+		// TrySkillChainFollowUp releases a charge at a target in reach. Without one it would never end.
+		m_fChargeSec = IsHoldingCharge() ? ( m_fChargeSec + fDelta ) : 0.f;
+		if( m_fChargeSec > ( ( m_bPushing || !m_hTargetActor || m_hTargetActor->IsDie() ) ? 0.f : 4.f ) )
+		{
+			m_fChargeSec = 0.f;
+			FreeStuckAction( "charge" );
+		}
 		return;
 	}
+	m_fChargeSec = 0.f;
 
 	if( m_pActor->IsAttack() )
+	{
+		NotePush( "Attack" );
 		return;
+	}
 
 	// 6. Emergency Boss Telegraph & Trap Reaction (Stomp Jump, I-Frame Skill, Directional Tumble Dodge)
 	if( !m_LastScan.bHumanInGate && HasCombatStrategy( Irine::Modules::CS_AVOID_AOE ) )
 	{
 		if( m_LastScan.BossThreat.bBotCurrentlyInDanger && TryReactToBossThreat() )
+		{
+			NotePush( "Dodge" );
 			return;
+		}
 
 		if( m_LastScan.bHasTrapDanger && m_fDodgeCooldown <= 0.f )
 		{
@@ -1197,6 +1230,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 			{
 				m_fDodgeCooldown = 2.4f;
 				m_fSkillDelayTimer = 0.30f;
+				NotePush( "TrapDodge" );
 				return;
 			}
 		}
@@ -1211,6 +1245,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		{
 			if( !PlaceOnTrail( "too-far" ) )
 				PerformLeashTeleport( *m_LastScan.hHumanLeader->GetPosition() );
+			NotePush( "Leash" );
 			return;
 		}
 	}
@@ -1221,7 +1256,10 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		m_fDecisionTimer = 0.08f + m_fReactionJitter;
 		UpdateCombatDecision( LocalTime, fDelta );
 		if( ( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() ) || m_pActor->IsAttack() )
+		{
+			NotePush( "Decision" );
 			return;
+		}
 	}
 
 	// 9. Brief post-combat natural breath before following
@@ -1231,6 +1269,7 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 			SendStopPacket();
 		else
 			CancelSprintPassiveIfActive( false );
+		NotePush( "Pause" );
 		return;
 	}
 
@@ -1413,6 +1452,10 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 	for( size_t i = 0; i < vecActors.size(); ++i )
 	{
 		DnActorHandle hAct = vecActors[i];
+		// A boss the stage protects cannot be hit and is skipped below, but the mechanics have to know it
+		if( hAct && hAct->IsMonsterActor() && !hAct->IsDie() && hAct->IsShow() && hAct->GetTeam() != nMyTeam && hAct->GetActorType() != CDnActor::NoAggroTrap &&
+			static_cast<CDnMonsterActor*>( hAct.GetPointer() )->IsEnableNoDamage() && static_cast<CDnMonsterActor*>( hAct.GetPointer() )->GetGrade() >= CDnMonsterState::Boss )
+			res.hProtectedBoss = hAct;
 		if( !hAct || !IsHittableEnemy( hAct.GetPointer(), m_pActor->GetActorHandle(), nMyTeam, LocalTime ) )
 			continue;
 
@@ -2855,7 +2898,11 @@ void CDnAIBotController::UpdateMovementAndPositioning( float fDelta, bool& bOutW
 
 	// Priority 0a2: Behind a monster that has to be pushed somewhere
 	if( !bHasGoal && MoveToPushStance( fDelta, bOutWantsToMove ) )
+	{
+		NotePush( "Move" );
 		return;
+	}
+	NotePush( bHasGoal ? "OtherGoal" : "NoTarget" );
 
 	// Priority 0a3: A pillar the stage wants destroyed. It can stand far from the boss.
 	if( !bHasGoal && m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) && m_LastScan.hBreakableProp && m_LastScan.hBreakableProp->IsShow() )
@@ -3606,7 +3653,7 @@ bool CDnAIBotController::HasNavMeshConnectivity( const EtVector3& vStart, const 
 	return pStartNav->BuildNavigationPath( tempPath, pStartCell, vS, pEndCell, vE );
 }
 
-bool CDnAIBotController::CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs ) const
+bool CDnAIBotController::CheckSegmentObstacle( const EtVector3& vFrom, const EtVector3& vTo, float fExpandRadius, bool bForProjectileLOS, LOCAL_TIME LocalTime, PathObstacle& outObs, bool bIgnoreTraps ) const
 {
 	outObs = PathObstacle();
 	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
@@ -3648,6 +3695,8 @@ bool CDnAIBotController::CheckSegmentObstacle( const EtVector3& vFrom, const EtV
 
 		if( !bForProjectileLOS && eType == PTE_Trap )
 		{
+			if( bIgnoreTraps )
+				continue;
 			EtVector3 vTrapPos = pProp->GetMatEx()->m_vPosition;
 			if( IsAboveTrap( vFrom.y, vTrapPos.y ) )
 				continue;
@@ -3882,7 +3931,7 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 	const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
 	float fHealThreshold = GetHealThreshold();
 
-	bool bWantBuff = HasNonCombatStrategy( NCS_BUFF ) && ( m_fBuffCheckTimer <= 0.f );
+	bool bWantBuff = HasNonCombatStrategy( NCS_BUFF ) && ( m_fBuffCheckTimer <= 0.f ) && !m_bPushing;
 	bool bNeedHeal = ( m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() &&
 		( m_LastScan.fLowestHpRatio < fHealThreshold || m_LastScan.bSelfInCriticalHp ) );
 	bool bNeedCure = ( m_LastScan.hDebuffedAlly && !m_LastScan.hDebuffedAlly->IsDie() );
@@ -4775,7 +4824,7 @@ bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos, f
 
 	// Only spend a quick low-cooldown offensive skill on boss mechanic crystals/totems;
 	// for sealed barricades use basic attacks to preserve skill cooldowns & mana.
-	if( m_LastScan.bBossInvulnerable )
+	if( m_LastScan.bBossInvulnerable || m_bMechanicProp )
 	{
 		for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 		{
@@ -5084,6 +5133,12 @@ void CDnAIBotController::SendUseSkillPacket( CDnSkill* pSkill )
 	if( !pSkill ) return;
 	if( pSkill->GetClassID() != 18 )
 		CancelSprintPassiveIfActive( false );
+	if( m_bPushDuty )
+	{
+		char szText[64];
+		sprintf_s( szText, "Skill=%d", pSkill->GetClassID() );
+		LogStageMechanic( "push", "Cast", szText );
+	}
 
 	BYTE pBuffer[128];
 	CPacketCompressStream Stream( pBuffer, 128 );
