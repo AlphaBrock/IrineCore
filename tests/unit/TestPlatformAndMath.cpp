@@ -18,6 +18,7 @@
 #include "SundriesFunc.h"
 #include "DNLevelCap.h"
 #include "DNStaffIdentity.h"
+#include "InventorySortUtil.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -679,6 +680,111 @@ int RunUnitTests()
                        h.storage.MonthlyMission[0].bAchieve &&
                        (h.firedEvents.size() == 2 && h.firedEvents[0] == 55 && h.firedEvents[1] == 56);
         check(pass2Ok, "Switch-in-loop mission achieve preserves Daily/Weekly clear events under Release optimization");
+    }
+
+    // 11. Inventory sort permutation race regression (SC_PICKUP / SC_REMOVEITEM mid-sort)
+    {
+        struct MockItem {
+            int id;
+            int slot;
+            int count;
+        };
+        struct MockSlotEntry {
+            BYTE cCurrent;
+            BYTE cNew;
+        };
+
+        // 11a. Stackable SC_PICKUP replaces CDnItem* in-place while CS_SORTINVENTORY is in flight
+        {
+            MockItem itemA = { 101, 2, 1 };
+            MockItem itemB_old = { 202, 5, 3 };
+            MockItem itemB_new = { 202, 5, 4 }; // Replaces itemB_old after SC_PICKUP stacks onto slot 5
+
+            std::map<int, MockItem*> inv;
+            inv[2] = &itemA;
+            inv[5] = &itemB_old;
+
+            MockSlotEntry perm[2] = { { 5, 0 }, { 2, 1 } };
+
+            // Simulate SC_PICKUP arriving before SC_SORTINVENTORY(ERROR_NONE)
+            inv[5] = &itemB_new;
+
+            int resetCalls = 0;
+            bool ok = IrineInventorySort::ApplySortPermutation(
+                inv, perm, 2, 0, 150,
+                [&resetCalls](MockItem*) { ++resetCalls; },
+                [](MockItem* p, int newSlot) { p->slot = newSlot; });
+
+            check(ok && resetCalls == 2 &&
+                  inv.size() == 2 &&
+                  inv[0] == &itemB_new && itemB_new.slot == 0 && itemB_new.count == 4 &&
+                  inv[1] == &itemA && itemA.slot == 1,
+                  "ApplySortPermutation handles in-place SC_PICKUP pointer replacement without UAF or false failure");
+        }
+
+        // 11b. SC_REMOVEITEM frees a slot mid-sort; ApplySortPermutation leaves new slot empty instead of re-inserting freed pointer
+        {
+            MockItem itemA = { 101, 4, 1 };
+            std::map<int, MockItem*> inv;
+            inv[4] = &itemA; // Slot 7 was removed before SC_SORTINVENTORY(ERROR_NONE)
+
+            MockSlotEntry perm[2] = { { 4, 0 }, { 7, 1 } };
+
+            int resetCalls = 0;
+            bool ok = IrineInventorySort::ApplySortPermutation(
+                inv, perm, 2, 0, 150,
+                [&resetCalls](MockItem*) { ++resetCalls; },
+                [](MockItem* p, int newSlot) { p->slot = newSlot; });
+
+            check(ok && resetCalls == 1 &&
+                  inv.size() == 1 &&
+                  inv.count(0) == 1 && inv[0] == &itemA && itemA.slot == 0 &&
+                  inv.count(1) == 0,
+                  "ApplySortPermutation handles mid-sort item deletion without reviving dangling pointers");
+        }
+
+        // 11c. Unmapped live item in sorted partition fails cleanly without mutating inventory or UI
+        {
+            MockItem itemA = { 101, 2, 1 };
+            MockItem itemUnexpected = { 303, 9, 1 };
+            std::map<int, MockItem*> inv;
+            inv[2] = &itemA;
+            inv[9] = &itemUnexpected;
+
+            MockSlotEntry perm[1] = { { 2, 0 } };
+            int resetCalls = 0;
+            int placeCalls = 0;
+            bool ok = IrineInventorySort::ApplySortPermutation(
+                inv, perm, 1, 0, 150,
+                [&resetCalls](MockItem*) { ++resetCalls; },
+                [&placeCalls](MockItem* p, int newSlot) { ++placeCalls; p->slot = newSlot; });
+
+            check(!ok && resetCalls == 0 && placeCalls == 0 &&
+                  inv.size() == 2 && inv[2] == &itemA && inv[9] == &itemUnexpected,
+                  "ApplySortPermutation rejects unmapped live slots without mutating inventory");
+        }
+
+        // 11d. Partition isolation: sorting normal inventory [0, 150) preserves period inventory [150, 180)
+        {
+            MockItem normalItem = { 101, 3, 1 };
+            MockItem periodItem = { 404, 155, 2 };
+            std::map<int, MockItem*> inv;
+            inv[3] = &normalItem;
+            inv[155] = &periodItem;
+
+            MockSlotEntry perm[1] = { { 3, 0 } };
+            int resetCalls = 0;
+            bool ok = IrineInventorySort::ApplySortPermutation(
+                inv, perm, 1, 0, 150,
+                [&resetCalls](MockItem*) { ++resetCalls; },
+                [](MockItem* p, int newSlot) { p->slot = newSlot; });
+
+            check(ok && resetCalls == 1 &&
+                  inv.size() == 2 &&
+                  inv[0] == &normalItem && normalItem.slot == 0 &&
+                  inv[155] == &periodItem && periodItem.slot == 155,
+                  "ApplySortPermutation preserves untouched slots outside the sorted partition");
+        }
     }
 
     return failures;

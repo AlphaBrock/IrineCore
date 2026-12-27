@@ -1085,7 +1085,7 @@ int CDnItemTask::OnRecvItemRemoveItem( CDNUserSession *pSession, CSRemoveItem *p
 			{
 				RemoveInventoryItem( pSession, pPacket->cSlotIndex );
 
-				const TItem *pItemData = pSession->GetItem()->GetEquip( pPacket->cSlotIndex );
+				const TItem *pItemData = pSession->GetItem()->GetInventory( pPacket->cSlotIndex );
 				if( pItemData && pItemData->nItemID > 0 ) {
 					CDnItem *pItem = CreateItem( pItemData );
 					InsertInventoryItem( pSession, pPacket->cSlotIndex, pItem );

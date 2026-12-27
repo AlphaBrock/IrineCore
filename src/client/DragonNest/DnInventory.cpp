@@ -9,6 +9,7 @@
 #include "DnActor.h"
 #include "DnTableDB.h"
 #include "DnPlayerState.h"
+#include "InventorySortUtil.h"
 
 #ifdef _DEBUG
 #define new new(_NORMAL_BLOCK,__FILE__,__LINE__)
@@ -18,6 +19,7 @@ CDnInventory::CDnInventory(void)
 	: m_nUsableSlotCount(0)
 	, m_pInvenDlg(NULL)
 	, m_pItemTask(NULL)
+	, m_nSortCount(0)
 	, m_bSortRequesting(false)
 #if defined(PRE_PERIOD_INVENTORY)
 	, m_bSortPeriod( false )
@@ -40,6 +42,8 @@ void CDnInventory::ClearInventory()
 	}
 
 	m_mapInventory.clear();
+	m_nSortCount = 0;
+	m_bSortRequesting = false;
 }
 
 CDnItem* CDnInventory::GetItem( int nSlotIndex )
@@ -611,41 +615,39 @@ bool CDnInventory::PrepareSort( bool bPeriod )
 #if defined(PRE_PERIOD_INVENTORY)
 	m_bSortPeriod = bPeriod;
 	nSortStartIndex = m_bSortPeriod ? INVENTORYMAX : 0;
-	m_mapNotSortItem.clear();
 #endif	// #if defined(PRE_PERIOD_INVENTORY)
 
-	m_vecSortItem.clear();
+	std::vector<CDnItem*> vecSortItem;
+	vecSortItem.reserve( m_mapInventory.size() );
 
 	// Iterate through maps
 	INVENTORY_MAP_ITER iter = m_mapInventory.begin();
 	INVENTORY_MAP_ITER iterEnd = m_mapInventory.end();
 
-	for( iter; iter != iterEnd; ++iter )
+	for( ; iter != iterEnd; ++iter )
 	{
 #if defined(PRE_PERIOD_INVENTORY)
 		if( ( false == m_bSortPeriod && INVENTORYMAX <= iter->first ) 
 		 || ( true == m_bSortPeriod && INVENTORYMAX > iter->first ) )
 		{
-			m_mapNotSortItem.insert( std::pair<int, CDnItem*>( iter->first, iter->second ) );
 			continue;
 		}
 #endif	// #if defined(PRE_PERIOD_INVENTORY)
 
-		m_vecSortItem.push_back(iter->second);
+		vecSortItem.push_back( iter->second );
 	}
 
 	// If there are no items at all,
-	if( (int)m_vecSortItem.size() == 0 )
+	if( vecSortItem.empty() || (int)vecSortItem.size() > INVENTORYMAX )
 		return false;
 
-	std::sort( m_vecSortItem.begin(), m_vecSortItem.end(), CompareInvenItem );
+	std::sort( vecSortItem.begin(), vecSortItem.end(), CompareInvenItem );
 
 	bool bChanged = false;
-	for( BYTE i = 0; i < (BYTE)m_vecSortItem.size(); ++i )
+	for( int i = 0; i < (int)vecSortItem.size(); ++i )
 	{
-		m_SortSlotInfo[i].cNew = i;
-
-		m_SortSlotInfo[i].cCurrent = m_vecSortItem[i]->GetSlotIndex();
+		m_SortSlotInfo[i].cNew = static_cast<BYTE>( i );
+		m_SortSlotInfo[i].cCurrent = static_cast<BYTE>( vecSortItem[i]->GetSlotIndex() );
 
 		if( m_SortSlotInfo[i].cNew != m_SortSlotInfo[i].cCurrent - nSortStartIndex )
 			bChanged = true;
@@ -655,6 +657,7 @@ bool CDnInventory::PrepareSort( bool bPeriod )
 	if( bChanged == false )
 		return false;
 
+	m_nSortCount = static_cast<int>( vecSortItem.size() );
 	m_bSortRequesting = true;
 	return true;
 }
@@ -668,55 +671,42 @@ bool CDnInventory::Sort( bool bServerSucceed )
 		return false;
 	}
 
-	if( !bServerSucceed )
-	{
-		m_bSortRequesting = false;
-		return false;
-	}
-
-	// Verify whether inventory changed after request
-	for( BYTE i = 0; i < (BYTE)m_vecSortItem.size(); ++i )
-	{
-		int nSlotIndex = m_vecSortItem[i]->GetSlotIndex();
-		if( m_mapInventory.count( nSlotIndex ) != 0 &&  m_mapInventory[ nSlotIndex ] != m_vecSortItem[ i ] )		// Fixed crash caused by NULL being inserted by default when Key is missing.
-		{
-			m_bSortRequesting = false;
-			return false;
-		}
-	}
-
-	// Initialize inventory. Also initialize slots.
-	INVENTORY_MAP_ITER iter = m_mapInventory.begin();
-	for( ; iter != m_mapInventory.end(); ++iter )
-		m_pInvenDlg->ResetSlot( iter->second );
-	m_mapInventory.clear();
-
-	int nSortStartIndex = 0;
-#if defined(PRE_PERIOD_INVENTORY)
-	nSortStartIndex = m_bSortPeriod ? INVENTORYMAX : 0;
-#endif	// #if defined(PRE_PERIOD_INVENTORY)
-
-	// Convert the map according to exchange info
-	for( BYTE i = 0; i < (BYTE)m_vecSortItem.size(); ++i )
-	{
-		m_vecSortItem[i]->SetSlotIndex( nSortStartIndex + i );
-		m_mapInventory[nSortStartIndex + i] = m_vecSortItem[i];
-
-		m_pInvenDlg->SetItem(m_vecSortItem[i]);
-	}
-
-#if defined(PRE_PERIOD_INVENTORY)
-	iter = m_mapNotSortItem.begin();
-	for( ; iter != m_mapNotSortItem.end(); ++iter )
-	{
-		iter->second->SetSlotIndex( iter->first );
-		m_mapInventory[iter->first] = iter->second;
-		m_pInvenDlg->SetItem( iter->second );
-	}
-#endif	// #if defined(PRE_PERIOD_INVENTORY)
-
+	int nSortCount = m_nSortCount;
+	m_nSortCount = 0;
 	m_bSortRequesting = false;
-	return true;
+
+	if( !bServerSucceed )
+		return false;
+
+	int nPartitionBegin = 0;
+	int nPartitionEnd = INVENTORYMAX;
+#if defined(PRE_PERIOD_INVENTORY)
+	if( m_bSortPeriod )
+	{
+		nPartitionBegin = INVENTORYMAX;
+		nPartitionEnd = INVENTORYTOTALMAX;
+	}
+#endif	// #if defined(PRE_PERIOD_INVENTORY)
+
+	CDnInventoryDlg *pInvenDlg = m_pInvenDlg;
+	return IrineInventorySort::ApplySortPermutation(
+		m_mapInventory,
+		m_SortSlotInfo,
+		nSortCount,
+		nPartitionBegin,
+		nPartitionEnd,
+		[pInvenDlg]( CDnItem *pItem ) {
+			if( pInvenDlg && pItem )
+				pInvenDlg->ResetSlot( pItem );
+		},
+		[pInvenDlg]( CDnItem *pItem, int nNewSlot ) {
+			if( pItem )
+			{
+				pItem->SetSlotIndex( nNewSlot );
+				if( pInvenDlg )
+					pInvenDlg->SetItem( pItem );
+			}
+		} );
 }
 
 CDnInventory::INVENTORY_MAP& CDnInventory::GetInventoryItemList()
