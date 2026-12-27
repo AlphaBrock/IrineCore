@@ -20,6 +20,7 @@
 #include "DnWorldProp.h"
 #include "DnWorldBrokenProp.h"
 #include "DnWorldTrapProp.h"
+#include "DNGameDataManager.h"
 #include "DNGameRoom.h"
 #include "DnGameTask.h"
 #include "DNUserSession.h"
@@ -78,6 +79,60 @@ namespace
 		effect.apply = (int)SE.ApplyType;
 		effect.value = (float)atof( SE.szValue.c_str() );	// Stops at the first ';'
 		return Irine::Modules::BotStrategyUtil::ClassifySkillEffect( (int)pSkill->GetTargetType(), effect );
+	}
+
+	// A skill slower than this against a prop is worth less than a basic attack
+	const float MIN_PROP_SKILL_PER_SEC = 100.f;
+
+	// Durability one projectile takes off a prop: its hits are in the action file of its weapon
+	float GetProjectilePropDurability( int nWeaponTableID )
+	{
+		static std::mutex s_Lock;
+		static std::map<int, float> s_mapDurability;
+		if( nWeaponTableID <= 0 )
+			return 0.f;
+		{
+			std::lock_guard<std::mutex> Guard( s_Lock );
+			std::map<int, float>::const_iterator it = s_mapDurability.find( nWeaponTableID );
+			if( it != s_mapDurability.end() )
+				return it->second;
+		}
+
+		float fBest = 0.f;
+		DNTableFileFormat* pSox = GetDNTable( CDnTableDB::TWEAPON );
+		if( pSox && pSox->IsExistItem( nWeaponTableID ) )
+		{
+			std::string szActName;
+#ifdef PRE_FIX_MEMOPT_EXT
+			DNTableFileFormat* pFileSox = GetDNTable( CDnTableDB::TFILE );
+			if( pFileSox && g_pDataManager )
+				g_pDataManager->GetFileNameFromFileEXT( szActName, pSox, nWeaponTableID, "_ActName", pFileSox );
+#else
+			szActName = pSox->GetFieldFromLablePtr( nWeaponTableID, "_ActName" )->GetString();
+#endif
+			CDnActionBase Action;
+			if( !szActName.empty() && Action.LoadAction( CEtResourceMng::GetInstance().GetFullName( szActName ).c_str() ) )
+			{
+				for( DWORD i = 0; i < Action.GetElementCount(); ++i )
+				{
+					CEtActionBase::ActionElementStruct* pElem = Action.GetElement( i );
+					if( !pElem ) continue;
+					std::map<int, std::vector<CEtActionSignal*>>::iterator itHit = pElem->MapSearch.find( STE_Hit );
+					if( itHit == pElem->MapSearch.end() ) continue;
+					float fSum = 0.f;
+					for( size_t h = 0; h < itHit->second.size(); ++h )
+					{
+						HitStruct* pHit = static_cast<HitStruct*>( itHit->second[h]->GetData() );
+						if( pHit )
+							fSum += max( 0.f, pHit->fDurabilityDamageProb );
+					}
+					fBest = max( fBest, fSum );
+				}
+			}
+		}
+		std::lock_guard<std::mutex> Guard( s_Lock );
+		s_mapDurability[nWeaponTableID] = fBest;
+		return fBest;
 	}
 
 	inline bool IsBotActor( DnActorHandle hActor )
@@ -2049,6 +2104,8 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 	float fMaxVert = 130.f;
 	float fDashAccum = 0.f;
 	float fTotalDmgProb = 0.f;
+	float fPropDurability = 0.f;
+	float fActionSec = 0.f;
 
 	const bool bThreatSkill = IsThreatSkill( pSkill );
 
@@ -2068,6 +2125,7 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 
 		float fFPS = m_pActor->CDnActionBase::GetFPS();
 		if( fFPS < 1.f ) fFPS = 60.f;
+		fActionSec += (float)pElem->dwLength / fFPS;
 
 		// 1. Velocity/Dash signals (detect gap-closers & backsteps accurately)
 		float fLocalForwardDash = 0.f;
@@ -2135,6 +2193,7 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 				if( pHit->nStateCondition != 0 )
 					prof.bCanHitDown = true;
 				prof.bHasHitSignal = true;
+				fPropDurability += max( 0.f, pHit->fDurabilityDamageProb );
 
 				float fAniForward = 0.f;
 				if( nLinkAniIdx >= 0 && fLocalForwardDash < 40.f )
@@ -2189,6 +2248,7 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 					prof.fFirstHitSec = (float)itProj->second[i]->GetStartFrame() / fFPS;
 				prof.bHasProjectile = true;
 				fTotalDmgProb += 1.25f;
+				fPropDurability += GetProjectilePropDurability( pProj->nWeaponTableID );
 
 				float fOffZ = ( pProj->vOffset ) ? fabsf( pProj->vOffset->z ) : 0.f;
 				float fProjRange = 0.f;
@@ -2279,6 +2339,8 @@ const CDnAIBotController::SkillProfile& CDnAIBotController::GetOrAnalyzeSkillPro
 	prof.fDashDistance = ClampF( fDashAccum, 0.f, 360.f );
 	prof.fMaxVerticalReach = fMaxVert;
 	prof.fTotalDamageProb = ( fTotalDmgProb > 0.1f ) ? fTotalDmgProb : 1.0f;
+	prof.fPropDurability = fPropDurability;
+	prof.fActionSec = fActionSec;
 
 	// Combine computed engine reaches cleanly
 	float fComputedMax = 0.f;
@@ -3926,7 +3988,8 @@ void CDnAIBotController::UpdateCombatDecision( LOCAL_TIME LocalTime, float fDelt
 	const PlayerBotsConfig& cfg = PlayerBotsModule::GetActiveConfig();
 	float fHealThreshold = GetHealThreshold();
 
-	bool bWantBuff = HasNonCombatStrategy( NCS_BUFF ) && ( m_fBuffCheckTimer <= 0.f ) && !m_bPushing;
+	bool bWantBuff = HasNonCombatStrategy( NCS_BUFF ) && ( m_fBuffCheckTimer <= 0.f ) && !m_bPushing &&
+		!( m_bMechanicProp && HasCombatStrategy( CS_BREAK_PROPS ) ); // A pillar stands for seconds only
 	bool bNeedHeal = ( m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() &&
 		( m_LastScan.fLowestHpRatio < fHealThreshold || m_LastScan.bSelfInCriticalHp ) );
 	bool bNeedCure = ( m_LastScan.hDebuffedAlly && !m_LastScan.hDebuffedAlly->IsDie() );
@@ -4139,6 +4202,14 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 	const BotRotationState Rules = bRules ? GetRotationState() : BotRotationState();
 	bool bChosenByRule = false;
 
+	// Only one aura can be on. A second one turns the first off, so a bot that knows two would switch forever.
+	bool bAuraOn = false;
+	for( DWORD i = 0; i < m_pActor->GetSkillCount() && !bAuraOn; ++i )
+	{
+		DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
+		bAuraOn = hSkill && hSkill->GetDurationType() == CDnSkill::Aura && hSkill->IsAuraOn();
+	}
+
 	for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 	{
 		DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
@@ -4153,7 +4224,7 @@ bool CDnAIBotController::TryCastSupportOrHeal( bool bNeedHeal, bool bNeedCure, b
 		if( eDur == CDnSkill::ActiveToggle || eDur == CDnSkill::TimeToggle ||
 			eDur == CDnSkill::Aura || eDur == CDnSkill::ActiveToggleForSummon )
 		{
-			if( pSkill->IsToggleOn() || pSkill->IsAuraOn() ) continue;
+			if( pSkill->IsToggleOn() || pSkill->IsAuraOn() || ( eDur == CDnSkill::Aura && bAuraOn ) ) continue;
 			if( eDur == CDnSkill::ActiveToggleForSummon && !ActorHasOwnSummonedMonster( m_pActor ) )
 				continue;
 		}
@@ -4817,33 +4888,43 @@ bool CDnAIBotController::TryBreakPropSkillOrAttack( const EtVector3& vPropPos, f
 	m_vAimPos.y += 50.f;
 	FacePosition( vPropPos );
 
-	// Only spend a quick low-cooldown offensive skill on boss mechanic crystals/totems;
-	// for sealed barricades use basic attacks to preserve skill cooldowns & mana.
+	// Only spend skills on boss mechanic crystals/totems; for sealed barricades use basic attacks to
+	// preserve skill cooldowns & mana. A prop loses a fixed durability per hit whatever the damage is,
+	// so the skill that takes off the most per second goes first. Ultimates stay for the boss.
 	if( m_LastScan.bBossInvulnerable || m_bMechanicProp )
 	{
+		std::vector< std::pair<float, CDnSkill*> > vecUsable;
 		for( DWORD i = 0; i < m_pActor->GetSkillCount(); ++i )
 		{
 			DnSkillHandle hSkill = m_pActor->GetSkillFromIndex( i );
 			if( !hSkill ) continue;
 			CDnSkill* pSkill = hSkill.GetPointer();
 			if( !IsOffensiveActiveSkill( pSkill ) ) continue;
-			if( pSkill->bIsExtremitySkill() || pSkill->GetDelayTime() > 11.f ) continue;
+			if( pSkill->bIsExtremitySkill() || ( !m_bMechanicProp && pSkill->GetDelayTime() > 11.f ) ) continue;
 			if( IsThreatSkill( pSkill ) ) continue; // a taunt is wasted on a prop
 			if( pSkill->CanExecute() != CDnSkill::UsingResult::Success ) continue;
 
 			const SkillProfile& prof = GetOrAnalyzeSkillProfile( pSkill );
 			if( !prof.bHasHitSignal && !prof.bHasProjectile ) continue;
+			if( prof.bIsUltimate || prof.bIsStanceChange || prof.bIsBackstep ) continue;
 			if( fDist > GetEffectiveSkillMaxRange( prof ) ) continue;
-
-			if( m_pActor->UseSkill( pSkill->GetClassID(), true ) == CDnSkill::UsingResult::Success )
-			{
-				SendUseSkillPacket( pSkill );
-				m_fSkillDelayTimer = 0.36f;
-				return true;
-			}
-			break;
+			const float fPerSec = prof.fPropDurability / max( 0.5f, prof.fActionSec );
+			if( fPerSec >= MIN_PROP_SKILL_PER_SEC )
+				vecUsable.push_back( std::make_pair( fPerSec, pSkill ) );
+		}
+		std::sort( vecUsable.begin(), vecUsable.end(), []( const std::pair<float, CDnSkill*>& a, const std::pair<float, CDnSkill*>& b ) { return a.first > b.first; } );
+		for( size_t i = 0; i < vecUsable.size(); ++i )
+		{
+			CDnSkill* pSkill = vecUsable[i].second;
+			if( m_pActor->UseSkill( pSkill->GetClassID(), true ) != CDnSkill::UsingResult::Success )
+				continue;
+			SendUseSkillPacket( pSkill );
+			m_nPillarSkill = pSkill->GetClassID();
+			m_fSkillDelayTimer = 0.36f;
+			return true;
 		}
 	}
+	m_nPillarSkill = 0;
 
 	m_pActor->CmdAction( szAction, 0, 3.f );
 	SendActionPacket( szAction, 0, 3.f, false );

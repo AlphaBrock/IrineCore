@@ -286,6 +286,7 @@ void CDnAIBotController::ResetStageMechanic()
 	m_fPushLogTimer = 0.f;
 	m_szPushAttack = "-";
 	m_nPillarSwings = 0;
+	m_nPillarSkill = 0;
 	m_dwPillarLog = 0;
 	m_dwPushSkipLog = 0;
 	m_fMechanicBusySec = 0.f;
@@ -1142,8 +1143,9 @@ void CDnAIBotController::NotePush( const char* szWhat )
 bool CDnAIBotController::IsHoldingCharge()
 {
 	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
-	const int nAction = m_pActor->GetCurrentActionIndex();
-	CDnActionBase::ActionElementStruct* pElem = ( nAction >= 0 ) ? m_pActor->GetElement( nAction ) : NULL;
+	// The queued action counts: at a landing the old one is still set for a moment
+	const char* szAction = m_pActor->GetCurrentAction();
+	CDnActionBase::ActionElementStruct* pElem = ( szAction && szAction[0] ) ? m_pActor->GetElement( szAction ) : NULL;
 	// Channelled skills repeat an action too, but end by time
 	return hSkill && pElem && m_pActor->IsProcessSkill() && !IsActiveWarriorDash() && !hSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI ) &&
 		pElem->szName == pElem->szNextActionName && pElem->MapSearch.find( STE_Input ) != pElem->MapSearch.end();
@@ -1206,10 +1208,10 @@ void CDnAIBotController::ApplyStageMechanicTarget( ArenaScanResult& res )
 		const EtVector3 vBot = *m_pActor->GetPosition();
 		CDnWorldBrokenProp* pBroken = m_bMechanicProp ? static_cast<CDnWorldBrokenProp*>( res.hBreakableProp.GetPointer() ) : NULL;
 		char szText[512];
-		sprintf_s( szText, "Prop=%d BossProtected=%d BreakProps=%d Dist=%.0f Radius=%.0f Durability=%d Swings=%d Danger=%d Bot=(%.0f,%.0f,%.0f) Action=%s",
+		sprintf_s( szText, "Prop=%d BossProtected=%d BreakProps=%d Dist=%.0f Radius=%.0f Durability=%d Swings=%d Skill=%d Danger=%d Bot=(%.0f,%.0f,%.0f) Action=%s",
 			pBroken ? (int)pBroken->GetCreateUniqueID() : -1, bBossProtected ? 1 : 0, HasCombatStrategy( CS_BREAK_PROPS ) ? 1 : 0,
 			pBroken ? FlatDist( vBot, pBroken->GetMatEx()->m_vPosition ) : -1.f, pBroken ? GetPropRadius( res.hBreakableProp ) : 0.f,
-			pBroken ? (int)pBroken->GetDurability() : -1, m_nPillarSwings, res.BossThreat.bBotCurrentlyInDanger ? 1 : 0, vBot.x, vBot.y, vBot.z,
+			pBroken ? (int)pBroken->GetDurability() : -1, m_nPillarSwings, m_nPillarSkill, res.BossThreat.bBotCurrentlyInDanger ? 1 : 0, vBot.x, vBot.y, vBot.z,
 			m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-" );
 		LogStageMechanic( "pillar", "Bot", szText );
 	}

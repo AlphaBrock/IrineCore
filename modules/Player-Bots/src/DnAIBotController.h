@@ -147,6 +147,8 @@ private:
 		float fMaxVerticalReach;
 		float fDashDistance;
 		float fTotalDamageProb;
+		float fPropDurability;	// What all hits of the skill together take off the durability of a prop
+		float fActionSec;
 		float fFirstHitSec;
 		bool bCanHitDown;
 		bool bHasHitSignal;
@@ -171,6 +173,8 @@ private:
 			, fMaxVerticalReach( 140.f )
 			, fDashDistance( 0.f )
 			, fTotalDamageProb( 1.0f )
+			, fPropDurability( 0.f )
+			, fActionSec( 0.f )
 			, fFirstHitSec( 0.40f )
 			, bCanHitDown( false )
 			, bHasHitSignal( false )
@@ -566,6 +570,7 @@ private:
 	const char* m_szPushAttack; // What came of the last attempts, for the log
 	const char* m_szBuffReason;
 	int m_nPillarSwings;
+	int m_nPillarSkill; // Last skill used on a prop, 0 = basic attack
 	DWORD m_dwPillarLog;
 	DWORD m_dwPushSkipLog;
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
