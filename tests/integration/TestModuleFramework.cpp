@@ -1089,9 +1089,12 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 frees = frees && !BotStageUtil::IsStuckBusy(busy);
                 busy.busySec = 26.f;
                 frees = frees && BotStageUtil::IsStuckBusy(busy);
+                busy.stance = true;
+                frees = frees && !BotStageUtil::IsStuckBusy(busy);
+                busy.stance = false;
                 busy.controlled = true;
                 frees = frees && !BotStageUtil::IsStuckBusy(busy);
-                check(frees, "Bot stage: an action that never ends is cut off, a long skill or a stance is not");
+                check(frees, "Bot stage: an action that never ends is cut off, a long skill or a stance in use is not");
 
                 bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
                 move.etaSec = 1.f;

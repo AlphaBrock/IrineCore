@@ -95,7 +95,8 @@ struct BotBusyContext
     float actionSec  = 0.f;   // In the same action, without leaving the place
     float busySec    = 0.f;   // In any action, without a break or leaving the place
     bool  selfLoop   = false; // The action follows itself: only an input, a landing or a timer ends it
-    bool  timed      = false; // Channelled skill or stance with a timer of its own
+    bool  timed      = false; // Channelled skill with a timer of its own
+    bool  stance     = false; // Siege Stance and the like: many attacks from one place
     bool  fighting   = false;
     bool  controlled = false; // A state effect holds the bot
 };

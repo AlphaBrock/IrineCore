@@ -233,10 +233,10 @@ bool IsStuckBusy(const BotBusyContext& ctx) noexcept
         return false;
     if (ctx.selfLoop && !ctx.timed && !ctx.fighting && ctx.actionSec > 3.f)
         return true;
-    // The longest skill action of a player lasts 7.5 s
+    // No skill action of any class lasts longer than 9 s, and a stance attacks more often than that
     if (!ctx.timed && ctx.actionSec > 10.f)
         return true;
-    return ctx.busySec > 25.f;
+    return ctx.busySec > 25.f && !(ctx.stance && ctx.fighting);
 }
 
 BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept

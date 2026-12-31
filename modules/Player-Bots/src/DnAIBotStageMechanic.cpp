@@ -1268,6 +1268,7 @@ void CDnAIBotController::RecoverStuckBusy( float fDelta )
 	ctx.busySec = m_fBusySec;
 	ctx.selfLoop = pElem && pElem->szName == pElem->szNextActionName;
 	ctx.timed = hSkill && hSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI );
+	ctx.stance = hSkill && hSkill->GetDurationType() == CDnSkill::StanceChange;
 	ctx.fighting = m_LastScan.bHasAnyEnemy;
 	ctx.controlled = m_pActor->GetCantActionSEReferenceCount() > 0 || m_pActor->GetCantMoveSEReferenceCount() > 0;
 	const bool bStuck = BotStageUtil::IsStuckBusy( ctx );
