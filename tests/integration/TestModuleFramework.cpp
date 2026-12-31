@@ -1076,6 +1076,23 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
 
                 BotStageMoveContext move;
                 move.etaSec = 5.f;
+                BotBusyContext busy;
+                busy.actionSec = busy.busySec = 9.f;
+                bool frees = !BotStageUtil::IsStuckBusy(busy); // A long skill may finish
+                busy.selfLoop = true;
+                frees = frees && BotStageUtil::IsStuckBusy(busy);
+                busy.fighting = true;
+                frees = frees && !BotStageUtil::IsStuckBusy(busy);
+                busy.actionSec = busy.busySec = 11.f;
+                frees = frees && BotStageUtil::IsStuckBusy(busy);
+                busy.timed = true;
+                frees = frees && !BotStageUtil::IsStuckBusy(busy);
+                busy.busySec = 26.f;
+                frees = frees && BotStageUtil::IsStuckBusy(busy);
+                busy.controlled = true;
+                frees = frees && !BotStageUtil::IsStuckBusy(busy);
+                check(frees, "Bot stage: an action that never ends is cut off, a long skill or a stance is not");
+
                 bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
                 move.etaSec = 1.f;
                 moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_PLACE;

@@ -89,6 +89,17 @@ struct BotPushStance
     bool  around = false; // On the wrong side: this is a stop on the way around the monster
 };
 
+// A bot that is in the middle of something decides nothing until that ends
+struct BotBusyContext
+{
+    float actionSec  = 0.f;   // In the same action, without leaving the place
+    float busySec    = 0.f;   // In any action, without a break or leaving the place
+    bool  selfLoop   = false; // The action follows itself: only an input, a landing or a timer ends it
+    bool  timed      = false; // Channelled skill or stance with a timer of its own
+    bool  fighting   = false;
+    bool  controlled = false; // A state effect holds the bot
+};
+
 namespace BotStageUtil
 {
     BotStageScript ClassifyScript(const char* scriptPath) noexcept;
@@ -103,6 +114,8 @@ namespace BotStageUtil
     std::vector<int> AssignPlatforms(const std::vector<BotStagePlatform>& platforms, const std::vector<BotStageMember>& members);
 
     BotStageMove DecideMove(const BotStageMoveContext& ctx) noexcept;
+    // True if nothing will end what the bot is doing, so that it would stand there for good
+    bool IsStuckBusy(const BotBusyContext& ctx) noexcept;
 
     // dirX/dirZ: unit vector the monster should move along. sideDeg spreads several bots on the arc behind it.
     BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept;

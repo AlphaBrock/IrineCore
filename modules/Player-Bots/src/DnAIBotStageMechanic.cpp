@@ -292,6 +292,12 @@ void CDnAIBotController::ResetStageMechanic()
 	m_fNoActionSec = 0.f;
 	m_strLastAction.clear();
 	m_dwLostActionLog = 0;
+	m_fBusySec = 0.f;
+	m_fBusyActionSec = 0.f;
+	m_fBusyFrame = 0.f;
+	m_fBusyLogTimer = 0.f;
+	m_vBusyPos = EtVector3( 0.f, 0.f, 0.f );
+	m_strBusyAction.clear();
 	m_dwPushSkipLog = 0;
 	m_fMechanicBusySec = 0.f;
 	m_bPushDuty = false;
@@ -1199,6 +1205,96 @@ void CDnAIBotController::RecoverLostAction( float fDelta )
 	m_pActor->CmdAction( "Stand", 0, 3.f );
 	SendActionPacket( "Stand", 0, 3.f, false );
 	m_eMoveState = MoveState_Stopped;
+}
+
+std::string CDnAIBotController::DescribeAction()
+{
+	const char* szAction = m_pActor->GetCurrentAction();
+	CDnActionBase::ActionElementStruct* pElem = ( szAction && szAction[0] ) ? m_pActor->GetElement( szAction ) : NULL;
+	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	const EtVector3* pVelocity = m_pActor->GetVelocity();
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	std::string strState;
+	if( m_pActor->IsStay() ) strState += "Stay,";
+	if( m_pActor->IsMove() ) strState += "Move,";
+	if( m_pActor->IsAttack() ) strState += "Attack,";
+	if( m_pActor->IsHit() ) strState += "Hit,";
+	if( m_pActor->IsAir() ) strState += "Air,";
+	if( m_pActor->IsDown() ) strState += "Down,";
+	if( m_pActor->IsStun() ) strState += "Stun,";
+	if( m_pActor->IsProcessSkill() ) strState += "Skill,";
+	char szText[320];
+	sprintf_s( szText, "Action=%s Next=%s Frame=%.0f Skill=%d State=%s VelY=%.2f Above=%.0f CantAct=%d CantMove=%d",
+		szAction && szAction[0] ? szAction : "-", pElem && !pElem->szNextActionName.empty() ? pElem->szNextActionName.c_str() : "-",
+		m_pActor->GetCurFrame(), hSkill ? hSkill->GetClassID() : 0, strState.empty() ? "-" : strState.c_str(), pVelocity ? pVelocity->y : 0.f,
+		pWorld ? vBot.y - pWorld->GetHeightWithProp( vBot ) : 0.f, m_pActor->GetCantActionSEReferenceCount(), m_pActor->GetCantMoveSEReferenceCount() );
+	return szText;
+}
+
+// Some actions end only by an input, a landing or a hit. If that never comes the bot is busy for good: it
+// neither fights nor walks, and is only carried along when the player gets too far away.
+void CDnAIBotController::RecoverStuckBusy( float fDelta )
+{
+	const char* szCurrent = m_pActor->GetCurrentAction();
+	const std::string strAction = szCurrent ? szCurrent : "";
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	const bool bBusy = m_pActor->IsAir() || m_pActor->IsDown() || m_pActor->IsStun() || m_pActor->IsHit() || m_pActor->IsAttack() ||
+		( m_pActor->IsProcessSkill() && !IsActiveWarriorDash() );
+	if( !bBusy || m_pActor->IsDie() || FlatDist( vBot, m_vBusyPos ) > 60.f )
+	{
+		m_fBusySec = 0.f;
+		m_fBusyActionSec = 0.f;
+		m_fBusyLogTimer = 0.f;
+		m_fBusyFrame = m_pActor->GetCurFrame();
+		m_vBusyPos = vBot;
+		m_strBusyAction = strAction;
+		return;
+	}
+	if( strAction != m_strBusyAction )
+	{
+		m_fBusyActionSec = 0.f;
+		m_fBusyFrame = m_pActor->GetCurFrame();
+		m_strBusyAction = strAction;
+	}
+	m_fBusySec += fDelta;
+	m_fBusyActionSec += fDelta;
+	m_fBusyLogTimer -= fDelta;
+
+	CDnActionBase::ActionElementStruct* pElem = strAction.empty() ? NULL : m_pActor->GetElement( strAction.c_str() );
+	DnSkillHandle hSkill = m_pActor->GetProcessSkill();
+	Irine::Modules::BotBusyContext ctx;
+	ctx.actionSec = m_fBusyActionSec;
+	ctx.busySec = m_fBusySec;
+	ctx.selfLoop = pElem && pElem->szName == pElem->szNextActionName;
+	ctx.timed = hSkill && hSkill->GetProcessor( IDnSkillProcessor::PARTIAL_PLAY_ANI );
+	ctx.fighting = m_LastScan.bHasAnyEnemy;
+	ctx.controlled = m_pActor->GetCantActionSEReferenceCount() > 0 || m_pActor->GetCantMoveSEReferenceCount() > 0;
+	const bool bStuck = BotStageUtil::IsStuckBusy( ctx );
+	if( !bStuck && !( ctx.controlled && m_fBusySec > 10.f ) )
+		return;
+
+	if( m_fBusyLogTimer <= 0.f )
+	{
+		m_fBusyLogTimer = 5.f;
+		char szText[512];
+		sprintf_s( szText, "ActionSec=%.1f BusySec=%.1f FirstFrame=%.0f Loop=%d Timed=%d Fight=%d Bot=(%.0f,%.0f,%.0f) %s",
+			m_fBusyActionSec, m_fBusySec, m_fBusyFrame, ctx.selfLoop ? 1 : 0, ctx.timed ? 1 : 0, ctx.fighting ? 1 : 0, vBot.x, vBot.y, vBot.z, DescribeAction().c_str() );
+		LogStageMechanic( "busy", bStuck ? "Stuck" : "Held", szText );
+	}
+	if( !bStuck )
+		return;
+
+	FreeStuckAction( "busy" );
+	// Without any speed the server never checks for the ground
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	if( pWorld && vBot.y - pWorld->GetHeightWithProp( vBot ) > 5.f && m_pActor->GetVelocity() && m_pActor->GetVelocity()->y == 0.f )
+	{
+		m_pActor->SetVelocityY( -3.f );
+		m_pActor->SetResistanceY( -18.f );
+	}
+	m_fBusySec = 0.f;
+	m_fBusyActionSec = 0.f;
 }
 
 // A pillar stands for seconds only: following a player who was thrown or walked away from it has to wait

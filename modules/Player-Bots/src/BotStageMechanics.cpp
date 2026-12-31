@@ -227,6 +227,18 @@ BotStageMove DecideMove(const BotStageMoveContext& ctx) noexcept
     return ctx.linked ? STAGE_MOVE_WALK : STAGE_MOVE_WAIT;
 }
 
+bool IsStuckBusy(const BotBusyContext& ctx) noexcept
+{
+    if (ctx.controlled)
+        return false;
+    if (ctx.selfLoop && !ctx.timed && !ctx.fighting && ctx.actionSec > 3.f)
+        return true;
+    // The longest skill action of a player lasts 7.5 s
+    if (!ctx.timed && ctx.actionSec > 10.f)
+        return true;
+    return ctx.busySec > 25.f;
+}
+
 BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept
 {
     const float kDegToRad = 3.14159265f / 180.f;

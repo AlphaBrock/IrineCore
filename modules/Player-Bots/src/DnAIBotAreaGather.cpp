@@ -163,11 +163,11 @@ void CDnAIBotController::LogAreaGather( const char* szStep, CEtWorldEventArea* p
 	const EtVector3 vBot = *m_pActor->GetPosition();
 	CDnGameTask* pTask = m_pActor->GetGameRoom()->GetGameTask();
 	g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
-		L"[AIBot] AreaGather Bot=%s Map=%d Area=%d Size=%.0fx%.0f Step=%S Inside=%d Sec=%.1f Linked=%d Placed=%d Fired=%d Bot=(%.0f,%.0f,%.0f) Player=(%.0f,%.0f,%.0f) Spot=(%.0f,%.0f,%.0f)\n",
+		L"[AIBot] AreaGather Bot=%s Map=%d Area=%d Size=%.0fx%.0f Step=%S Inside=%d Sec=%.1f Linked=%d Placed=%d Fired=%d Bot=(%.0f,%.0f,%.0f) Player=(%.0f,%.0f,%.0f) Spot=(%.0f,%.0f,%.0f) %S\n",
 		m_pActor->GetName(), pTask ? pTask->GetMapTableID() : 0, pArea->GetCreateUniqueID(),
 		pArea->GetOBB()->Extent[0] * 2.f, pArea->GetOBB()->Extent[2] * 2.f, szStep, m_bGatherInside ? 1 : 0, m_fGatherOutsideSec,
 		m_bGatherLinked ? 1 : 0, m_nGatherPlaced, m_bGatherFired ? 1 : 0,
-		vBot.x, vBot.y, vBot.z, vPlayer.x, vPlayer.y, vPlayer.z, m_vGatherSpot.x, m_vGatherSpot.y, m_vGatherSpot.z );
+		vBot.x, vBot.y, vBot.z, vPlayer.x, vPlayer.y, vPlayer.z, m_vGatherSpot.x, m_vGatherSpot.y, m_vGatherSpot.z, DescribeAction().c_str() );
 }
 
 // Solid floor on the player's level, outside traps, and not behind a door or a wall: an area can lie

@@ -250,10 +250,10 @@ void CDnAIBotController::LogFollow( const char* szStep, const char* szReason, co
 	const EtVector3 vPlayer = *pLeader->GetPosition();
 	CDnGameTask* pTask = m_pActor->GetGameRoom()->GetGameTask();
 	g_Log.Log( LogType::_NORMAL, pSess->GetWorldSetID(), pSess->GetAccountDBID(), pSess->GetCharacterDBID(), pSess->GetSessionID(),
-		L"[AIBot] FollowBlocked Bot=%s Map=%d Step=%S Reason=%S Sec=%.1f Bot=(%.0f,%.0f,%.0f) Player=(%.0f,%.0f,%.0f) Floor=%.0f Spot=(%.0f,%.0f,%.0f) Trail=%d Trap=%d Fight=%d\n",
+		L"[AIBot] FollowBlocked Bot=%s Map=%d Step=%S Reason=%S Sec=%.1f Bot=(%.0f,%.0f,%.0f) Player=(%.0f,%.0f,%.0f) Floor=%.0f Spot=(%.0f,%.0f,%.0f) Trail=%d Trap=%d Fight=%d %S\n",
 		m_pActor->GetName(), pTask ? pTask->GetMapTableID() : 0, szStep, szReason, m_FollowCtx.blockedSec,
 		vBot.x, vBot.y, vBot.z, vPlayer.x, vPlayer.y, vPlayer.z, pWorld->GetHeightWithProp( vPlayer ),
-		vSpot.x, vSpot.y, vSpot.z, (int)m_vecTrail.size(), m_FollowCtx.inTrap ? 1 : 0, m_FollowCtx.fighting ? 1 : 0 );
+		vSpot.x, vSpot.y, vSpot.z, (int)m_vecTrail.size(), m_FollowCtx.inTrap ? 1 : 0, m_FollowCtx.fighting ? 1 : 0, DescribeAction().c_str() );
 }
 
 void CDnAIBotController::UpdatePlayerTrail( float fDelta )

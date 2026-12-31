@@ -578,6 +578,12 @@ private:
 	float m_fNoActionSec; // Since the last action ended without a next one
 	std::string m_strLastAction;
 	DWORD m_dwLostActionLog;
+	float m_fBusySec; // In the middle of something at the same place
+	float m_fBusyActionSec;
+	float m_fBusyFrame; // When the action began
+	float m_fBusyLogTimer;
+	EtVector3 m_vBusyPos;
+	std::string m_strBusyAction;
 	DWORD m_dwPushSkipLog;
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
 	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
@@ -761,6 +767,8 @@ private:
 	void NotePush( const char* szWhat );
 	void FreeStuckAction( const char* szKind );
 	void RecoverLostAction( float fDelta );
+	void RecoverStuckBusy( float fDelta );
+	std::string DescribeAction();
 	bool StaysAtPillar();
 	bool IsHoldingCharge();
 	static bool IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* pActor );

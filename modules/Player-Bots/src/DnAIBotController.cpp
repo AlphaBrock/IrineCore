@@ -1127,6 +1127,8 @@ void CDnAIBotController::Process( LOCAL_TIME LocalTime, float fDelta )
 		return;
 	}
 
+	// Before every early return below: whatever holds the bot, it must not hold it for good
+	RecoverStuckBusy( fDelta );
 	UpdatePlayerTrail( fDelta );
 
 	// 0. A player waiting in a stage portal: runs before every early return below, so no animation
