@@ -19,6 +19,7 @@
 #include "DNLevelCap.h"
 #include "DNStaffIdentity.h"
 #include "InventorySortUtil.h"
+#include "AddStateOnHitParser.h"
 #include <boost/format.hpp>
 #include <cmath>
 #include <cstdio>
@@ -785,6 +786,43 @@ int RunUnitTests()
                   inv[155] == &periodItem && periodItem.slot == 155,
                   "ApplySortPermutation preserves untouched slots outside the sorted partition");
         }
+    }
+
+    // 12. State effect 178 (Holy Shield, skill 3501) value parsing
+    {
+        const int blowEnd = 315;
+        IrineAddStateOnHit::Info info;
+
+        bool ok = IrineAddStateOnHit::Parse("[-1;-1;0;0;100;0;0;0][140/0.40]", blowEnd, info);
+        check(ok && std::fabs(info.fRate - 1.0f) < 1e-6f && info.nBlowIndex == 140 &&
+              info.nDurationTime == 0 && info.nMaxTriggerCount == 0 && info.strParam == "0.40",
+              "AddStateOnHit parses the 8-field PvE Holy Shield value");
+
+        ok = IrineAddStateOnHit::Parse("[-1;-1;0;0;100;0;10;0][140/0.60]", blowEnd, info);
+        check(ok && info.nBlowIndex == 140 && info.nMaxTriggerCount == 10 && info.strParam == "0.60",
+              "AddStateOnHit parses the 8-field PvP Holy Shield value with its trigger limit");
+
+        ok = IrineAddStateOnHit::Parse("[0.5;58;3000][0.1]", blowEnd, info);
+        check(ok && std::fabs(info.fRate - 0.5f) < 1e-6f && info.nBlowIndex == 58 &&
+              info.nDurationTime == 3000 && info.nMaxTriggerCount == 0 && info.strParam == "0.1",
+              "AddStateOnHit still parses the 3-field value");
+
+        const char* invalidValues[] = {
+            NULL, "", "0", "[0.5;58;3000]", "[1;2][3]", "[1;2;3;4][140/0.40]",
+            "[-1;-1;0;0;100;0;0;0][0.40]", "[-1;-1;0;0;100;0;0;0][0/0.40]",
+            "[-1;-1;0;0;100;0;0;0][315/0.40]", "[1;-5;0][1]", "[1;1702065440;0][1]"
+        };
+        bool allRejected = true;
+        for (size_t i = 0; i < sizeof(invalidValues) / sizeof(invalidValues[0]); ++i)
+        {
+            info.fRate = 1.0f;
+            info.nBlowIndex = 140;
+            if (IrineAddStateOnHit::Parse(invalidValues[i], blowEnd, info) ||
+                info.fRate != 0.0f || info.nBlowIndex != 0 || info.nDurationTime != 0 ||
+                info.nMaxTriggerCount != 0 || !info.strParam.empty())
+                allRejected = false;
+        }
+        check(allRejected, "AddStateOnHit rejects unreadable values and leaves no state effect set");
     }
 
     return failures;
