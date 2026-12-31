@@ -1104,10 +1104,11 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 spawns[0].dead = { 28 };
                 spawns[0].alive = { 1150, 1149 };
                 spawns[1].alive = { 1150, 1149 };
+                spawns[1].group = { 0, 1 };
                 spawns[1].reborn = { 28, 1149 };
                 spawns[2].dead = { 28, 1150, 1149 }; // The way out opens
                 const std::vector<BotReviveRule> revive = BotStageUtil::FindReviveRules(spawns);
-                bool order = revive.size() == 1 && revive[0].boss == 28 && revive[0].helpers.size() == 2 &&
+                bool order = revive.size() == 1 && revive[0].boss == 28 && revive[0].helpers.size() == 2 && revive[0].group[0] == 0 && revive[0].group[1] == 1 &&
                              revive[0].refreshed.size() == 1 && revive[0].refreshed[0] == 1149;
                 spawns.erase(spawns.begin()); // Nothing waits for its death: a normal wave
                 order = order && BotStageUtil::FindReviveRules(spawns).empty();
@@ -1117,9 +1118,17 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 groups[2].area = 1151; groups[2].alive = 2; groups[2].hp = 300;
                 order = order && BotStageUtil::PickHelperGroup(groups, -1) == 1151 &&
                         BotStageUtil::PickHelperGroup(groups, 1150) == 1150;
-                groups[0].alive = 0;
+                groups[0].alive = 0; // All of them are needed: one empty group is enough
                 order = order && BotStageUtil::PickHelperGroup(groups, 1150) == -1;
-                check(order, "Bot stage: one helper group dies before a boss that would come back");
+                groups[0].group = 0; // Any of them is enough: every group has to die
+                groups[1].group = 1;
+                groups[2].group = 2;
+                order = order && BotStageUtil::PickHelperGroup(groups, -1) == 1151;
+                groups[2].alive = 0;
+                order = order && BotStageUtil::PickHelperGroup(groups, 1151) == 1150;
+                groups[1].alive = 0;
+                order = order && BotStageUtil::PickHelperGroup(groups, 1150) == -1;
+                check(order, "Bot stage: helpers die before a boss that would come back");
 
                 bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
                 move.etaSec = 1.f;

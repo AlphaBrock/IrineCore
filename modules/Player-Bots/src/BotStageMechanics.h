@@ -109,14 +109,17 @@ struct BotSpawnTrigger
 {
     std::vector<int> dead;   // Condition: nobody of the area lives
     std::vector<int> alive;  // Condition: somebody of the area lives
+    std::vector<int> group;  // Per entry of alive: -1 = always needed, else the "or" group it belongs to
     std::vector<int> reborn; // Action: spawns the area again
 };
 
-// A monster that comes back after its death as long as every helper group has a living member
+// A monster that comes back after its death while its helper groups live. One "or" group whose entries all
+// live is enough for that, together with every entry that is always needed (group -1).
 struct BotReviveRule
 {
     int              boss = -1;
     std::vector<int> helpers;
+    std::vector<int> group; // Per helper, see BotSpawnTrigger
     std::vector<int> refreshed; // Helper groups that come back together with it
 };
 
@@ -124,6 +127,7 @@ struct BotHelperGroup
 {
     int     area      = -1;
     int     alive     = 0;
+    int     group     = -1; // See BotReviveRule
     int64_t hp        = 0;
     bool    refreshed = false;
 };
@@ -146,7 +150,7 @@ namespace BotStageUtil
     bool IsStuckBusy(const BotBusyContext& ctx) noexcept;
 
     std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& triggers);
-    // Helper group to kill first, -1 = the monster does not come back any more. One empty group is enough.
+    // Helper group to kill first, -1 = the monster does not come back any more
     int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noexcept;
 
     // dirX/dirZ: unit vector the monster should move along. sideDeg spreads several bots on the arc behind it.

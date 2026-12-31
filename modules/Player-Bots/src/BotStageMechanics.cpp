@@ -271,6 +271,7 @@ std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& t
                     if (!HasArea(triggers[d].alive, spawn.alive[h]))
                         continue;
                     rule.helpers.push_back(spawn.alive[h]);
+                    rule.group.push_back(h < spawn.group.size() ? spawn.group[h] : -1);
                     if (HasArea(spawn.reborn, spawn.alive[h]))
                         rule.refreshed.push_back(spawn.alive[h]);
                 }
@@ -284,14 +285,40 @@ std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& t
     return rules;
 }
 
+static bool IsOrGroupAlive(const std::vector<BotHelperGroup>& groups, int id) noexcept
+{
+    for (size_t i = 0; i < groups.size(); ++i)
+    {
+        if (groups[i].group == id && groups[i].alive <= 0)
+            return false;
+    }
+    return true;
+}
+
 int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noexcept
 {
+    bool anyOr = false;
+    bool orHolds = false;
+    for (size_t i = 0; i < groups.size(); ++i)
+    {
+        if (groups[i].group < 0)
+        {
+            if (groups[i].alive <= 0)
+                return -1;
+            continue;
+        }
+        anyOr = true;
+        orHolds = orHolds || IsOrGroupAlive(groups, groups[i].group);
+    }
+    if (anyOr && !orHolds)
+        return -1;
+
     const BotHelperGroup* best = nullptr;
     for (size_t i = 0; i < groups.size(); ++i)
     {
         const BotHelperGroup& group = groups[i];
-        if (group.alive <= 0)
-            return -1;
+        if (group.group >= 0 && !IsOrGroupAlive(groups, group.group))
+            continue;
         if (!best || group.refreshed != best->refreshed)
         {
             if (!best || !group.refreshed)

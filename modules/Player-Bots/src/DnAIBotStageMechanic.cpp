@@ -38,8 +38,8 @@
 //    Nest, Green Dragon Nest and the expedition room built from the former).
 //  - Buff: every living member stands in one area for a buff (Green Dragon Nest). Before its last boss
 //    a sealed pillar has to be broken within 20 seconds.
-//  - Revive: a boss comes back a few seconds after its death as long as each of its helper groups has a
-//    living member (the bishops of Green Dragon Nest). One group is killed first.
+//  - Revive: a boss comes back a few seconds after its death while helpers around it live (the bishops of
+//    Green Dragon Nest). The helpers are killed first, and bots do not finish the boss before that.
 //
 // Nothing is keyed on map or area IDs: the loaded stage triggers name the areas, and their variables
 // tell what is running. Triggers that have fired are deleted, so only IDs and names are kept.
@@ -64,6 +64,7 @@ namespace
 	// Bots only have to move the monster, so their hits hardly hurt it
 	const float PUSH_DAMAGE_SCALE = 0.02f;
 	const float PUSH_MIN_HP = 0.03f;
+	const float REVIVE_MIN_HP = 0.15f; // Bots hardly hurt a boss below this while it would come back
 
 	const char* MoveName( BotStageMove eMove )
 	{
@@ -456,7 +457,11 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 				{
 					int nArea = -1;
 					if( GetParam( pCondition, 0, CEtTrigger::EventArea, nArea ) )
+					{
 						( eScript == STAGE_SCRIPT_ALL_DEAD ? Spawn.dead : Spawn.alive ).push_back( nArea );
+						if( eScript == STAGE_SCRIPT_NOT_ALL_DEAD )
+							Spawn.group.push_back( pCondition->GetOperatorType() == CEtTriggerElement::Or ? pCondition->GetOperatorIndex() : -1 );
+					}
 				}
 				else if( eScript == STAGE_SCRIPT_ONE_PER_AREA )
 				{
@@ -682,6 +687,7 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 		{
 			BotHelperGroup Group;
 			Group.area = Rule.helpers[h];
+			Group.group = Rule.group[h];
 			Group.refreshed = std::find( Rule.refreshed.begin(), Rule.refreshed.end(), Group.area ) != Rule.refreshed.end();
 			DNVector(DnActorHandle) vecLive;
 			pTask->GetBirthAreaLiveActors( Group.area, vecLive );
@@ -1171,6 +1177,19 @@ bool CDnAIBotController::IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* p
 			return true;
 	}
 	return false;
+}
+
+// Skills with a wide area hit the boss together with its helpers
+bool CDnAIBotController::SparesRevivingBoss( CDNGameRoom* pGameRoom, CDnActor* pActor )
+{
+	if( !pGameRoom || !pActor || !PlayerBotsModule::GetActiveConfig().stageMechanics )
+		return false;
+	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)pGameRoom->GetRoomID(), false );
+	if( !spRoom || spRoom->vecReviveUIDs.empty() || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
+		return false;
+	if( std::find( spRoom->vecReviveUIDs.begin(), spRoom->vecReviveUIDs.end(), pActor->GetUniqueID() ) == spRoom->vecReviveUIDs.end() )
+		return false;
+	return pActor->GetMaxHP() > 0 && (float)pActor->GetHP() / (float)pActor->GetMaxHP() < REVIVE_MIN_HP;
 }
 
 // Killing a boss that comes back again and again gets the party nowhere. Tanks may hold it meanwhile.

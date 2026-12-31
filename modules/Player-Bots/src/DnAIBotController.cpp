@@ -905,7 +905,7 @@ float CDnAIBotController::GetOutgoingDamageScale( CDnActor* pHitter, CDnActor* p
 	// PvP rooms have their own bot damage percent
 	if( pRoom && pRoom->bIsPvPRoom() )
 		return 1.f;
-	if( IsStagePushMonster( pRoom, pTarget ) )
+	if( IsStagePushMonster( pRoom, pTarget ) || SparesRevivingBoss( pRoom, pTarget ) )
 		return GetStagePushDamageScale();
 	CDnGameTask* pGameTask = pRoom ? pRoom->GetGameTask() : NULL;
 	const int nDifficulty = pGameTask ? (int)pGameTask->GetStageDifficulty() : -1;
