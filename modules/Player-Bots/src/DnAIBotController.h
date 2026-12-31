@@ -773,6 +773,7 @@ private:
 	bool IsHoldingCharge();
 	static bool IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* pActor );
 	static float GetStagePushDamageScale();
+	int ScoreReviveOrder( CDnMonsterActor* pMon );
 	std::string DescribeStageMembers( const BotRoomMechanics& Room, const std::vector<int>& vecAreas );
 	void LogStageMechanic( const char* szKind, const char* szStep, const std::string& strDetail );
 

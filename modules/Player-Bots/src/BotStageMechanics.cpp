@@ -38,6 +38,11 @@ bool IsCheckedVariable(const std::vector<BotStageCheck>& checks, int id) noexcep
 
 namespace BotStageUtil {
 
+static bool HasArea(const std::vector<int>& areas, int id) noexcept
+{
+    return std::find(areas.begin(), areas.end(), id) != areas.end();
+}
+
 BotStageScript ClassifyScript(const char* scriptPath) noexcept
 {
     if (!scriptPath)
@@ -60,10 +65,13 @@ BotStageScript ClassifyScript(const char* scriptPath) noexcept
     if (!std::strcmp(name, "monsterisinsidearea.lua"))                return STAGE_SCRIPT_MONSTER_INSIDE;
     if (!std::strcmp(name, "isprobdestroy.lua"))                      return STAGE_SCRIPT_PROP_DESTROYED;
     if (!std::strcmp(name, "setmosternodamage.lua"))                  return STAGE_SCRIPT_NO_DAMAGE;
+    if (!std::strcmp(name, "alldiemonsterarea.lua"))                  return STAGE_SCRIPT_ALL_DEAD;
+    if (!std::strcmp(name, "notalldiemonsterarea.lua"))               return STAGE_SCRIPT_NOT_ALL_DEAD;
+    if (!std::strcmp(name, "rebirthmonster.lua"))                     return STAGE_SCRIPT_REBIRTH;
     if (std::strstr(name, "partycountinarea"))                        return STAGE_SCRIPT_ONE_PER_AREA;
 
     static const char* const kProgress[] = {
-        "warp", "gate", "rebirthmonster", "generation", "playcutscene", "destroyallmonster", "stageclear", "arrowby",
+        "warp", "gate", "generation", "playcutscene", "destroyallmonster", "stageclear", "arrowby",
     };
     for (size_t i = 0; i < sizeof(kProgress) / sizeof(kProgress[0]); ++i)
     {
@@ -237,6 +245,62 @@ bool IsStuckBusy(const BotBusyContext& ctx) noexcept
     if (!ctx.timed && ctx.actionSec > 10.f)
         return true;
     return ctx.busySec > 25.f && !(ctx.stance && ctx.fighting);
+}
+
+std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& triggers)
+{
+    // One trigger notices the death, another one spawns the monster again a few seconds later
+    std::vector<BotReviveRule> rules;
+    for (size_t t = 0; t < triggers.size(); ++t)
+    {
+        const BotSpawnTrigger& spawn = triggers[t];
+        for (size_t r = 0; r < spawn.reborn.size(); ++r)
+        {
+            const int boss = spawn.reborn[r];
+            bool known = HasArea(spawn.alive, boss);
+            for (size_t k = 0; k < rules.size() && !known; ++k)
+                known = rules[k].boss == boss;
+            for (size_t d = 0; d < triggers.size() && !known; ++d)
+            {
+                if (!HasArea(triggers[d].dead, boss))
+                    continue;
+                BotReviveRule rule;
+                rule.boss = boss;
+                for (size_t h = 0; h < spawn.alive.size(); ++h)
+                {
+                    if (!HasArea(triggers[d].alive, spawn.alive[h]))
+                        continue;
+                    rule.helpers.push_back(spawn.alive[h]);
+                    if (HasArea(spawn.reborn, spawn.alive[h]))
+                        rule.refreshed.push_back(spawn.alive[h]);
+                }
+                if (rule.helpers.empty())
+                    continue;
+                rules.push_back(rule);
+                known = true;
+            }
+        }
+    }
+    return rules;
+}
+
+int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noexcept
+{
+    const BotHelperGroup* best = nullptr;
+    for (size_t i = 0; i < groups.size(); ++i)
+    {
+        const BotHelperGroup& group = groups[i];
+        if (group.alive <= 0)
+            return -1;
+        if (!best || group.refreshed != best->refreshed)
+        {
+            if (!best || !group.refreshed)
+                best = &group;
+        }
+        else if (best->area != current && (group.area == current || group.hp < best->hp))
+            best = &group;
+    }
+    return best ? best->area : -1;
 }
 
 BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept

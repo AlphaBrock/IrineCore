@@ -1000,6 +1000,9 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                       BotStageUtil::ClassifyScript("MonsterIsInsideArea.lua") == STAGE_SCRIPT_MONSTER_INSIDE &&
                       BotStageUtil::ClassifyScript("AllPlayerIsInsideAreaWithoutGhost.lua") == STAGE_SCRIPT_WHOLE_PARTY &&
                       BotStageUtil::ClassifyScript("X/PlayCutScene.lua") == STAGE_SCRIPT_PROGRESS &&
+                      BotStageUtil::ClassifyScript("Condition/AllDieMonsterArea.lua") == STAGE_SCRIPT_ALL_DEAD &&
+                      BotStageUtil::ClassifyScript("Condition/NotAllDieMonsterArea.lua") == STAGE_SCRIPT_NOT_ALL_DEAD &&
+                      BotStageUtil::ClassifyScript("Action/RebirthMonster.lua") == STAGE_SCRIPT_REBIRTH &&
                       BotStageUtil::ClassifyScript("Warp/Other.lua") == STAGE_SCRIPT_OTHER &&
                       BotStageUtil::ClassifyScript(nullptr) == STAGE_SCRIPT_OTHER,
                       "Bot stage: trigger scripts are recognized by file name, not by folder");
@@ -1095,6 +1098,28 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 busy.controlled = true;
                 frees = frees && !BotStageUtil::IsStuckBusy(busy);
                 check(frees, "Bot stage: an action that never ends is cut off, a long skill or a stance in use is not");
+
+                // Green Dragon Nest: bishop 28 comes back with group 1149 while 1150 and 1149 live
+                std::vector<BotSpawnTrigger> spawns(3);
+                spawns[0].dead = { 28 };
+                spawns[0].alive = { 1150, 1149 };
+                spawns[1].alive = { 1150, 1149 };
+                spawns[1].reborn = { 28, 1149 };
+                spawns[2].dead = { 28, 1150, 1149 }; // The way out opens
+                const std::vector<BotReviveRule> revive = BotStageUtil::FindReviveRules(spawns);
+                bool order = revive.size() == 1 && revive[0].boss == 28 && revive[0].helpers.size() == 2 &&
+                             revive[0].refreshed.size() == 1 && revive[0].refreshed[0] == 1149;
+                spawns.erase(spawns.begin()); // Nothing waits for its death: a normal wave
+                order = order && BotStageUtil::FindReviveRules(spawns).empty();
+                std::vector<BotHelperGroup> groups(3);
+                groups[0].area = 1149; groups[0].alive = 1; groups[0].hp = 10; groups[0].refreshed = true;
+                groups[1].area = 1150; groups[1].alive = 3; groups[1].hp = 500;
+                groups[2].area = 1151; groups[2].alive = 2; groups[2].hp = 300;
+                order = order && BotStageUtil::PickHelperGroup(groups, -1) == 1151 &&
+                        BotStageUtil::PickHelperGroup(groups, 1150) == 1150;
+                groups[0].alive = 0;
+                order = order && BotStageUtil::PickHelperGroup(groups, 1150) == -1;
+                check(order, "Bot stage: one helper group dies before a boss that would come back");
 
                 bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
                 move.etaSec = 1.f;

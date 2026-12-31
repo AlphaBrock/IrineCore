@@ -22,6 +22,9 @@ enum BotStageScript : int
     STAGE_SCRIPT_MONSTER_INSIDE, // MonsterIsInsideArea( spawn area, area )
     STAGE_SCRIPT_PROP_DESTROYED,
     STAGE_SCRIPT_NO_DAMAGE,      // SetMosterNodamage( spawn area, on )
+    STAGE_SCRIPT_ALL_DEAD,       // AllDieMonsterArea( spawn area )
+    STAGE_SCRIPT_NOT_ALL_DEAD,   // NotAllDieMonsterArea( spawn area )
+    STAGE_SCRIPT_REBIRTH,        // RebirthMonster( spawn area )
     STAGE_SCRIPT_PROGRESS,       // Warps, gates, spawns, cut scenes: the stage goes on, no help in a fight
 };
 
@@ -101,6 +104,30 @@ struct BotBusyContext
     bool  controlled = false; // A state effect holds the bot
 };
 
+// Spawn areas named by one trigger
+struct BotSpawnTrigger
+{
+    std::vector<int> dead;   // Condition: nobody of the area lives
+    std::vector<int> alive;  // Condition: somebody of the area lives
+    std::vector<int> reborn; // Action: spawns the area again
+};
+
+// A monster that comes back after its death as long as every helper group has a living member
+struct BotReviveRule
+{
+    int              boss = -1;
+    std::vector<int> helpers;
+    std::vector<int> refreshed; // Helper groups that come back together with it
+};
+
+struct BotHelperGroup
+{
+    int     area      = -1;
+    int     alive     = 0;
+    int64_t hp        = 0;
+    bool    refreshed = false;
+};
+
 namespace BotStageUtil
 {
     BotStageScript ClassifyScript(const char* scriptPath) noexcept;
@@ -117,6 +144,10 @@ namespace BotStageUtil
     BotStageMove DecideMove(const BotStageMoveContext& ctx) noexcept;
     // True if nothing will end what the bot is doing, so that it would stand there for good
     bool IsStuckBusy(const BotBusyContext& ctx) noexcept;
+
+    std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& triggers);
+    // Helper group to kill first, -1 = the monster does not come back any more. One empty group is enough.
+    int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noexcept;
 
     // dirX/dirZ: unit vector the monster should move along. sideDeg spreads several bots on the arc behind it.
     BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept;

@@ -1580,6 +1580,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 
 		int nScore = ScoreEnemyPriority( pMon, m_Role, fDistSq, pLeaderPtr, m_eEncounterMode, m_uCombatStrategies, res.hHumanTarget, m_pActor );
 		nScore += ScoreTeamwork( Team, pMon );
+		nScore += ScoreReviveOrder( pMon );
 		if( !bNavReachable )
 			nScore -= 1400;
 		else if( bBlockedByObj && !bBlockedByBreakable )

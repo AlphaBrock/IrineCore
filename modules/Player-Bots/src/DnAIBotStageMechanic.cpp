@@ -17,6 +17,7 @@
 #include "EtTriggerElement.h"
 #include "EtWorldSector.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cfloat>
 #include <cmath>
@@ -37,6 +38,8 @@
 //    Nest, Green Dragon Nest and the expedition room built from the former).
 //  - Buff: every living member stands in one area for a buff (Green Dragon Nest). Before its last boss
 //    a sealed pillar has to be broken within 20 seconds.
+//  - Revive: a boss comes back a few seconds after its death as long as each of its helper groups has a
+//    living member (the bishops of Green Dragon Nest). One group is killed first.
 //
 // Nothing is keyed on map or area IDs: the loaded stage triggers name the areas, and their variables
 // tell what is running. Triggers that have fired are deleted, so only IDs and names are kept.
@@ -126,6 +129,12 @@ struct BotRoomMechanics
 	std::vector<int> vecProps; // Props that have to be destroyed now
 	std::string strProps;
 
+	std::set<int> setReviveBosses; // Spawn areas seen with a boss in them
+	std::map<int, int> mapHelperGroup;
+	std::vector<DWORD> vecReviveUIDs; // Bosses that would come back now
+	std::vector<DWORD> vecHelperUIDs; // Helpers to kill first
+	std::string strRevive;
+
 	BotRoomMechanics() : dwLastUse( 0 ) { Reset( -1 ); }
 
 	void Reset( int nMap )
@@ -157,6 +166,11 @@ struct BotRoomMechanics
 		bBuffArmed = bBuffLate = false;
 		vecProps.clear();
 		strProps.clear();
+		setReviveBosses.clear();
+		mapHelperGroup.clear();
+		vecReviveUIDs.clear();
+		vecHelperUIDs.clear();
+		strRevive.clear();
 	}
 };
 
@@ -400,6 +414,7 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 	std::vector<int> vecPlatformAreas;
 	std::vector<BuffChoice> vecBuffs;
 	std::vector<int> vecProps;
+	std::vector<BotSpawnTrigger> vecSpawns;
 	Room.vecBuffAll.clear();
 
 	for( DWORD s = 0; s < pGrid->GetActiveSectorCount(); ++s )
@@ -425,6 +440,7 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 			F.pObject = pObject;
 			F.eKind = STAGE_SCRIPT_OTHER;
 			F.nTarget = -1;
+			BotSpawnTrigger Spawn;
 			for( DWORD c = 0; c < pObject->GetConditionCount(); ++c )
 			{
 				CEtTriggerElement* pCondition = pObject->GetConditionFromIndex( c );
@@ -435,6 +451,12 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 					if( GetParam( pCondition, 0, CEtTrigger::Value, Check.id ) && GetParam( pCondition, 1, CEtTrigger::Integer, Check.value ) &&
 						GetParam( pCondition, 2, CEtTrigger::Operator, Check.op ) )
 						F.vecChecks.push_back( Check );
+				}
+				else if( eScript == STAGE_SCRIPT_ALL_DEAD || eScript == STAGE_SCRIPT_NOT_ALL_DEAD )
+				{
+					int nArea = -1;
+					if( GetParam( pCondition, 0, CEtTrigger::EventArea, nArea ) )
+						( eScript == STAGE_SCRIPT_ALL_DEAD ? Spawn.dead : Spawn.alive ).push_back( nArea );
 				}
 				else if( eScript == STAGE_SCRIPT_ONE_PER_AREA )
 				{
@@ -473,6 +495,17 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 						F.eKind = eScript;
 				}
 			}
+			if( !Spawn.alive.empty() )
+			{
+				for( DWORD a = 0; a < pObject->GetActionCount(); ++a )
+				{
+					CEtTriggerElement* pAction = pObject->GetActionFromIndex( a );
+					int nArea = -1;
+					if( GetScript( pAction ) == STAGE_SCRIPT_REBIRTH && GetParam( pAction, 0, CEtTrigger::EventArea, nArea ) )
+						Spawn.reborn.push_back( nArea );
+				}
+				vecSpawns.push_back( Spawn );
+			}
 			if( F.eKind == STAGE_SCRIPT_OTHER || F.vecChecks.empty() )
 				continue;
 
@@ -481,7 +514,10 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 				// An exit or the start of the next fight, see DnAIBotAreaGather.cpp
 				bool bProgress = false;
 				for( DWORD a = 0; a < pObject->GetActionCount() && !bProgress; ++a )
-					bProgress = GetScript( pObject->GetActionFromIndex( a ) ) == STAGE_SCRIPT_PROGRESS;
+				{
+					const BotStageScript eAction = GetScript( pObject->GetActionFromIndex( a ) );
+					bProgress = eAction == STAGE_SCRIPT_PROGRESS || eAction == STAGE_SCRIPT_REBIRTH;
+				}
 				if( bProgress )
 					continue;
 			}
@@ -591,13 +627,15 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 		vecProps.clear();
 
 	char szText[512];
-	const bool bAny = nPushRules + nPlatformRules + nBuffRules > 0;
+	const std::vector<BotReviveRule> vecRevive = BotStageUtil::FindReviveRules( vecSpawns );
+	const bool bAny = nPushRules + nPlatformRules + nBuffRules + (int)vecRevive.size() > 0;
 	if( !Room.bIntro || bAny != Room.bAny )
 	{
 		// Only triggers with a condition on a variable are counted, and fired ones are gone
 		if( !Room.bIntro || bAny )
 		{
-			sprintf_s( szText, "Sectors=%d PushRules=%d PlatformRules=%d BuffRules=%d PropRules=%d", (int)Room.dwSectors, nPushRules, nPlatformRules, nBuffRules, nPropRules );
+			sprintf_s( szText, "Sectors=%d PushRules=%d PlatformRules=%d BuffRules=%d PropRules=%d ReviveRules=%d", (int)Room.dwSectors, nPushRules, nPlatformRules, nBuffRules, nPropRules,
+				(int)vecRevive.size() );
 			LogStageMechanic( "stage", "Scan", szText );
 		}
 		Room.bIntro = true;
@@ -616,6 +654,75 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 	{
 		Room.strVars = strVars;
 		LogStageMechanic( "stage", "Vars", "Values:" + strVars );
+	}
+
+	// ---- Bosses that come back ----
+	Room.vecReviveUIDs.clear();
+	Room.vecHelperUIDs.clear();
+	std::string strRevive, strReviveInfo;
+	for( size_t r = 0; r < vecRevive.size(); ++r )
+	{
+		const BotReviveRule& Rule = vecRevive[r];
+		DNVector(DnActorHandle) vecBoss;
+		pTask->GetBirthAreaLiveActors( Rule.boss, vecBoss );
+		for( size_t i = 0; i < vecBoss.size(); ++i )
+		{
+			if( vecBoss[i] && vecBoss[i]->IsMonsterActor() && static_cast<CDnMonsterActor*>( vecBoss[i].GetPointer() )->GetGrade() >= CDnMonsterState::Boss )
+				Room.setReviveBosses.insert( Rule.boss );
+		}
+		// Ordinary monsters that keep coming while a boss lives look the same the other way round
+		if( Room.setReviveBosses.find( Rule.boss ) == Room.setReviveBosses.end() )
+			continue;
+
+		std::vector<BotHelperGroup> vecGroups;
+		std::map<int, std::vector<DWORD> > mapUIDs;
+		std::string strGroups;
+		bool bBossHelper = false;
+		for( size_t h = 0; h < Rule.helpers.size(); ++h )
+		{
+			BotHelperGroup Group;
+			Group.area = Rule.helpers[h];
+			Group.refreshed = std::find( Rule.refreshed.begin(), Rule.refreshed.end(), Group.area ) != Rule.refreshed.end();
+			DNVector(DnActorHandle) vecLive;
+			pTask->GetBirthAreaLiveActors( Group.area, vecLive );
+			for( size_t i = 0; i < vecLive.size(); ++i )
+			{
+				if( !vecLive[i] || !vecLive[i]->IsMonsterActor() || vecLive[i]->IsDie() )
+					continue;
+				bBossHelper = bBossHelper || static_cast<CDnMonsterActor*>( vecLive[i].GetPointer() )->GetGrade() >= CDnMonsterState::Boss;
+				++Group.alive;
+				Group.hp += vecLive[i]->GetHP();
+				mapUIDs[Group.area].push_back( vecLive[i]->GetUniqueID() );
+			}
+			sprintf_s( szText, " %d=%d/%lld%s", Group.area, Group.alive, (long long)Group.hp, Group.refreshed ? "(returns)" : "" );
+			strGroups += szText;
+			vecGroups.push_back( Group );
+		}
+		if( bBossHelper )
+			continue;
+
+		std::map<int, int>::const_iterator itOld = Room.mapHelperGroup.find( Rule.boss );
+		const int nGroup = BotStageUtil::PickHelperGroup( vecGroups, itOld != Room.mapHelperGroup.end() ? itOld->second : -1 );
+		Room.mapHelperGroup[Rule.boss] = nGroup;
+		if( nGroup >= 0 )
+		{
+			for( size_t i = 0; i < vecBoss.size(); ++i )
+			{
+				if( vecBoss[i] )
+					Room.vecReviveUIDs.push_back( vecBoss[i]->GetUniqueID() );
+			}
+			Room.vecHelperUIDs.insert( Room.vecHelperUIDs.end(), mapUIDs[nGroup].begin(), mapUIDs[nGroup].end() );
+		}
+		sprintf_s( szText, " %d:%d:%d", Rule.boss, vecBoss.empty() ? 0 : 1, nGroup );
+		strRevive += szText;
+		sprintf_s( szText, " [Boss=%d Alive=%d KillFirst=%d Groups:", Rule.boss, vecBoss.empty() ? 0 : 1, nGroup );
+		strReviveInfo += szText + strGroups + "]";
+	}
+	if( strRevive != Room.strRevive )
+	{
+		// Alive going from 0 to 1 is a boss that came back
+		Room.strRevive = strRevive;
+		LogStageMechanic( "revive", "State", strReviveInfo );
 	}
 
 	// ---- Push ----
@@ -1064,6 +1171,26 @@ bool CDnAIBotController::IsStagePushMonster( CDNGameRoom* pGameRoom, CDnActor* p
 			return true;
 	}
 	return false;
+}
+
+// Killing a boss that comes back again and again gets the party nowhere. Tanks may hold it meanwhile.
+int CDnAIBotController::ScoreReviveOrder( CDnMonsterActor* pMon )
+{
+	const int HELPER_BONUS = 500;
+	const int BOSS_PENALTY = -1500;
+	CDNGameRoom* pGameRoom = m_pActor->GetGameRoom();
+	if( !pGameRoom || !pMon || !PlayerBotsModule::GetActiveConfig().stageMechanics )
+		return 0;
+	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)pGameRoom->GetRoomID(), false );
+	if( !spRoom || spRoom->vecHelperUIDs.empty() || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
+		return 0;
+	const DWORD dwUID = pMon->GetUniqueID();
+	if( std::find( spRoom->vecHelperUIDs.begin(), spRoom->vecHelperUIDs.end(), dwUID ) != spRoom->vecHelperUIDs.end() )
+		return HELPER_BONUS;
+	// The "attack" command of a player goes first
+	if( m_Role == AIBot::RoleType::Tank || HasCombatStrategy( CS_TANK ) || ( m_hForcedAssistTarget && m_hForcedAssistTarget->GetUniqueID() == dwUID ) )
+		return 0;
+	return std::find( spRoom->vecReviveUIDs.begin(), spRoom->vecReviveUIDs.end(), dwUID ) != spRoom->vecReviveUIDs.end() ? BOSS_PENALTY : 0;
 }
 
 float CDnAIBotController::GetStagePushDamageScale()
