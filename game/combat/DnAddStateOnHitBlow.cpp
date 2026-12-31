@@ -10,7 +10,7 @@
 #endif
 #endif // #if !defined( USE_BOOST_MEMPOOL )
 
-CDnAddStateOnHitBlow::CDnAddStateOnHitBlow( DnActorHandle hActor, const char* szValue ) : CDnBlow( hActor )
+CDnAddStateOnHitBlow::CDnAddStateOnHitBlow( DnActorHandle hActor, const char* szValue ) : CDnBlow( hActor ), m_nTriggerCount( 0 )
 {
 	m_StateBlow.emBlowIndex = STATE_BLOW::BLOW_178;
 	SetValue( szValue );
@@ -52,39 +52,26 @@ void CDnAddStateOnHitBlow::OnEnd( LOCAL_TIME LocalTime, float fDelta )
 
 }
 
+void CDnAddStateOnHitBlow::OnDuplicate( const STATE_BLOW& StateBlowInfo )
+{
+	CDnBlow::OnDuplicate( StateBlowInfo );
+
+	// Casting the skill again renews the effect, so the trigger limit starts over too.
+	m_nTriggerCount = 0;
+}
+
 void CDnAddStateOnHitBlow::SetInfo(const char* szValue)
 {
-	std::string str = szValue;//"[Probability;DestStateIndex;StateEffectDuration][StateEffectSettingValue]";
-	std::vector<std::string> tokens;
-	std::string delimiters = "[]";
-
-	//1. Category
-	TokenizeA(str, tokens, delimiters);
-
-	if (tokens.size() != 2)
+	if( false == IrineAddStateOnHit::Parse( szValue, STATE_BLOW::BLOW_MAX, m_Info ) )
 	{
-		OutputDebug("%s :: %s --> State effect info check needed!!!\n", __FUNCTION__, szValue);
+#ifdef _GAMESERVER
+		g_Log.Log( LogType::_ERROR, L"[CDnAddStateOnHitBlow::SetInfo] Invalid state effect 178 value:%S\n", szValue ? szValue : "" );
+#else
+		OutputDebug( "%s :: %s --> State effect info check needed!!!\n", __FUNCTION__, szValue ? szValue : "" );
+#endif
 	}
-	else
-	{
-		//2. Basic info
-		std::string defaultInfo = tokens[0];
-		std::vector<std::string> infoTokens;
-		delimiters = ";";
 
-		TokenizeA(defaultInfo, infoTokens, delimiters);
-		if (3 == infoTokens.size())
-		{
-			m_fRate = m_fValue = (float)atof(infoTokens[0].c_str());
-			m_nDestStateBlowIndex = atoi(infoTokens[1].c_str());
-			m_nStateDurationTime = atoi(infoTokens[2].c_str());
-		}
-		else
-			OutputDebug("%s :: %s --> State effect info check needed!!!\n", __FUNCTION__, szValue);
-
-		//3. State effect config value
-		m_strStateAttribute = tokens[1];
-	}
+	m_fValue = m_Info.fRate;
 }
 
 
@@ -92,13 +79,19 @@ void CDnAddStateOnHitBlow::SetInfo(const char* szValue)
 bool CDnAddStateOnHitBlow::CalcProb()
 {
 	bool bExecuteable = false;
-	bExecuteable = rand() % 10000 <= (m_fRate * 10000.0f);
+	bExecuteable = rand() % 10000 <= (m_Info.fRate * 10000.0f);
 	return bExecuteable;
 }
 
 float CDnAddStateOnHitBlow::OnCalcDamage( float fOriginalDamage, CDnDamageBase::SHitParam& HitParam )
 {
 	if( fOriginalDamage == 0.f )
+		return 0.0f;
+
+	if( STATE_BLOW::BLOW_NONE == m_Info.nBlowIndex )
+		return 0.0f;
+
+	if( 0 < m_Info.nMaxTriggerCount && m_Info.nMaxTriggerCount <= m_nTriggerCount )
 		return 0.0f;
 
 	if (false == m_bCalcProb)
@@ -109,7 +102,9 @@ float CDnAddStateOnHitBlow::OnCalcDamage( float fOriginalDamage, CDnDamageBase::
 
 	if (m_bOnDamaged)
 	{
-		m_hActor->CmdAddStateEffect(&m_ParentSkillInfo, (STATE_BLOW::emBLOW_INDEX)m_nDestStateBlowIndex, m_nStateDurationTime, m_strStateAttribute.c_str());
+		int nBlowID = m_hActor->CmdAddStateEffect( &m_ParentSkillInfo, (STATE_BLOW::emBLOW_INDEX)m_Info.nBlowIndex, m_Info.nDurationTime, m_Info.strParam.c_str() );
+		if( -1 != nBlowID )
+			++m_nTriggerCount;
 	}
 
 	return 0.0f;

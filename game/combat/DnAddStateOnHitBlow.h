@@ -1,17 +1,15 @@
 #pragma once
 #include "DnBlow.h"
 #include "DnActorStatIntervalManipulator.h"
+#include "AddStateOnHitParser.h"
 
 
 class CDnAddStateOnHitBlow : public CDnBlow, public TBoostMemoryPool< CDnAddStateOnHitBlow >
 {
 private:
-	float m_fRate;				//Probability value
-	int m_nStateDurationTime;	//Duration of state effect to be added
-	int m_nDestStateBlowIndex;	//State effect index to add when condition is met
+	IrineAddStateOnHit::Info m_Info;	//State effect to add when hit
+	int m_nTriggerCount;				//How often it was added so far
 
-	std::string m_strStateAttribute;
-	
 	void SetInfo(const char* szValue);
 public:
 	CDnAddStateOnHitBlow( DnActorHandle hActor, const char* szValue );
@@ -20,6 +18,7 @@ public:
 	void OnBegin( LOCAL_TIME LocalTime, float fDelta );
 	void Process( LOCAL_TIME LocalTime, float fDelta );
 	void OnEnd( LOCAL_TIME LocalTime, float fDelta );
+	virtual void OnDuplicate( const STATE_BLOW& StateBlowInfo );
 
 #ifdef _GAMESERVER
 	virtual float OnCalcDamage( float fOriginalDamage, CDnDamageBase::SHitParam& HitParam );
