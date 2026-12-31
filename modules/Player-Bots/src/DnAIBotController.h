@@ -585,6 +585,7 @@ private:
 	EtVector3 m_vBusyPos;
 	std::string m_strBusyAction;
 	DWORD m_dwPushSkipLog;
+	DWORD m_dwSwitchClick; // Last click on a stage switch
 	float m_fMechanicBusySec; // Same animation while the bot should walk to its area
 	bool m_bPushDuty; // This bot has to help with a push, also while something keeps it from scanning
 	float m_fPushTick;
@@ -758,6 +759,13 @@ private:
 	int PickStageBuffArea( BotRoomMechanics& Room, float& fOutEta );
 	int FindStageBuffArea( BotRoomMechanics& Room, float& fOutEta, const char*& szOutReason );
 	void HoldStageArea( int nArea, bool bAlone, float fEta, LOCAL_TIME LocalTime, float fDelta );
+	void BeginStageSpot( int nKey, const EtVector3& vSpot );
+	void HoldStageSpot( const char* szKind, bool bInside, bool bHard, bool bHeals, float fEta, LOCAL_TIME LocalTime, float fDelta );
+	void AssignStageSwitches( BotRoomMechanics& Room );
+	bool ProcessStageSwitch( BotRoomMechanics& Room, LOCAL_TIME LocalTime, float fDelta );
+	void RefreshStageShelter( BotRoomMechanics& Room );
+	bool ProcessStageShelter( BotRoomMechanics& Room, LOCAL_TIME LocalTime, float fDelta );
+	bool IsStageHeldMonster( CDnMonsterActor* pMon );
 	void ApplyStageMechanicTarget( ArenaScanResult& res );
 	Irine::Modules::BotPushStance GetPushStance();
 	bool MoveToPushStance( float fDelta, bool& bOutWantsToMove );

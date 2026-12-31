@@ -25,6 +25,9 @@ enum BotStageScript : int
     STAGE_SCRIPT_ALL_DEAD,       // AllDieMonsterArea( spawn area )
     STAGE_SCRIPT_NOT_ALL_DEAD,   // NotAllDieMonsterArea( spawn area )
     STAGE_SCRIPT_REBIRTH,        // RebirthMonster( spawn area )
+    STAGE_SCRIPT_PROP_CLICKED,   // LastAimProp( prop )
+    STAGE_SCRIPT_VALUE_ADD,      // DefineValueAddInteger( variable, value )
+    STAGE_SCRIPT_END_COUNTDOWN,  // EndCountDown(): something was done in time
     STAGE_SCRIPT_PROGRESS,       // Warps, gates, spawns, cut scenes: the stage goes on, no help in a fight
 };
 
@@ -60,6 +63,7 @@ struct BotStageMember
     float    z      = 0.f;
     int      inside = -1; // Platform this member stands on
     int      claim  = -1; // Platform this bot was sent to before
+    int      rank   = 0;  // Higher ones are sent away from the fight last
 };
 
 struct BotStageMoveContext
@@ -132,6 +136,60 @@ struct BotHelperGroup
     bool    refreshed = false;
 };
 
+// The parts of a trigger that matter for switches and for monsters that have to die together
+struct BotRuleTrigger
+{
+    std::vector<BotStageCheck> checks;
+    std::vector<BotStageStep>  sets;     // Assignments of its actions
+    std::vector<int>           adds;     // Variables its actions add to
+    std::vector<int>           dead;     // Condition: nobody of the spawn area lives
+    std::vector<int>           reborn;   // Action: spawns the area again
+    int                        prop  = -1;    // Condition: this prop was clicked
+    bool                       other = false; // Any other condition, or a choice between several
+    bool                       endCountdown = false;
+};
+
+// One way to use a switch: a click counts while the checks hold
+struct BotSwitchClick
+{
+    int                        prop = -1;
+    BotStageCheck              done; // Holds once the prop was used
+    std::vector<BotStageCheck> checks;
+};
+
+// Several props that have to be used within a countdown, in any order or in a fixed one
+struct BotSwitchRule
+{
+    int                         trigger = -1; // Index of the trigger that ends the countdown
+    std::vector<BotStageCheck>  gate;         // The switches are wanted while these hold
+    std::vector<BotSwitchClick> clicks;
+};
+
+struct BotSwitchSpot
+{
+    int   prop  = -1;
+    float x     = 0.f;
+    float z     = 0.f;
+    bool  ready = false; // A click counts right now
+};
+
+// Monsters that are brought back unless all of them die within a short time
+struct BotTogetherMember
+{
+    int              id    = -1; // Variable that remembers the death
+    int              value = 0;
+    std::vector<int> areas;      // Spawn areas this one can come from
+};
+typedef std::vector<BotTogetherMember> BotTogetherRule;
+
+struct BotShieldMonster
+{
+    float hpRatio  = 1.f;
+    float distance = 0.f;   // To the player
+    bool  current  = false; // Chosen before
+    bool  wanted   = false; // The player attacks it
+};
+
 namespace BotStageUtil
 {
     BotStageScript ClassifyScript(const char* scriptPath) noexcept;
@@ -152,6 +210,19 @@ namespace BotStageUtil
     std::vector<BotReviveRule> FindReviveRules(const std::vector<BotSpawnTrigger>& triggers);
     // Helper group to kill first, -1 = the monster does not come back any more
     int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noexcept;
+
+    std::vector<BotSwitchRule> FindSwitchRules(const std::vector<BotRuleTrigger>& triggers);
+    // Prop every member goes to, -1 = none. Every prop gets a bot while there are enough of them.
+    std::vector<int> AssignSwitches(const std::vector<BotSwitchSpot>& spots, const std::vector<BotStageMember>& members);
+
+    std::vector<BotTogetherRule> FindTogetherRules(const std::vector<BotRuleTrigger>& triggers);
+    // Living monsters of such a group that must not be hurt now, so that all of them get low together
+    std::vector<bool> PickSpared(const std::vector<float>& hpRatios);
+
+    // Monsters that protect the party only while nobody hurts them: index of the one to kill now, -1 = none
+    int PickShieldFocus(const std::vector<BotShieldMonster>& monsters) noexcept;
+    // "32169;32179;Resist": the skills a target of state effect 154 cannot be hit by
+    std::vector<int> ParseSkillList(const char* text);
 
     // dirX/dirZ: unit vector the monster should move along. sideDeg spreads several bots on the arc behind it.
     BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept;

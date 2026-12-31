@@ -1546,7 +1546,7 @@ void CDnAIBotController::ScanArenaAndParty( LOCAL_TIME LocalTime )
 		++res.nAliveEnemyCount;
 
 		// To be moved, not killed: only ApplyStageMechanicTarget picks it
-		if( IsStagePushMonster( pRoom, pMon ) )
+		if( IsStagePushMonster( pRoom, pMon ) || IsStageHeldMonster( pMon ) )
 			continue;
 
 		// Real aggro tracking: detect enemies attacking Human, Healer, or this bot!

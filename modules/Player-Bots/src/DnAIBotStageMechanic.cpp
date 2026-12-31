@@ -1,6 +1,7 @@
 #include "stdafx.h"
 #include "DnAIBotController.h"
 #include "DnAIBotAreaUtil.h"
+#include "DnAIBotPartyDirector.h"
 #include "BotStageMechanics.h"
 #include "PlayerBotsModule.h"
 #include "DnPlayerActor.h"
@@ -9,6 +10,7 @@
 #include "DnWorld.h"
 #include "DnWorldProp.h"
 #include "DnWorldBrokenProp.h"
+#include "DnWorldOperationProp.h"
 #include "DNGameRoom.h"
 #include "DnGameTask.h"
 #include "DNUserSession.h"
@@ -40,6 +42,12 @@
 //    a sealed pillar has to be broken within 20 seconds.
 //  - Revive: a boss comes back a few seconds after its death while helpers around it live (the bishops of
 //    Green Dragon Nest). The helpers are killed first, and bots do not finish the boss before that.
+//  - Switches: several props have to be clicked within a countdown, some of them in a fixed order (the
+//    stones of Sea Dragon Nest, the statues of Desert Dragon Nest).
+//  - Together: monsters that are brought back unless all of them die within seconds (the three brothers of
+//    Sea Dragon Nest). Bots get all of them low before they finish any.
+//  - Shelter: a monster casts a skill that can only be survived inside the shield of another monster (the
+//    statues of Desert Dragon Nest). These shield only while nobody hurts them, so bots kill one at a time.
 //
 // Nothing is keyed on map or area IDs: the loaded stage triggers name the areas, and their variables
 // tell what is running. Triggers that have fired are deleted, so only IDs and names are kept.
@@ -66,6 +74,23 @@ namespace
 	const float PUSH_MIN_HP = 0.03f;
 	const float REVIVE_MIN_HP = 0.15f; // Bots hardly hurt a boss below this while it would come back
 
+	// The countdowns are 7 and 9 s. Whoever is not at the prop by then is placed, which takes over
+	// at 1.2 s before the end of this, see DecideMove.
+	const float SWITCH_WALK_SEC = 4.5f;
+	const DWORD SWITCH_GIVE_UP_MS = 12000;
+	const float SWITCH_REACH = 190.f;
+	const DWORD SWITCH_CLICK_MS = 1000;
+
+	const float SHELTER_WALK_SEC = 8.f;
+	const DWORD SHIELD_FRESH_MS = 4000; // A shield is cast again and again, with short breaks
+	const float SHIELD_DEFAULT_RANGE = 400.f;
+	const float SHELTER_SCAN_RANGE = 6000.f;
+	const float WIDE_HIT = 600.f;
+
+	// Spots that are no event areas, for m_nMechanicArea
+	const int SPOT_SWITCH = 0x20000000;
+	const int SPOT_SHELTER = 0x40000000;
+
 	const char* MoveName( BotStageMove eMove )
 	{
 		switch( eMove )
@@ -83,6 +108,22 @@ namespace
 		int nArea;
 		float fEta;
 		std::string strTrigger;
+	};
+
+	// Fired triggers are deleted, so the first complete reading of a rule is kept
+	struct KnownSwitchRule
+	{
+		CEtWorldSector* pSector;
+		std::string strTrigger;
+		BotSwitchRule Rule;
+	};
+
+	struct ShieldCaster
+	{
+		DnActorHandle hActor;
+		DWORD dwSeen; // Last time its shield was up
+		float fRange;
+		std::set<int> setBlocked;
 	};
 }
 
@@ -136,6 +177,26 @@ struct BotRoomMechanics
 	std::vector<DWORD> vecHelperUIDs; // Helpers to kill first
 	std::string strRevive;
 
+	std::vector<KnownSwitchRule> vecSwitchRules;
+	std::string strSwitch; // Trigger of the running countdown, empty = none
+	DWORD dwSwitchStart;
+	bool bSwitchLate;
+	std::vector<BotSwitchSpot> vecSwitchSpots; // Props that are still to be clicked
+	std::map<DWORD, int> mapSwitchClaims;
+	std::string strSwitchState;
+
+	std::vector<DWORD> vecTogetherUIDs; // Must not be hurt now
+	std::string strTogether;
+
+	DWORD dwShelterScan;
+	std::map<DWORD, ShieldCaster> mapShields;
+	DWORD dwShieldFocus;
+	std::vector<DWORD> vecHeldUIDs; // Untouched ones, to be left alone
+	DWORD dwDangerUID;
+	int nDangerSkill;
+	DWORD dwDangerStart;
+	float fDangerEta;
+
 	BotRoomMechanics() : dwLastUse( 0 ) { Reset( -1 ); }
 
 	void Reset( int nMap )
@@ -172,6 +233,23 @@ struct BotRoomMechanics
 		vecReviveUIDs.clear();
 		vecHelperUIDs.clear();
 		strRevive.clear();
+		vecSwitchRules.clear();
+		strSwitch.clear();
+		dwSwitchStart = 0;
+		bSwitchLate = false;
+		vecSwitchSpots.clear();
+		mapSwitchClaims.clear();
+		strSwitchState.clear();
+		vecTogetherUIDs.clear();
+		strTogether.clear();
+		dwShelterScan = 0;
+		mapShields.clear();
+		dwShieldFocus = 0;
+		vecHeldUIDs.clear();
+		dwDangerUID = 0;
+		nDangerSkill = 0;
+		dwDangerStart = 0;
+		fDangerEta = 0.f;
 	}
 };
 
@@ -271,6 +349,103 @@ namespace
 		}
 	}
 
+	// The parts of a trigger FindSwitchRules and FindTogetherRules look at
+	BotRuleTrigger ReadRuleTrigger( CEtTriggerObject* pObject )
+	{
+		BotRuleTrigger Out;
+		for( DWORD c = 0; c < pObject->GetConditionCount(); ++c )
+		{
+			CEtTriggerElement* pCondition = pObject->GetConditionFromIndex( c );
+			const BotStageScript eScript = GetScript( pCondition );
+			int nID = -1;
+			BotStageCheck Check;
+			if( !pCondition || pCondition->GetOperatorType() == CEtTriggerElement::Or )
+				Out.other = true;
+			else if( eScript == STAGE_SCRIPT_VALUE_CHECK && GetParam( pCondition, 0, CEtTrigger::Value, Check.id ) &&
+				GetParam( pCondition, 1, CEtTrigger::Integer, Check.value ) && GetParam( pCondition, 2, CEtTrigger::Operator, Check.op ) )
+				Out.checks.push_back( Check );
+			else if( eScript == STAGE_SCRIPT_ALL_DEAD && GetParam( pCondition, 0, CEtTrigger::EventArea, nID ) )
+				Out.dead.push_back( nID );
+			else if( eScript == STAGE_SCRIPT_PROP_CLICKED && Out.prop < 0 && GetParam( pCondition, 0, CEtTrigger::Prop, nID ) )
+				Out.prop = nID;
+			else
+				Out.other = true;
+		}
+		if( Out.other )
+			return Out;
+		for( DWORD a = 0; a < pObject->GetActionCount(); ++a )
+		{
+			CEtTriggerElement* pAction = pObject->GetActionFromIndex( a );
+			if( !pAction || pAction->GetOperatorType() == CEtTriggerElement::Random )
+				continue;
+			const BotStageScript eScript = GetScript( pAction );
+			int nID = -1;
+			if( eScript == STAGE_SCRIPT_VALUE_SET )
+			{
+				BotStageStep Step;
+				if( GetParam( pAction, 0, CEtTrigger::Value, Step.id ) && GetParam( pAction, 1, CEtTrigger::Integer, Step.value ) )
+					Out.sets.push_back( Step );
+			}
+			else if( eScript == STAGE_SCRIPT_VALUE_ADD && GetParam( pAction, 0, CEtTrigger::Value, nID ) )
+				Out.adds.push_back( nID );
+			else if( eScript == STAGE_SCRIPT_REBIRTH && GetParam( pAction, 0, CEtTrigger::EventArea, nID ) )
+				Out.reborn.push_back( nID );
+			else if( eScript == STAGE_SCRIPT_END_COUNTDOWN )
+				Out.endCountdown = true;
+		}
+		return Out;
+	}
+
+	CDnWorldOperationProp* FindSwitch( CDnWorld* pWorld, int nProp )
+	{
+		std::vector<CEtWorldProp*> vecFound;
+		pWorld->FindPropFromCreateUniqueID( nProp, &vecFound );
+		return vecFound.empty() ? NULL : dynamic_cast<CDnWorldOperationProp*>( vecFound[0] );
+	}
+
+	// The skills a monster keeps the party safe from with what it is casting now
+	void ReadShield( CDnSkill* pSkill, std::set<int>& setOut )
+	{
+		// Friend and Self are monsters protecting themselves
+		if( pSkill->GetTargetType() != CDnSkill::Enemy && pSkill->GetTargetType() != CDnSkill::All )
+			return;
+		for( DWORD i = 0; i < pSkill->GetStateEffectCount(); ++i )
+		{
+			CDnSkill::StateEffectStruct* pEffect = pSkill->GetStateEffectFromIndex( i );
+			if( !pEffect || pEffect->nID != STATE_BLOW::BLOW_154 )
+				continue;
+			const std::vector<int> vecSkills = BotStageUtil::ParseSkillList( pEffect->szValue.c_str() );
+			setOut.insert( vecSkills.begin(), vecSkills.end() );
+		}
+	}
+
+	// Reach of the current action, and the time until it hits a wide area (-1 = not in this action)
+	void ReadHits( CDnMonsterActor* pMon, float& fOutRange, float& fOutWideSec )
+	{
+		fOutRange = 0.f;
+		fOutWideSec = -1.f;
+		CDnActionBase::ActionElementStruct* pElem = pMon->GetCurrentActionIndex() >= 0 ? pMon->GetElement( pMon->GetCurrentActionIndex() ) : NULL;
+		if( !pElem )
+			return;
+		std::map<int, std::vector<CEtActionSignal*> >::iterator itHit = pElem->MapSearch.find( STE_Hit );
+		if( itHit == pElem->MapSearch.end() )
+			return;
+		const float fFPS = max( 1.f, pMon->CDnActionBase::GetFPS() );
+		for( size_t i = 0; i < itHit->second.size(); ++i )
+		{
+			CEtActionSignal* pSignal = itHit->second[i];
+			if( !pSignal || !pSignal->GetData() )
+				continue;
+			const float fReach = static_cast<HitStruct*>( pSignal->GetData() )->fDistanceMax;
+			fOutRange = max( fOutRange, fReach );
+			if( fReach < WIDE_HIT || (float)pSignal->GetEndFrame() < pMon->GetCurFrame() )
+				continue;
+			const float fSec = max( 0.f, ( (float)pSignal->GetStartFrame() - pMon->GetCurFrame() ) / fFPS );
+			if( fOutWideSec < 0.f || fSec < fOutWideSec )
+				fOutWideSec = fSec;
+		}
+	}
+
 	std::string DescribeArea( CDnWorld* pWorld, int nID )
 	{
 		char szText[96];
@@ -321,6 +496,7 @@ void CDnAIBotController::ResetStageMechanic()
 	m_fPushTraceSec = 0.f;
 	m_mapPushTime.clear();
 	m_bMechanicProp = false;
+	m_dwSwitchClick = 0;
 }
 
 void CDnAIBotController::LogStageMechanic( const char* szKind, const char* szStep, const std::string& strDetail )
@@ -416,6 +592,10 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 	std::vector<BuffChoice> vecBuffs;
 	std::vector<int> vecProps;
 	std::vector<BotSpawnTrigger> vecSpawns;
+	int nTogetherRules = 0;
+	std::string strSwitch, strTogether;
+	std::vector<BotSwitchSpot> vecSwitchSpots;
+	std::vector<DWORD> vecTogetherUIDs;
 	Room.vecBuffAll.clear();
 
 	for( DWORD s = 0; s < pGrid->GetActiveSectorCount(); ++s )
@@ -429,6 +609,9 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 		std::vector<Found> vecFound;
 		std::vector<CEtTriggerObject*> vecRunning;
 		std::map<int, int> mapValues;
+		std::vector<BotRuleTrigger> vecRules;
+		std::vector<CEtTriggerObject*> vecRuleObjects;
+		bool bClicks = false, bReborn = false;
 		for( DWORD t = 0; t < pTrigger->GetTriggerCount(); ++t )
 		{
 			CEtTriggerObject* pObject = pTrigger->GetTriggerFromIndex( t );
@@ -436,6 +619,15 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 				continue;
 			if( !pObject->IsEnable() && pTrigger->IsProcessActionQueue( pObject ) )
 				vecRunning.push_back( pObject );
+
+			const BotRuleTrigger RuleTrigger = ReadRuleTrigger( pObject );
+			if( !RuleTrigger.other && ( RuleTrigger.prop >= 0 || RuleTrigger.endCountdown || !RuleTrigger.dead.empty() || !RuleTrigger.reborn.empty() ) )
+			{
+				bClicks = bClicks || RuleTrigger.prop >= 0;
+				bReborn = bReborn || !RuleTrigger.reborn.empty();
+				vecRules.push_back( RuleTrigger );
+				vecRuleObjects.push_back( pObject );
+			}
 
 			Found F;
 			F.pObject = pObject;
@@ -551,6 +743,111 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 			vecFound.push_back( F );
 		}
 
+		// ---- Switches ----
+		const std::vector<BotSwitchRule> vecSwitch = bClicks ? BotStageUtil::FindSwitchRules( vecRules ) : std::vector<BotSwitchRule>();
+		for( size_t r = 0; r < vecSwitch.size(); ++r )
+		{
+			KnownSwitchRule Known;
+			Known.pSector = pSector;
+			Known.strTrigger = vecRuleObjects[vecSwitch[r].trigger]->GetTriggerName();
+			Known.Rule = vecSwitch[r];
+			size_t k = 0;
+			while( k < Room.vecSwitchRules.size() && ( Room.vecSwitchRules[k].pSector != pSector || Room.vecSwitchRules[k].strTrigger != Known.strTrigger ) )
+				++k;
+			if( k == Room.vecSwitchRules.size() )
+				Room.vecSwitchRules.push_back( Known );
+			else if( Room.vecSwitchRules[k].Rule.clicks.size() < Known.Rule.clicks.size() )
+				Room.vecSwitchRules[k] = Known;
+		}
+		for( size_t k = 0; k < Room.vecSwitchRules.size() && strSwitch.empty(); ++k )
+		{
+			const KnownSwitchRule& Known = Room.vecSwitchRules[k];
+			if( Known.pSector != pSector )
+				continue;
+			// The trigger is gone or switched off once the countdown was won
+			bool bOpen = false;
+			for( size_t r = 0; r < vecRuleObjects.size() && !bOpen; ++r )
+				bOpen = vecRules[r].endCountdown && vecRuleObjects[r]->IsEnable() && Known.strTrigger == vecRuleObjects[r]->GetTriggerName();
+			if( !bOpen )
+				continue;
+			std::map<int, int> mapState;
+			for( size_t c = 0; c < Known.Rule.gate.size(); ++c )
+				mapState[Known.Rule.gate[c].id] = ReadStageValue( pState, Known.Rule.gate[c].id );
+			if( !BotStageUtil::AreChecksMet( Known.Rule.gate, mapState ) )
+				continue;
+			for( size_t c = 0; c < Known.Rule.clicks.size(); ++c )
+			{
+				const BotSwitchClick& Click = Known.Rule.clicks[c];
+				mapState[Click.done.id] = ReadStageValue( pState, Click.done.id );
+				for( size_t v = 0; v < Click.checks.size(); ++v )
+					mapState[Click.checks[v].id] = ReadStageValue( pState, Click.checks[v].id );
+			}
+			for( size_t c = 0; c < Known.Rule.clicks.size(); ++c )
+			{
+				const BotSwitchClick& Click = Known.Rule.clicks[c];
+				CDnWorldOperationProp* pProp = FindSwitch( pWorld, Click.prop );
+				if( !pProp || BotStageUtil::IsCheckMet( mapState[Click.done.id], Click.done ) )
+					continue;
+				size_t n = 0;
+				while( n < vecSwitchSpots.size() && vecSwitchSpots[n].prop != Click.prop )
+					++n;
+				if( n == vecSwitchSpots.size() )
+				{
+					BotSwitchSpot Spot;
+					Spot.prop = Click.prop;
+					Spot.x = pProp->GetMatEx()->m_vPosition.x;
+					Spot.z = pProp->GetMatEx()->m_vPosition.z;
+					vecSwitchSpots.push_back( Spot );
+				}
+				vecSwitchSpots[n].ready = vecSwitchSpots[n].ready || BotStageUtil::AreChecksMet( Click.checks, mapState );
+			}
+			if( !vecSwitchSpots.empty() )
+				strSwitch = Known.strTrigger;
+		}
+
+		// ---- Monsters that have to die together ----
+		const std::vector<BotTogetherRule> vecTogether = bReborn ? BotStageUtil::FindTogetherRules( vecRules ) : std::vector<BotTogetherRule>();
+		nTogetherRules += (int)vecTogether.size();
+		for( size_t r = 0; r < vecTogether.size(); ++r )
+		{
+			std::vector<float> vecHP;
+			std::vector<DWORD> vecUIDs;
+			bool bDead = false;
+			for( size_t m = 0; m < vecTogether[r].size(); ++m )
+			{
+				const BotTogetherMember& Member = vecTogether[r][m];
+				bDead = bDead || ReadStageValue( pState, Member.id ) == Member.value;
+				for( size_t a = 0; a < Member.areas.size(); ++a )
+				{
+					DNVector(DnActorHandle) vecLive;
+					pTask->GetBirthAreaLiveActors( Member.areas[a], vecLive );
+					for( size_t i = 0; i < vecLive.size(); ++i )
+					{
+						if( !vecLive[i] || vecLive[i]->IsDie() || vecLive[i]->GetMaxHP() <= 0 )
+							continue;
+						vecHP.push_back( (float)vecLive[i]->GetHP() / (float)vecLive[i]->GetMaxHP() );
+						vecUIDs.push_back( vecLive[i]->GetUniqueID() );
+					}
+				}
+			}
+			if( vecHP.empty() )
+				continue;
+			// Seconds count once the first one is dead: everything into the others
+			const std::vector<bool> vecSpared = bDead ? std::vector<bool>( vecHP.size(), false ) : BotStageUtil::PickSpared( vecHP );
+			char szPart[64];
+			sprintf_s( szPart, " [Living=%d OneDead=%d", (int)vecHP.size(), bDead ? 1 : 0 );
+			strTogether += szPart;
+			for( size_t i = 0; i < vecHP.size(); ++i )
+			{
+				if( vecSpared[i] )
+					vecTogetherUIDs.push_back( vecUIDs[i] );
+				// In steps of 5%, or every hit would be a line in the log
+				sprintf_s( szPart, " %d%%%s", (int)( vecHP[i] * 20.f + 0.99f ) * 5, vecSpared[i] ? "(spared)" : "" );
+				strTogether += szPart;
+			}
+			strTogether += "]";
+		}
+
 		std::vector<std::vector<BotStageStep> > vecSteps( vecRunning.size() );
 		for( size_t r = 0; !vecFound.empty() && r < vecRunning.size(); ++r )
 			ReadSteps( vecRunning[r], LocalTime, vecSteps[r] );
@@ -633,14 +930,15 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 
 	char szText[512];
 	const std::vector<BotReviveRule> vecRevive = BotStageUtil::FindReviveRules( vecSpawns );
-	const bool bAny = nPushRules + nPlatformRules + nBuffRules + (int)vecRevive.size() > 0;
+	const int nSwitchRules = (int)Room.vecSwitchRules.size();
+	const bool bAny = nPushRules + nPlatformRules + nBuffRules + (int)vecRevive.size() + nSwitchRules + nTogetherRules > 0;
 	if( !Room.bIntro || bAny != Room.bAny )
 	{
 		// Only triggers with a condition on a variable are counted, and fired ones are gone
 		if( !Room.bIntro || bAny )
 		{
-			sprintf_s( szText, "Sectors=%d PushRules=%d PlatformRules=%d BuffRules=%d PropRules=%d ReviveRules=%d", (int)Room.dwSectors, nPushRules, nPlatformRules, nBuffRules, nPropRules,
-				(int)vecRevive.size() );
+			sprintf_s( szText, "Sectors=%d PushRules=%d PlatformRules=%d BuffRules=%d PropRules=%d ReviveRules=%d SwitchRules=%d TogetherRules=%d", (int)Room.dwSectors, nPushRules, nPlatformRules, nBuffRules,
+				nPropRules, (int)vecRevive.size(), nSwitchRules, nTogetherRules );
 			LogStageMechanic( "stage", "Scan", szText );
 		}
 		Room.bIntro = true;
@@ -730,6 +1028,64 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 		Room.strRevive = strRevive;
 		LogStageMechanic( "revive", "State", strReviveInfo );
 	}
+
+	// ---- Monsters that have to die together ----
+	if( !vecTogetherUIDs.empty() && Room.vecTogetherUIDs.empty() )
+		WarnHuman( NULL, CDnAIBotPartyDirector::Channel_Mechanic, "KillTogether", L"They must die together, leave the weak one!" );
+	Room.vecTogetherUIDs = vecTogetherUIDs;
+	if( strTogether != Room.strTogether )
+	{
+		Room.strTogether = strTogether;
+		LogStageMechanic( "together", strTogether.empty() ? "End" : "State", strTogether );
+	}
+
+	// ---- Switches ----
+	if( strSwitch != Room.strSwitch )
+	{
+		if( !Room.strSwitch.empty() )
+		{
+			sprintf_s( szText, "Trigger=\"%s\" Sec=%.1f", Room.strSwitch.c_str(), ( dwNow - Room.dwSwitchStart ) * 0.001f );
+			LogStageMechanic( "switch", "End", szText );
+		}
+		Room.strSwitch = strSwitch;
+		Room.dwSwitchStart = dwNow;
+		Room.bSwitchLate = false;
+		Room.mapSwitchClaims.clear();
+		if( !strSwitch.empty() )
+			WarnHuman( NULL, CDnAIBotPartyDirector::Channel_Mechanic, "Switches", L"We take the switches!" );
+	}
+	Room.vecSwitchSpots = vecSwitchSpots;
+	if( !strSwitch.empty() )
+	{
+		if( !Room.bSwitchLate && dwNow - Room.dwSwitchStart > SWITCH_GIVE_UP_MS )
+		{
+			Room.bSwitchLate = true;
+			LogStageMechanic( "switch", "GiveUp", DescribeStageMembers( Room, std::vector<int>() ) );
+		}
+		AssignStageSwitches( Room );
+		std::string strState;
+		for( size_t i = 0; i < vecSwitchSpots.size(); ++i )
+		{
+			CDnWorldOperationProp* pProp = FindSwitch( pWorld, vecSwitchSpots[i].prop );
+			DWORD dwBot = 0;
+			for( std::map<DWORD, int>::const_iterator it = Room.mapSwitchClaims.begin(); it != Room.mapSwitchClaims.end(); ++it )
+			{
+				if( it->second == vecSwitchSpots[i].prop )
+					dwBot = it->first;
+			}
+			sprintf_s( szText, " %d(%.0f,%.0f ready=%d show=%d bot=%u)", vecSwitchSpots[i].prop, vecSwitchSpots[i].x, vecSwitchSpots[i].z, vecSwitchSpots[i].ready ? 1 : 0,
+				( pProp && pProp->IsShow() ) ? 1 : 0, (unsigned int)dwBot );
+			strState += szText;
+		}
+		if( strState != Room.strSwitchState )
+		{
+			Room.strSwitchState = strState;
+			sprintf_s( szText, "Trigger=\"%s\" Sec=%.1f Left:", strSwitch.c_str(), ( dwNow - Room.dwSwitchStart ) * 0.001f );
+			LogStageMechanic( "switch", "State", szText + strState );
+		}
+	}
+	else
+		Room.strSwitchState.clear();
 
 	// ---- Push ----
 	Room.vecPushUIDs.clear();
@@ -885,6 +1241,282 @@ void CDnAIBotController::RefreshStageMechanics( BotRoomMechanics& Room )
 	}
 }
 
+void CDnAIBotController::AssignStageSwitches( BotRoomMechanics& Room )
+{
+	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
+	std::vector<BotStageMember> vecMembers;
+	for( DWORD i = 0; i < pRoom->GetUserCount(); ++i )
+	{
+		CDNUserSession* pSess = pRoom->GetUserData( i );
+		if( !pSess || !pSess->bIsAIBot() || !pSess->GetActorHandle() || pSess->GetActorHandle()->IsDie() )
+			continue;
+		CDnPlayerActor* pMate = static_cast<CDnPlayerActor*>( pSess->GetActorHandle().GetPointer() );
+		const AIBot::RoleType eRole = AIBot::GetJobRole( (BYTE)pMate->GetJobClassID() );
+		BotStageMember Member;
+		Member.uid = pMate->GetUniqueID();
+		Member.bot = true;
+		Member.x = pMate->GetPosition()->x;
+		Member.z = pMate->GetPosition()->z;
+		Member.rank = ( eRole == AIBot::RoleType::Tank ) ? 2 : ( eRole == AIBot::RoleType::Healer ? 1 : 0 );
+		const std::map<DWORD, int>::const_iterator itClaim = Room.mapSwitchClaims.find( Member.uid );
+		if( itClaim != Room.mapSwitchClaims.end() )
+			Member.claim = itClaim->second;
+		vecMembers.push_back( Member );
+	}
+	const std::vector<int> vecProps = BotStageUtil::AssignSwitches( Room.vecSwitchSpots, vecMembers );
+	Room.mapSwitchClaims.clear();
+	for( size_t i = 0; i < vecMembers.size(); ++i )
+	{
+		if( vecProps[i] != -1 )
+			Room.mapSwitchClaims[vecMembers[i].uid] = vecProps[i];
+	}
+}
+
+// Goes to a switch and uses it as soon as the click counts
+bool CDnAIBotController::ProcessStageSwitch( BotRoomMechanics& Room, LOCAL_TIME LocalTime, float fDelta )
+{
+	const std::map<DWORD, int>::const_iterator itClaim = Room.mapSwitchClaims.find( m_pActor->GetUniqueID() );
+	if( Room.strSwitch.empty() || Room.bSwitchLate || itClaim == Room.mapSwitchClaims.end() )
+		return false;
+	const int nProp = itClaim->second;
+	CDnWorld* pWorld = CDnWorld::GetInstancePtr( m_pActor->GetRoom() );
+	CDnWorldOperationProp* pProp = pWorld ? FindSwitch( pWorld, nProp ) : NULL;
+	if( !pProp )
+		return false;
+	bool bReady = false;
+	EtVector3 vMiddle( 0.f, 0.f, 0.f );
+	for( size_t i = 0; i < Room.vecSwitchSpots.size(); ++i )
+	{
+		bReady = bReady || ( Room.vecSwitchSpots[i].prop == nProp && Room.vecSwitchSpots[i].ready );
+		vMiddle.x += Room.vecSwitchSpots[i].x / Room.vecSwitchSpots.size();
+		vMiddle.z += Room.vecSwitchSpots[i].z / Room.vecSwitchSpots.size();
+	}
+
+	const EtVector3 vProp = pProp->GetMatEx()->m_vPosition;
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	const float fRadius = GetPropRadius( pProp->GetMySmartPtr() );
+	if( m_nMechanicArea != ( SPOT_SWITCH | nProp ) )
+	{
+		// In front of it, on the side the bot comes from
+		const EtVector3 vFrom = FlatDist( vBot, vProp ) > 50.f ? vBot : vMiddle;
+		const float fLen = FlatDist( vFrom, vProp );
+		EtVector3 vSpot = vProp;
+		if( fLen > 1.f )
+			vSpot += EtVector3( vFrom.x - vProp.x, 0.f, vFrom.z - vProp.z ) * ( ( fRadius + 80.f ) / fLen );
+		BeginStageSpot( SPOT_SWITCH | nProp, vSpot );
+	}
+	const bool bInside = FlatDist( vBot, vProp ) <= fRadius + SWITCH_REACH && fabsf( vBot.y - m_vMechanicSpot.y ) < LEVEL_GAP;
+	const float fEta = max( 0.f, SWITCH_WALK_SEC - ( timeGetTime() - Room.dwSwitchStart ) * 0.001f );
+	HoldStageSpot( "switch", bInside, true, false, fEta, LocalTime, fDelta );
+
+	const bool bEnabled = pProp->IsShow() &&
+		std::find( pProp->m_hVecDisableActor.begin(), pProp->m_hVecDisableActor.end(), m_pActor->GetActorHandle() ) == pProp->m_hVecDisableActor.end();
+	if( !bInside || !bReady || !bEnabled || m_pActor->IsAir() || m_pActor->IsDown() || timeGetTime() - m_dwSwitchClick < SWITCH_CLICK_MS )
+		return true;
+	m_dwSwitchClick = timeGetTime();
+	FacePosition( vProp );
+	char szText[128];
+	sprintf_s( szText, "Prop=%d Sec=%.1f Dist=%.0f", nProp, ( timeGetTime() - Room.dwSwitchStart ) * 0.001f, FlatDist( vBot, vProp ) );
+	LogStageMechanic( "switch", "Click", szText );
+	pProp->OnDispatchMessage( m_pActor->GetUserSession(), eProp::CS_CMDOPERATION, NULL );
+	return true;
+}
+
+// Finds monsters that shield the party, and skills that only their shield stops
+void CDnAIBotController::RefreshStageShelter( BotRoomMechanics& Room )
+{
+	const DWORD dwNow = timeGetTime();
+	if( Room.dwShelterScan != 0 && dwNow - Room.dwShelterScan < SCAN_MS )
+		return;
+	Room.dwShelterScan = dwNow;
+	if( !m_LastScan.bHasAnyEnemy && Room.mapShields.empty() && Room.dwDangerUID == 0 )
+		return;
+
+	EtVector3 vBot = *m_pActor->GetPosition();
+	DNVector(DnActorHandle) vecActors;
+	CDnActor::ScanActor( m_pActor->GetRoom(), vBot, SHELTER_SCAN_RANGE, vecActors );
+	std::vector<DnActorHandle> vecCasting;
+	char szText[256];
+	for( size_t i = 0; i < vecActors.size(); ++i )
+	{
+		if( !vecActors[i] || !vecActors[i]->IsMonsterActor() || vecActors[i]->IsDie() || !vecActors[i]->IsProcessSkill() || vecActors[i]->GetTeam() == m_pActor->GetTeam() )
+			continue;
+		CDnMonsterActor* pMon = static_cast<CDnMonsterActor*>( vecActors[i].GetPointer() );
+		DnSkillHandle hSkill = pMon->GetProcessSkill();
+		if( !hSkill )
+			continue;
+		vecCasting.push_back( vecActors[i] );
+		// What a boss gives everybody is no place to go to
+		std::set<int> setBlocked;
+		if( pMon->GetGrade() < CDnMonsterState::Boss )
+			ReadShield( hSkill.GetPointer(), setBlocked );
+		if( setBlocked.empty() )
+			continue;
+		const DWORD dwUID = pMon->GetUniqueID();
+		const bool bNew = Room.mapShields.find( dwUID ) == Room.mapShields.end();
+		float fRange = 0.f, fWide = 0.f;
+		ReadHits( pMon, fRange, fWide );
+		ShieldCaster& Shield = Room.mapShields[dwUID];
+		Shield.hActor = vecActors[i];
+		Shield.dwSeen = dwNow;
+		Shield.fRange = ( fRange > 1.f ) ? fRange : ( bNew ? SHIELD_DEFAULT_RANGE : Shield.fRange );
+		Shield.setBlocked.insert( setBlocked.begin(), setBlocked.end() );
+		if( bNew )
+		{
+			const EtVector3 vMon = *pMon->GetPosition();
+			sprintf_s( szText, "Monster=%d/%u(%.0f,%.0f) Skill=%d Range=%.0f Blocks=%d..(%d)", pMon->GetMonsterClassID(), (unsigned int)dwUID, vMon.x, vMon.z, hSkill->GetClassID(),
+				Shield.fRange, *setBlocked.begin(), (int)setBlocked.size() );
+			LogStageMechanic( "shelter", "Shield", szText );
+		}
+	}
+	for( std::map<DWORD, ShieldCaster>::iterator it = Room.mapShields.begin(); it != Room.mapShields.end(); )
+	{
+		if( !it->second.hActor || it->second.hActor->IsDie() )
+			it = Room.mapShields.erase( it );
+		else
+			++it;
+	}
+
+	// ---- Something only a shield stops ----
+	DWORD dwDanger = 0;
+	int nDanger = 0;
+	float fWideSec = -1.f;
+	for( size_t i = 0; i < vecCasting.size(); ++i )
+	{
+		const int nSkill = vecCasting[i]->GetProcessSkill()->GetClassID();
+		for( std::map<DWORD, ShieldCaster>::const_iterator it = Room.mapShields.begin(); it != Room.mapShields.end(); ++it )
+		{
+			if( it->second.setBlocked.find( nSkill ) == it->second.setBlocked.end() )
+				continue;
+			float fRange = 0.f;
+			dwDanger = vecCasting[i]->GetUniqueID();
+			nDanger = nSkill;
+			ReadHits( static_cast<CDnMonsterActor*>( vecCasting[i].GetPointer() ), fRange, fWideSec );
+			break;
+		}
+		if( dwDanger == Room.dwDangerUID && dwDanger != 0 )
+			break;
+	}
+	if( dwDanger != Room.dwDangerUID || nDanger != Room.nDangerSkill )
+	{
+		if( Room.dwDangerUID != 0 )
+		{
+			sprintf_s( szText, "Skill=%d Sec=%.1f ", Room.nDangerSkill, ( dwNow - Room.dwDangerStart ) * 0.001f );
+			LogStageMechanic( "shelter", "End", szText + DescribeStageMembers( Room, std::vector<int>() ) );
+		}
+		Room.dwDangerUID = dwDanger;
+		Room.nDangerSkill = nDanger;
+		Room.dwDangerStart = dwNow;
+		if( dwDanger != 0 )
+		{
+			std::string strShields;
+			for( std::map<DWORD, ShieldCaster>::iterator it = Room.mapShields.begin(); it != Room.mapShields.end(); ++it )
+			{
+				const EtVector3 vMon = *it->second.hActor->GetPosition();
+				sprintf_s( szText, " %u(%.0f,%.0f hp=%d%% range=%.0f up=%d)", (unsigned int)it->first, vMon.x, vMon.z, it->second.hActor->GetHPPercent(), it->second.fRange,
+					( it->first != dwDanger && dwNow - it->second.dwSeen < SHIELD_FRESH_MS ) ? 1 : 0 );
+				strShields += szText;
+			}
+			sprintf_s( szText, "Skill=%d Monster=%u Shields:", nDanger, (unsigned int)dwDanger );
+			LogStageMechanic( "shelter", "Danger", szText + strShields );
+			WarnHuman( NULL, CDnAIBotPartyDirector::Channel_Mechanic, "Shelter", L"Run to a statue nobody has hurt!" );
+		}
+	}
+	Room.fDangerEta = max( 0.f, SHELTER_WALK_SEC - ( dwNow - Room.dwDangerStart ) * 0.001f );
+	if( fWideSec >= 0.f )
+		Room.fDangerEta = min( Room.fDangerEta, fWideSec );
+
+	// ---- One at a time ----
+	std::vector<BotShieldMonster> vecShields;
+	std::vector<DWORD> vecUIDs;
+	for( std::map<DWORD, ShieldCaster>::iterator it = Room.mapShields.begin(); it != Room.mapShields.end(); ++it )
+	{
+		// The one that is dying shields nobody and cannot be hurt any more
+		if( it->first == Room.dwDangerUID || it->second.hActor->GetMaxHP() <= 0 )
+			continue;
+		BotShieldMonster Shield;
+		Shield.hpRatio = (float)it->second.hActor->GetHP() / (float)it->second.hActor->GetMaxHP();
+		Shield.current = it->first == Room.dwShieldFocus;
+		Shield.wanted = m_LastScan.hHumanTarget && m_LastScan.hHumanTarget->GetUniqueID() == it->first;
+		Shield.distance = FlatDist( *it->second.hActor->GetPosition(), m_LastScan.hHumanLeader ? *m_LastScan.hHumanLeader->GetPosition() : vBot );
+		vecShields.push_back( Shield );
+		vecUIDs.push_back( it->first );
+	}
+	const int nFocus = BotStageUtil::PickShieldFocus( vecShields );
+	const DWORD dwFocus = nFocus >= 0 ? vecUIDs[nFocus] : 0;
+	Room.vecHeldUIDs.clear();
+	for( size_t i = 0; i < vecUIDs.size(); ++i )
+	{
+		if( vecUIDs[i] != dwFocus )
+			Room.vecHeldUIDs.push_back( vecUIDs[i] );
+	}
+	if( dwFocus != Room.dwShieldFocus )
+	{
+		Room.dwShieldFocus = dwFocus;
+		sprintf_s( szText, "Monster=%u HP=%d%% LeftAlone=%d", (unsigned int)dwFocus, nFocus >= 0 ? (int)( vecShields[nFocus].hpRatio * 100.f ) : 0, (int)Room.vecHeldUIDs.size() );
+		LogStageMechanic( "shelter", "KillFirst", szText );
+	}
+}
+
+// Runs into the shield of a monster while a skill is coming that nothing else stops
+bool CDnAIBotController::ProcessStageShelter( BotRoomMechanics& Room, LOCAL_TIME LocalTime, float fDelta )
+{
+	if( Room.dwDangerUID == 0 )
+		return false;
+	const DWORD dwNow = timeGetTime();
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	ShieldCaster* pBest = NULL;
+	DWORD dwBest = 0;
+	float fBest = FLT_MAX;
+	for( std::map<DWORD, ShieldCaster>::iterator it = Room.mapShields.begin(); it != Room.mapShields.end(); ++it )
+	{
+		if( it->first == Room.dwDangerUID || !it->second.hActor || it->second.hActor->IsDie() || dwNow - it->second.dwSeen > SHIELD_FRESH_MS ||
+			it->second.setBlocked.find( Room.nDangerSkill ) == it->second.setBlocked.end() )
+			continue;
+		// Two at the same distance: no running to and fro
+		const float fDist = FlatDist( vBot, *it->second.hActor->GetPosition() ) - ( m_nMechanicArea == ( SPOT_SHELTER | (int)( it->first & 0xFFFFFF ) ) ? 300.f : 0.f );
+		if( fDist < fBest )
+		{
+			fBest = fDist;
+			pBest = &it->second;
+			dwBest = it->first;
+		}
+	}
+	if( !pBest )
+		return false;
+
+	const EtVector3 vShield = *pBest->hActor->GetPosition();
+	const int nKey = SPOT_SHELTER | (int)( dwBest & 0xFFFFFF );
+	if( m_nMechanicArea != nKey )
+	{
+		const float fLen = FlatDist( vBot, vShield );
+		EtVector3 vDir = fLen > 1.f ? EtVector3( ( vBot.x - vShield.x ) / fLen, 0.f, ( vBot.z - vShield.z ) / fLen ) : EtVector3( 0.f, 0.f, 1.f );
+		// Side by side instead of all in one spot
+		const float fRad = EtToRadian( ( ( m_nBotSlotIndex % 5 ) - 2 ) * 18.f );
+		vDir = EtVector3( vDir.x * cosf( fRad ) - vDir.z * sinf( fRad ), 0.f, vDir.x * sinf( fRad ) + vDir.z * cosf( fRad ) );
+		const float fStand = max( 60.f, min( pBest->fRange - 150.f, GetActorEffectiveRadius( pBest->hActor.GetPointer() ) + 120.f ) );
+		BeginStageSpot( nKey, vShield + vDir * fStand );
+	}
+	const bool bInside = FlatDist( vBot, vShield ) <= max( 80.f, pBest->fRange - 80.f ) && fabsf( vBot.y - m_vMechanicSpot.y ) < LEVEL_GAP;
+	HoldStageSpot( "shelter", bInside, true, true, Room.fDangerEta, LocalTime, fDelta );
+	return true;
+}
+
+// Statues that shield the party only while nobody has hurt them. The "attack" command goes first.
+bool CDnAIBotController::IsStageHeldMonster( CDnMonsterActor* pMon )
+{
+	CDNGameRoom* pGameRoom = m_pActor->GetGameRoom();
+	if( !pGameRoom || !pMon || !PlayerBotsModule::GetActiveConfig().stageMechanics )
+		return false;
+	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)pGameRoom->GetRoomID(), false );
+	if( !spRoom || spRoom->vecHeldUIDs.empty() || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
+		return false;
+	const DWORD dwUID = pMon->GetUniqueID();
+	if( m_hForcedAssistTarget && m_hForcedAssistTarget->GetUniqueID() == dwUID )
+		return false;
+	return std::find( spRoom->vecHeldUIDs.begin(), spRoom->vecHeldUIDs.end(), dwUID ) != spRoom->vecHeldUIDs.end();
+}
+
 void CDnAIBotController::AssignStagePlatforms( BotRoomMechanics& Room )
 {
 	CDNGameRoom* pRoom = m_pActor->GetGameRoom();
@@ -1020,31 +1652,44 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	CEtWorldEventArea* pArea = pWorld ? FindArea( pWorld, nArea ) : NULL;
 	if( !pArea )
 		return;
-	const EtVector3 vBot = *m_pActor->GetPosition();
 	if( nArea != m_nMechanicArea )
 	{
-		ResetStageMechanic();
-		m_nMechanicArea = nArea;
 		SOBB* pObb = pArea->GetOBB();
-		m_vMechanicSpot = pObb->Center;
+		EtVector3 vSpot = pObb->Center;
 		if( !bAlone )
 		{
 			// Spread around the middle; the same spots as in DnAIBotAreaGather.cpp
 			const std::vector<BotAreaSpot> vecSpots = BotStrategyUtil::OrderAreaSpots( pObb->Extent[0], pObb->Extent[2], 0.f, 0.f, m_nBotSlotIndex );
 			if( !vecSpots.empty() )
-				m_vMechanicSpot = pObb->Center + pObb->Axis[0] * vecSpots[0].x + pObb->Axis[2] * vecSpots[0].z;
+				vSpot = pObb->Center + pObb->Axis[0] * vecSpots[0].x + pObb->Axis[2] * vecSpots[0].z;
 		}
-		// Areas have no height of their own
-		m_vMechanicSpot.y = ( m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() ) ? m_LastScan.hHumanLeader->GetPosition()->y : vBot.y;
-		float fY = 0.f;
-		m_bMechanicGround = FindSolidGround( m_vMechanicSpot, 200.f, 300.f, fY );
-		if( m_bMechanicGround )
-			m_vMechanicSpot.y = fY;
-		if( m_pActor->IsStay() || m_pActor->IsMove() )
-			CancelSprintPassiveIfActive( false );
+		BeginStageSpot( nArea, vSpot );
 	}
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	const bool bInside = IsWellInside( pArea, vBot ) && fabsf( vBot.y - m_vMechanicSpot.y ) < LEVEL_GAP;
+	HoldStageSpot( bAlone ? "platform" : "buff", bInside, bAlone, !bAlone, fEta, LocalTime, fDelta );
+}
 
-	if( ( m_pActor->IsAir() || m_pActor->IsDown() ) && ( fEta > 0.6f || !bAlone ) )
+void CDnAIBotController::BeginStageSpot( int nKey, const EtVector3& vSpot )
+{
+	ResetStageMechanic();
+	m_nMechanicArea = nKey;
+	m_vMechanicSpot = vSpot;
+	// Areas have no height of their own
+	m_vMechanicSpot.y = ( m_LastScan.hHumanLeader && !m_LastScan.hHumanLeader->IsDie() ) ? m_LastScan.hHumanLeader->GetPosition()->y : m_pActor->GetPosition()->y;
+	float fY = 0.f;
+	m_bMechanicGround = FindSolidGround( m_vMechanicSpot, 200.f, 300.f, fY );
+	if( m_bMechanicGround )
+		m_vMechanicSpot.y = fY;
+	if( m_pActor->IsStay() || m_pActor->IsMove() )
+		CancelSprintPassiveIfActive( false );
+}
+
+// bHard: the bot has to be there when fEta is over. bHeals: it may cast heals all the time once it is there.
+void CDnAIBotController::HoldStageSpot( const char* szKind, bool bInside, bool bHard, bool bHeals, float fEta, LOCAL_TIME LocalTime, float fDelta )
+{
+	const EtVector3 vBot = *m_pActor->GetPosition();
+	if( ( m_pActor->IsAir() || m_pActor->IsDown() ) && ( fEta > 0.6f || !bHard ) )
 	{
 		CancelSprintPassiveIfActive( false );
 		if( m_fRecoveryCooldown <= 0.f && TryHandleHitRecovery() )
@@ -1058,7 +1703,7 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	}
 
 	BotStageMoveContext ctx;
-	ctx.inside = IsWellInside( pArea, vBot ) && fabsf( vBot.y - m_vMechanicSpot.y ) < LEVEL_GAP;
+	ctx.inside = bInside;
 	m_fMechanicOutside = ctx.inside ? 0.f : ( m_fMechanicOutside + fDelta );
 	ctx.linked = ctx.inside || IsWalkLinked( vBot, m_vMechanicSpot );
 	ctx.stuck = m_fStuckAccumTime > 1.2f;
@@ -1070,14 +1715,14 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	if( m_fMechanicBusySec > STUCK_ACTION_SEC || ( bInAnimation && IsHoldingCharge() ) )
 	{
 		m_fMechanicBusySec = 0.f;
-		FreeStuckAction( bAlone ? "platform" : "buff" );
+		FreeStuckAction( szKind );
 		return;
 	}
 	ctx.placed = m_nMechanicPlaced;
 	ctx.distance = FlatDist( vBot, m_vMechanicSpot );
 	ctx.outsideSec = m_fMechanicOutside;
 	// A buff area stays open for a while, so there is time to walk
-	ctx.etaSec = bAlone ? fEta : max( fEta, 3.f - m_fMechanicOutside );
+	ctx.etaSec = bHard ? fEta : max( fEta, 3.f - m_fMechanicOutside );
 	const BotStageMove eMove = BotStageUtil::DecideMove( ctx );
 
 	m_fMechanicLogTimer -= fDelta;
@@ -1087,10 +1732,10 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 		m_fMechanicLogTimer = 1.f;
 		char szText[512];
 		sprintf_s( szText, "Area=%d Eta=%.1f Inside=%d Dist=%.0f Linked=%d Stuck=%d Busy=%d Placed=%d Ground=%d Bot=(%.0f,%.0f,%.0f) Spot=(%.0f,%.0f,%.0f) Action=%s",
-			nArea, fEta, ctx.inside ? 1 : 0, ctx.distance, ctx.linked ? 1 : 0, ctx.stuck ? 1 : 0, ctx.busy ? 1 : 0, ctx.placed, m_bMechanicGround ? 1 : 0,
+			m_nMechanicArea & 0xFFFFFF, fEta, ctx.inside ? 1 : 0, ctx.distance, ctx.linked ? 1 : 0, ctx.stuck ? 1 : 0, ctx.busy ? 1 : 0, ctx.placed, m_bMechanicGround ? 1 : 0,
 			vBot.x, vBot.y, vBot.z, m_vMechanicSpot.x, m_vMechanicSpot.y, m_vMechanicSpot.z,
 			m_pActor->GetCurrentAction() ? m_pActor->GetCurrentAction() : "-" );
-		LogStageMechanic( bAlone ? "platform" : "buff", MoveName( eMove ), szText );
+		LogStageMechanic( szKind, MoveName( eMove ), szText );
 	}
 
 	if( eMove == STAGE_MOVE_PLACE )
@@ -1114,7 +1759,7 @@ void CDnAIBotController::HoldStageArea( int nArea, bool bAlone, float fEta, LOCA
 	m_fStuckAccumTime = 0.f;
 
 	// Shortly before the check a cast could carry the bot away or keep it from being placed
-	if( eMove == STAGE_MOVE_HOLD && ( fEta > 2.5f || !bAlone ) && m_fSkillDelayTimer <= 0.f && m_fDecisionTimer <= 0.f )
+	if( eMove == STAGE_MOVE_HOLD && ( fEta > 2.5f || bHeals ) && m_fSkillDelayTimer <= 0.f && m_fDecisionTimer <= 0.f )
 	{
 		m_fDecisionTimer = 0.2f;
 		const bool bNeedHeal = m_LastScan.hLowestHpAlly && !m_LastScan.hLowestHpAlly->IsDie() &&
@@ -1133,14 +1778,24 @@ bool CDnAIBotController::ProcessStageMechanic( LOCAL_TIME LocalTime, float fDelt
 		return false;
 	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)m_pActor->GetGameRoom()->GetRoomID(), true );
 	RefreshStageMechanics( *spRoom );
+	RefreshStageShelter( *spRoom );
+	const bool bOrdered = HasNonCombatStrategy( NCS_STAY ) || HasNonCombatStrategy( NCS_PASSIVE );
+	if( !bOrdered && !spRoom->bPlatforms && ( ProcessStageShelter( *spRoom, LocalTime, fDelta ) || ProcessStageSwitch( *spRoom, LocalTime, fDelta ) ) )
+	{
+		m_bPushing = false;
+		return true;
+	}
 	if( !spRoom->bAny )
+	{
+		m_nMechanicArea = -1;
 		return false;
+	}
 
 	int nArea = -1;
 	float fEta = ETA_OVER;
 	bool bAlone = false;
 	// "bot stay" and "bot passive" are orders of the player
-	if( !HasNonCombatStrategy( NCS_STAY ) && !HasNonCombatStrategy( NCS_PASSIVE ) )
+	if( !bOrdered )
 	{
 		if( spRoom->bPlatforms )
 		{
@@ -1185,8 +1840,10 @@ bool CDnAIBotController::SparesRevivingBoss( CDNGameRoom* pGameRoom, CDnActor* p
 	if( !pGameRoom || !pActor || !PlayerBotsModule::GetActiveConfig().stageMechanics )
 		return false;
 	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)pGameRoom->GetRoomID(), false );
-	if( !spRoom || spRoom->vecReviveUIDs.empty() || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
+	if( !spRoom || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
 		return false;
+	if( std::find( spRoom->vecTogetherUIDs.begin(), spRoom->vecTogetherUIDs.end(), pActor->GetUniqueID() ) != spRoom->vecTogetherUIDs.end() )
+		return true;
 	if( std::find( spRoom->vecReviveUIDs.begin(), spRoom->vecReviveUIDs.end(), pActor->GetUniqueID() ) == spRoom->vecReviveUIDs.end() )
 		return false;
 	return pActor->GetMaxHP() > 0 && (float)pActor->GetHP() / (float)pActor->GetMaxHP() < REVIVE_MIN_HP;
@@ -1201,9 +1858,13 @@ int CDnAIBotController::ScoreReviveOrder( CDnMonsterActor* pMon )
 	if( !pGameRoom || !pMon || !PlayerBotsModule::GetActiveConfig().stageMechanics )
 		return 0;
 	const std::shared_ptr<BotRoomMechanics> spRoom = FindRoom( (unsigned int)pGameRoom->GetRoomID(), false );
-	if( !spRoom || spRoom->vecHelperUIDs.empty() || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
+	if( !spRoom || timeGetTime() - spRoom->dwLastUse.load() > ROOM_IDLE_MS )
 		return 0;
 	const DWORD dwUID = pMon->GetUniqueID();
+	if( std::find( spRoom->vecTogetherUIDs.begin(), spRoom->vecTogetherUIDs.end(), dwUID ) != spRoom->vecTogetherUIDs.end() )
+		return BOSS_PENALTY;
+	if( spRoom->vecHelperUIDs.empty() )
+		return 0;
 	if( std::find( spRoom->vecHelperUIDs.begin(), spRoom->vecHelperUIDs.end(), dwUID ) != spRoom->vecHelperUIDs.end() )
 		return HELPER_BONUS;
 	// The "attack" command of a player goes first

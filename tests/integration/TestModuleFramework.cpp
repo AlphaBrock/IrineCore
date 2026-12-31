@@ -1130,6 +1130,76 @@ int RunIntegrationTests(const WCHAR* moduleConfigDirPath)
                 order = order && BotStageUtil::PickHelperGroup(groups, 1150) == -1;
                 check(order, "Bot stage: helpers die before a boss that would come back");
 
+                // Sea Dragon Nest: two stones in a fixed order, one wrong click fails
+                const auto eq = [](int id, int value) { BotStageCheck c; c.id = id; c.value = value; return c; };
+                const auto set = [](int id, int value) { BotStageStep s; s.id = id; s.value = value; return s; };
+                std::vector<BotRuleTrigger> stones(5);
+                stones[0].checks = { eq(16, 1), eq(7, 1), eq(14, 1) }; // Success
+                stones[0].endCountdown = true;
+                stones[1].prop = 62; stones[1].checks = { eq(16, 1), eq(7, 0) }; stones[1].sets = { set(7, 1) };
+                stones[2].prop = 60; stones[2].checks = { eq(16, 1), eq(7, 1) }; stones[2].sets = { set(14, 1) };
+                stones[3].prop = 60; stones[3].checks = { eq(16, 1), eq(7, 0) }; stones[3].sets = { set(20, 1) }; // Wrong
+                stones[4].checks = { eq(16, 1), eq(20, 1) }; stones[4].endCountdown = true; // Failure
+                const std::vector<BotSwitchRule> found = BotStageUtil::FindSwitchRules(stones);
+                bool switches = found.size() == 1 && found[0].trigger == 0 && found[0].clicks.size() == 2 && found[0].gate.size() == 1 && found[0].gate[0].id == 16;
+                switches = switches && BotStageUtil::ClassifyScript("c/LastAimProp.lua") == STAGE_SCRIPT_PROP_CLICKED &&
+                           BotStageUtil::ClassifyScript("EndCountDown.lua") == STAGE_SCRIPT_END_COUNTDOWN &&
+                           BotStageUtil::ClassifyScript("DefineValueAddInteger.lua") == STAGE_SCRIPT_VALUE_ADD;
+                stones[1].adds = { 10 }; // Desert Dragon Nest also counts the clicks
+                stones[2].adds = { 10 };
+                stones[0].checks.push_back(eq(10, 2));
+                switches = switches && BotStageUtil::FindSwitchRules(stones).size() == 1 && BotStageUtil::FindSwitchRules(stones)[0].gate.size() == 1;
+                stones[2].prop = 62; // The same prop twice is no job for a party
+                switches = switches && BotStageUtil::FindSwitchRules(stones).empty();
+                std::vector<BotSwitchSpot> spots(2);
+                spots[0].prop = 62; spots[0].x = 1000.f;
+                spots[1].prop = 60; spots[1].x = -1000.f; spots[1].ready = true;
+                std::vector<BotStageMember> team(3);
+                team[0].bot = true; team[0].x = -900.f; team[0].rank = 2; // The tank stays in the fight
+                team[1].bot = true; team[1].x = 0.f;
+                team[2].bot = true; team[2].x = 900.f;
+                std::vector<int> jobs = BotStageUtil::AssignSwitches(spots, team);
+                switches = switches && jobs[0] == -1 && jobs[1] == 60 && jobs[2] == 62;
+                team.resize(2);
+                team[1].claim = 62; // Keeps its way, so the tank has to go
+                jobs = BotStageUtil::AssignSwitches(spots, team);
+                switches = switches && jobs[0] == 60 && jobs[1] == 62;
+                team.resize(1);
+                switches = switches && BotStageUtil::AssignSwitches(spots, team)[0] == 60;
+                check(switches, "Bot stage: switches of a countdown are found and shared out");
+
+                // Sea Dragon Nest: a dead brother comes back unless the others die within 10 s
+                std::vector<BotRuleTrigger> brothers(3);
+                brothers[0].dead = { 521 }; brothers[0].sets = { set(26, 1) };
+                brothers[1].dead = { 522 }; brothers[1].sets = { set(27, 1) };
+                brothers[2].checks = { eq(26, 1), eq(27, 0) }; brothers[2].reborn = { 521 }; brothers[2].sets = { set(26, 0) };
+                const std::vector<BotTogetherRule> pair = BotStageUtil::FindTogetherRules(brothers);
+                bool together = pair.size() == 1 && pair[0].size() == 2 && pair[0][0].areas.size() == 1 && pair[0][0].areas[0] == 521;
+                brothers[2].checks.pop_back(); // Comes back whoever lives: a normal wave
+                together = together && BotStageUtil::FindTogetherRules(brothers).empty();
+                const std::vector<bool> spared = BotStageUtil::PickSpared({ 0.10f, 0.50f, 0.16f });
+                together = together && spared[0] && !spared[1] && !spared[2];
+                const std::vector<bool> level = BotStageUtil::PickSpared({ 0.10f, 0.12f, 0.09f });
+                together = together && !level[0] && !level[1] && !level[2];
+                const std::vector<bool> finish = BotStageUtil::PickSpared({ 0.f, 0.04f });
+                check(together && !finish[0] && !finish[1], "Bot stage: monsters that revive each other get low together");
+
+                // Desert Dragon Nest: statues shield the party only while nobody has hurt them
+                std::vector<BotShieldMonster> statues(3);
+                statues[0].distance = 500.f;
+                statues[1].distance = 100.f;
+                statues[2].distance = 900.f;
+                bool shields = BotStageUtil::PickShieldFocus(statues) == 1 && BotStageUtil::PickShieldFocus(std::vector<BotShieldMonster>()) == -1;
+                statues[0].current = true;
+                shields = shields && BotStageUtil::PickShieldFocus(statues) == 0;
+                statues[2].wanted = true;
+                shields = shields && BotStageUtil::PickShieldFocus(statues) == 2;
+                statues[1].hpRatio = 0.6f;
+                shields = shields && BotStageUtil::PickShieldFocus(statues) == 1;
+                const std::vector<int> blocked = BotStageUtil::ParseSkillList("32169;32179;Resist");
+                shields = shields && blocked.size() == 2 && blocked[1] == 32179 && BotStageUtil::ParseSkillList(nullptr).empty();
+                check(shields, "Bot stage: one shielding monster is killed at a time");
+
                 bool moves = BotStageUtil::DecideMove(move) == STAGE_MOVE_WALK;
                 move.etaSec = 1.f;
                 moves = moves && BotStageUtil::DecideMove(move) == STAGE_MOVE_PLACE;

@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
+#include <set>
 #include <string>
 
 namespace Irine {
@@ -68,6 +70,9 @@ BotStageScript ClassifyScript(const char* scriptPath) noexcept
     if (!std::strcmp(name, "alldiemonsterarea.lua"))                  return STAGE_SCRIPT_ALL_DEAD;
     if (!std::strcmp(name, "notalldiemonsterarea.lua"))               return STAGE_SCRIPT_NOT_ALL_DEAD;
     if (!std::strcmp(name, "rebirthmonster.lua"))                     return STAGE_SCRIPT_REBIRTH;
+    if (!std::strcmp(name, "lastaimprop.lua"))                        return STAGE_SCRIPT_PROP_CLICKED;
+    if (!std::strcmp(name, "definevalueaddinteger.lua"))              return STAGE_SCRIPT_VALUE_ADD;
+    if (!std::strcmp(name, "endcountdown.lua"))                       return STAGE_SCRIPT_END_COUNTDOWN;
     if (std::strstr(name, "partycountinarea"))                        return STAGE_SCRIPT_ONE_PER_AREA;
 
     static const char* const kProgress[] = {
@@ -328,6 +333,270 @@ int PickHelperGroup(const std::vector<BotHelperGroup>& groups, int current) noex
             best = &group;
     }
     return best ? best->area : -1;
+}
+
+static bool SetsValue(const BotRuleTrigger& trigger, int id, int value) noexcept
+{
+    for (size_t i = 0; i < trigger.sets.size(); ++i)
+    {
+        if (trigger.sets[i].id == id && trigger.sets[i].value == value)
+            return true;
+    }
+    return false;
+}
+
+std::vector<BotSwitchRule> FindSwitchRules(const std::vector<BotRuleTrigger>& triggers)
+{
+    std::vector<BotSwitchRule> rules;
+    for (size_t t = 0; t < triggers.size(); ++t)
+    {
+        const BotRuleTrigger& success = triggers[t];
+        if (success.prop >= 0 || success.other || !success.endCountdown || !success.dead.empty())
+            continue;
+        BotSwitchRule rule;
+        rule.trigger = static_cast<int>(t);
+        std::set<int> props;
+        size_t switches = 0;
+        for (size_t k = 0; k < success.checks.size(); ++k)
+        {
+            // Every prop has a variable of its own here. One that several props set tells of a wrong
+            // click, or is a counter where any of them will do.
+            const BotStageCheck& check = success.checks[k];
+            std::vector<BotSwitchClick> clicks;
+            std::set<int> setters;
+            bool added = false;
+            for (size_t c = 0; c < triggers.size(); ++c)
+            {
+                const BotRuleTrigger& click = triggers[c];
+                if (click.prop < 0 || click.other || !click.dead.empty() || click.checks.empty())
+                    continue;
+                added = added || HasArea(click.adds, check.id);
+                if (check.op != 0 || !SetsValue(click, check.id, check.value))
+                    continue;
+                BotSwitchClick entry;
+                entry.prop = click.prop;
+                entry.done = check;
+                entry.checks = click.checks;
+                clicks.push_back(entry);
+                setters.insert(click.prop);
+            }
+            if (setters.empty())
+            {
+                if (!added)
+                    rule.gate.push_back(check);
+                continue;
+            }
+            if (setters.size() != 1 || !props.insert(*setters.begin()).second)
+                continue;
+            ++switches;
+            rule.clicks.insert(rule.clicks.end(), clicks.begin(), clicks.end());
+        }
+        if (switches >= 2 && !rule.gate.empty())
+            rules.push_back(rule);
+    }
+    return rules;
+}
+
+std::vector<int> AssignSwitches(const std::vector<BotSwitchSpot>& spots, const std::vector<BotStageMember>& members)
+{
+    std::vector<int> out(members.size(), -1);
+    std::vector<bool> taken(spots.size(), false);
+    for (size_t m = 0; m < members.size(); ++m)
+    {
+        for (size_t i = 0; members[m].bot && i < spots.size(); ++i)
+        {
+            if (!taken[i] && spots[i].prop == members[m].claim)
+            {
+                taken[i] = true;
+                out[m] = spots[i].prop;
+                break;
+            }
+        }
+    }
+    // Props that can be used now come first: with few bots the others wait for their turn
+    for (int pass = 0; pass < 2; ++pass)
+    {
+        for (;;)
+        {
+            int bestMember = -1, best = -1;
+            for (size_t m = 0; m < members.size(); ++m)
+            {
+                if (!members[m].bot || out[m] != -1)
+                    continue;
+                for (size_t i = 0; i < spots.size(); ++i)
+                {
+                    if (taken[i] || (pass == 0 && !spots[i].ready))
+                        continue;
+                    const bool first = bestMember < 0;
+                    const float dist = FlatDist(members[m].x, members[m].z, spots[i].x, spots[i].z);
+                    if (first || members[m].rank < members[bestMember].rank ||
+                        (members[m].rank == members[bestMember].rank &&
+                         dist < FlatDist(members[bestMember].x, members[bestMember].z, spots[best].x, spots[best].z)))
+                    {
+                        bestMember = static_cast<int>(m);
+                        best = static_cast<int>(i);
+                    }
+                }
+            }
+            if (bestMember < 0)
+                break;
+            taken[best] = true;
+            out[bestMember] = spots[best].prop;
+        }
+    }
+    return out;
+}
+
+std::vector<BotTogetherRule> FindTogetherRules(const std::vector<BotRuleTrigger>& triggers)
+{
+    // One trigger per monster notes its death in a variable
+    std::vector<BotTogetherMember> flags;
+    for (size_t t = 0; t < triggers.size(); ++t)
+    {
+        const BotRuleTrigger& trigger = triggers[t];
+        if (trigger.dead.size() != 1 || !trigger.reborn.empty() || trigger.other || trigger.prop >= 0)
+            continue;
+        for (size_t s = 0; s < trigger.sets.size(); ++s)
+        {
+            if (trigger.sets[s].value == 0)
+                continue;
+            size_t k = 0;
+            while (k < flags.size() && (flags[k].id != trigger.sets[s].id || flags[k].value != trigger.sets[s].value))
+                ++k;
+            if (k == flags.size())
+            {
+                flags.push_back(BotTogetherMember());
+                flags[k].id = trigger.sets[s].id;
+                flags[k].value = trigger.sets[s].value;
+            }
+            if (!HasArea(flags[k].areas, trigger.dead[0]))
+                flags[k].areas.push_back(trigger.dead[0]);
+        }
+    }
+
+    // Another one brings the dead ones back while others of the group still live
+    std::vector<std::set<size_t> > groups;
+    for (size_t t = 0; !flags.empty() && t < triggers.size(); ++t)
+    {
+        const BotRuleTrigger& trigger = triggers[t];
+        if (trigger.reborn.empty() || trigger.other || !trigger.dead.empty() || trigger.prop >= 0)
+            continue;
+        std::set<size_t> group;
+        bool returns = false, lives = false;
+        for (size_t c = 0; c < trigger.checks.size(); ++c)
+        {
+            const BotStageCheck& check = trigger.checks[c];
+            for (size_t k = 0; check.op == 0 && k < flags.size(); ++k)
+            {
+                if (flags[k].id != check.id)
+                    continue;
+                if (check.value == 0)
+                {
+                    lives = true;
+                    group.insert(k);
+                }
+                else if (check.value == flags[k].value && SetsValue(trigger, check.id, 0))
+                {
+                    for (size_t r = 0; r < trigger.reborn.size(); ++r)
+                    {
+                        if (HasArea(flags[k].areas, trigger.reborn[r]))
+                        {
+                            returns = true;
+                            group.insert(k);
+                        }
+                    }
+                }
+            }
+        }
+        if (!returns || !lives)
+            continue;
+        for (size_t g = 0; g < groups.size();)
+        {
+            bool shared = false;
+            for (std::set<size_t>::const_iterator it = group.begin(); it != group.end() && !shared; ++it)
+                shared = groups[g].count(*it) > 0;
+            if (shared)
+            {
+                group.insert(groups[g].begin(), groups[g].end());
+                groups.erase(groups.begin() + g);
+            }
+            else
+                ++g;
+        }
+        groups.push_back(group);
+    }
+
+    std::vector<BotTogetherRule> rules;
+    for (size_t g = 0; g < groups.size(); ++g)
+    {
+        BotTogetherRule rule;
+        for (std::set<size_t>::const_iterator it = groups[g].begin(); it != groups[g].end(); ++it)
+            rule.push_back(flags[*it]);
+        if (rule.size() >= 2)
+            rules.push_back(rule);
+    }
+    return rules;
+}
+
+std::vector<bool> PickSpared(const std::vector<float>& hpRatios)
+{
+    const float kLow = 0.15f;
+    const float kStep = 0.03f;
+    const float kFinish = 0.04f; // Everybody is this low: finish them
+    float highest = 0.f;
+    for (size_t i = 0; i < hpRatios.size(); ++i)
+        highest = (std::max)(highest, hpRatios[i]);
+    std::vector<bool> spared(hpRatios.size(), false);
+    for (size_t i = 0; i < hpRatios.size(); ++i)
+        spared[i] = highest > kFinish && hpRatios[i] < kLow && highest - hpRatios[i] > kStep;
+    return spared;
+}
+
+int PickShieldFocus(const std::vector<BotShieldMonster>& monsters) noexcept
+{
+    const float kIntact = 0.99f;
+    int best = -1;
+    for (size_t i = 0; i < monsters.size(); ++i)
+    {
+        if (best < 0)
+        {
+            best = static_cast<int>(i);
+            continue;
+        }
+        const BotShieldMonster& a = monsters[i];
+        const BotShieldMonster& b = monsters[best];
+        const bool hurtA = a.hpRatio < kIntact;
+        const bool hurtB = b.hpRatio < kIntact;
+        bool better = false;
+        if (hurtA != hurtB)
+            better = hurtA; // It protects nobody any more
+        else if (hurtA)
+            better = a.hpRatio < b.hpRatio;
+        else if (a.wanted != b.wanted)
+            better = a.wanted;
+        else if (a.current != b.current)
+            better = a.current;
+        else
+            better = a.distance < b.distance;
+        if (better)
+            best = static_cast<int>(i);
+    }
+    return best;
+}
+
+std::vector<int> ParseSkillList(const char* text)
+{
+    std::vector<int> out;
+    while (text && *text)
+    {
+        const int id = std::atoi(text);
+        if (id > 0)
+            out.push_back(id);
+        text = std::strchr(text, ';');
+        if (text)
+            ++text;
+    }
+    return out;
 }
 
 BotPushStance ComputePushStance(float botX, float botZ, float monX, float monZ, float dirX, float dirZ, float standDist, float sideDeg) noexcept

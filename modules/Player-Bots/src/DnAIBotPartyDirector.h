@@ -26,6 +26,7 @@ public:
 		Channel_BigAttack,
 		Channel_LowHp,
 		Channel_Surrounded,
+		Channel_Mechanic,
 	};
 
 	static CDnAIBotPartyDirector& Get();
